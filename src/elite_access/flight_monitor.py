@@ -58,6 +58,14 @@ _PLAIN_SPEED_RE = re.compile(r'^[+\-]?([0-9]+(?:\.[0-9]+)?)$')
 _PERCENT_RE = re.compile(r'([0-9]+(?:\.[0-9]+)?)\s*%')
 
 
+def _docking_request_hint() -> str:
+    # Request Docking has no key binding in the game; it lives in the Contacts tab.
+    return pick(
+        '1번 외부 패널에서 E 두 번으로 교신(Contacts) 탭, 정거장 선택 후 Request Docking',
+        'To request docking, press 1, then E twice for Contacts, select the station, then Request Docking',
+    )
+
+
 def parse_percent_value(text: str | None) -> float | None:
     if not isinstance(text, str):
         return None
@@ -994,14 +1002,16 @@ class FlightStateMonitor:
                 self._saw_outside_dock_range = False
                 if target_name:
                     msg = t(
-                        '{target}, 도킹 요청 가능 거리 7.5킬로미터 이내 진입',
-                        '{target}, within 7.5 km docking request range',
+                        '{target}, 도킹 요청 가능 거리 7.5킬로미터 이내 진입. {hint}',
+                        '{target}, within 7.5 km docking request range. {hint}',
+                        hint=_docking_request_hint(),
                         target=target_name,
                     )
                 else:
-                    msg = pick(
-                        '도킹 요청 가능 거리 7.5킬로미터 이내 진입',
-                        'Within 7.5 km docking request range',
+                    msg = t(
+                        '도킹 요청 가능 거리 7.5킬로미터 이내 진입. {hint}',
+                        'Within 7.5 km docking request range. {hint}',
+                        hint=_docking_request_hint(),
                     )
                 alerts.append((msg, 50, 'flight:docking_range'))
         return alerts

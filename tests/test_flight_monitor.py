@@ -68,7 +68,7 @@ class FlightMonitorTests(unittest.TestCase):
 
         near_st = HudTelemetrySnapshot(target_name='Coelho Station', target_distance='7.40km', validated=True)
         a3 = mon.update(near_st, supercruise=False, docked=False, now_mono=25.0)
-        self.assertEqual([t for t, _, _ in a3], ['Coelho Station, 도킹 요청 가능 거리 7.5킬로미터 이내 진입'])
+        self.assertEqual([t for t, _, _ in a3], ['Coelho Station, 도킹 요청 가능 거리 7.5킬로미터 이내 진입. 1번 외부 패널에서 E 두 번으로 교신(Contacts) 탭, 정거장 선택 후 Request Docking'])
         self.assertEqual(mon.update(near_st, supercruise=False, docked=False, now_mono=26.0), [])
 
         # Docked resets state cleanly
@@ -182,7 +182,7 @@ class FlightMonitorTests(unittest.TestCase):
         near_st = HudTelemetrySnapshot(target_name='Coelho Station', target_distance='7.10km', validated=True)
         self.assertEqual(mon.update(far_st, supercruise=False, docked=False, now_mono=20.0), [])
         fired = mon.update(near_st, supercruise=False, docked=False, now_mono=25.0)
-        self.assertEqual([t for t, _, _ in fired], ['Coelho Station, 도킹 요청 가능 거리 7.5킬로미터 이내 진입'])
+        self.assertEqual([t for t, _, _ in fired], ['Coelho Station, 도킹 요청 가능 거리 7.5킬로미터 이내 진입. 1번 외부 패널에서 E 두 번으로 교신(Contacts) 탭, 정거장 선택 후 Request Docking'])
 
         sc = HudTelemetrySnapshot(target_name='Matet 3', target_distance='5.0Mm', validated=True)
         self.assertEqual(mon.update(sc, supercruise=True, docked=False, now_mono=30.0), [])
@@ -201,7 +201,7 @@ class FlightMonitorTests(unittest.TestCase):
 
         station_near = HudTelemetrySnapshot(target_name='COELHO STATION', target_distance='7.30km', validated=True)
         fired = mon.update(station_near, supercruise=False, docked=False, now_mono=15.0)
-        self.assertEqual([t for t, _, _ in fired], ['COELHO STATION, 도킹 요청 가능 거리 7.5킬로미터 이내 진입'])
+        self.assertEqual([t for t, _, _ in fired], ['COELHO STATION, 도킹 요청 가능 거리 7.5킬로미터 이내 진입. 1번 외부 패널에서 E 두 번으로 교신(Contacts) 탭, 정거장 선택 후 Request Docking'])
 
         self.assertEqual(mon.update(lagged, supercruise=True, docked=False, now_mono=25.0), [])
         self.assertEqual(mon.update(station_near, supercruise=False, docked=False, now_mono=35.0), [])
@@ -494,7 +494,7 @@ class FlightMonitorTests(unittest.TestCase):
             mon.on_station_drop('Coelho Station')
             mon.update(HudTelemetrySnapshot(target_name='Coelho Station', target_distance='8.50km', validated=True), supercruise=False, docked=False, now_mono=20.0)
             a_dock = mon.update(HudTelemetrySnapshot(target_name='Coelho Station', target_distance='7.20km', validated=True), supercruise=False, docked=False, now_mono=21.0)
-            self.assertEqual([t for t, _, _ in a_dock], ['Coelho Station, within 7.5 km docking request range'])
+            self.assertEqual([t for t, _, _ in a_dock], ['Coelho Station, within 7.5 km docking request range. To request docking, press 1, then E twice for Contacts, select the station, then Request Docking'])
 
             cmp_ooc = CompassSnapshot(
                 active=True, in_front=False, prev_dir=3, validated=True,
