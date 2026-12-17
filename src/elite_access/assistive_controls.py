@@ -16,6 +16,7 @@ from .accessibility import (
 from .i18n import is_korean, pick, plural_en, position_text, t
 from .protocol import Observation, SemanticState, SpeechMessage
 from .official_data import OfficialSample
+from .destination_feedback import DestinationLockFeedback
 from .ship_feedback import ShipOperationFeedback
 
 
@@ -121,6 +122,7 @@ class AssistiveController:
         self._last_verbose_signature = None
         use_feedback = (mode == 'product') if ship_feedback is None else bool(ship_feedback)
         self._ship_feedback = ShipOperationFeedback(engine) if use_feedback else None
+        self._destination_feedback = DestinationLockFeedback(engine) if use_feedback else None
 
     def _message(self, text, key, priority=FOCUS, *, scope='catalog', expires_at=None, fixed=False):
         if fixed:
@@ -185,6 +187,9 @@ class AssistiveController:
         if self._ship_feedback is not None:
             messages = list(messages)
             messages.extend(self._ship_feedback.on_observation(observation, verbosity=self.verbosity))
+        if self._destination_feedback is not None:
+            messages = list(messages)
+            messages.extend(self._destination_feedback.on_observation(observation, verbosity=self.verbosity))
         if self.verbosity == 'quiet':
             return [message for message in messages if message.priority >= FOCUS]
         source = observation.source if isinstance(observation, Observation) else observation.get('source') if isinstance(observation, Mapping) else None
