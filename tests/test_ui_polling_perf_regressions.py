@@ -1,6 +1,7 @@
 """Deterministic regression tests for UIProvider polling hotpath optimizations (H6-H9, H22)."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 import threading
 import time
@@ -22,7 +23,7 @@ from elite_access.ui import (
     transitions,
 )
 from elite_access.ui.polling import _PollLoopState
-from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD
+from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD, KNOWN_ROUTE_POOLS_BY_BUILD
 from native.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
 from native.ui_root import (
     MissionBoardRootView,
@@ -723,6 +724,18 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
             h4._poll_native_status_and_requests(r4, _ls(2.5), False)
             self.assertEqual(r4.df_calls, 1)
 
+            # A build with one hub-backed table is polled; a build with none is not.
+            fake_build = 'f' * 64
+            for tables, calls in (((KNOWN_ROUTE_POOLS_BY_BUILD,), 1), ((), 0)):
+                with ExitStack() as stack:
+                    for table in tables:
+                        stack.enter_context(patch.dict(table, {fake_build: table[VERIFIED_DF_BUILD]}))
+                    h5 = _make_request_harness(gate=None)
+                    h5._context = SimpleNamespace(build_id=fake_build)
+                    r5 = _Reader()
+                    h5._poll_native_status_and_requests(r5, _ls(5.0), False)
+                    self.assertEqual(r5.df_calls, calls)
+
     def test_request_polling_relaxes_docked_landed_ship_state_and_post_stamps(self) -> None:
         clock = _FakeClock(200.0)
         in_ship = 1 << 24
@@ -778,6 +791,23 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
             ls_init.last_ship_state_poll = clock.now_s - 0.5
             h_init._poll_native_status_and_requests(r_init, ls_init, True)
             self.assertEqual(r_init.ship_calls, 1)
+
+            # No status flags and a cached ship. A build without native status (route table
+            # only) still refreshes ship telemetry every 5.0s; a full build is unchanged.
+            fake_build = 'f' * 64
+            with patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, {fake_build: KNOWN_ROUTE_POOLS_BY_BUILD[VERIFIED_DF_BUILD]}):
+                for build, elapsed, calls in (
+                    (fake_build, 3.0, 0), (fake_build, 5.0, 1), (VERIFIED_DF_BUILD, 5.0, 0),
+                ):
+                    h_ns = _make_request_harness(active_ui=False, last_status=None, last_ship=SimpleNamespace())
+                    h_ns._context = SimpleNamespace(build_id=build)
+                    r_ns = _Reader()
+                    ls_ns = _PollLoopState()
+                    ls_ns.last_native_status_poll = clock.now_s
+                    ls_ns.last_data_flow_poll = clock.now_s - 2.0
+                    ls_ns.last_ship_state_poll = clock.now_s - elapsed
+                    h_ns._poll_native_status_and_requests(r_ns, ls_ns, True)
+                    self.assertEqual((r_ns.ship_calls, r_ns.df_calls), (calls, 1), (build[:4], elapsed))
 
             # Post-stamping on slow calls (and on exception).
             for fail in (False, True):
