@@ -27,7 +27,8 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
     """Return the data-flow kinds whose own native tables contain ``build_id``."""
     if not isinstance(build_id, str) or not build_id:
         return frozenset()
-    status_profile = build_id in KNOWN_STATUS_PROFILES_BY_BUILD
+    # Same check as NativeStatusBridge (native/status_bridge.py): a None profile is off.
+    status_profile = KNOWN_STATUS_PROFILES_BY_BUILD.get(build_id) is not None
     ship_pools = bool(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD.get(build_id))
     entity = bool(KNOWN_DATA_FLOW_POOLS_BY_BUILD.get(build_id))
     # The loadout table holds one pool spec per component. Each reader looks up its own.
@@ -35,17 +36,19 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
     modules = (
         'CockpitDataComponent' in loadout_pools and _MM_IF_VT_BY_BUILD.get(build_id) is not None
     )
+    # The provider reads live status through ShipStateHub, which needs the ship pools.
+    status = status_profile and ship_pools
     checks = {
-        # The provider reads live status through ShipStateHub, which needs the ship pools.
-        'status': status_profile and ship_pools,
+        'status': status,
         'cargo': 'CargoBayComponent' in loadout_pools,
         'nav_route': bool(KNOWN_ROUTE_POOLS_BY_BUILD.get(build_id)),
         'modules_info': modules,
         # Ship name and fuel capacity come from the ship state snapshot.
         'loadout': modules and entity and ship_pools,
         'missions': bool(KNOWN_MISSION_POOLS_BY_BUILD.get(build_id)),
-        # The star system comes from the entity pools and Docked from the status profile.
-        'location': entity and status_profile,
+        # The star system comes from the entity pools and Docked from live status. The RAM
+        # Location is used only with native status (src/elite_access/runtime/official_readers.py).
+        'location': entity and status,
     }
     return frozenset(kind for kind, ok in checks.items() if ok)
 

@@ -5,6 +5,7 @@ import re
 import time
 
 from native.data_flow import HUB_BACKED_KINDS, native_data_flow_kinds
+from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
 
 _WIN_PATH_RE = re.compile(
     r"""(?:"[A-Za-z]:[\\/][^"\r\n]*"|'[A-Za-z]:[\\/][^'\r\n]*'|[A-Za-z]:[\\/][^'",;)}\]:\r\n]+)"""
@@ -122,7 +123,9 @@ class RequestPollingMixin:
                     docked_or_landed = bool(st_flags & 3)
                     ship_interval = 5.0 if docked_or_landed else 2.0
                     ship_elapsed = now_ns_poll - loop_state.last_ship_state_poll
-                    need_ship_refresh = (
+                    # Without ship pools, ShipStateHub fails its identity check and
+                    # invalidate() wipes the radar, docking and collision caches.
+                    need_ship_refresh = bool(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD.get(ctx_build)) and (
                         (cur_ship is None and (in_ship_now or ship_elapsed >= 5.0))
                         or (in_ship_now and ship_elapsed >= ship_interval)
                         # Without native status there are no flags to tell "in ship".

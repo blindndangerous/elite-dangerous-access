@@ -100,7 +100,9 @@ class NativeDataFlowKindsTests(unittest.TestCase):
             (('loadout',), {'cargo'}),
             (('loadout', 'module_vt'), {'cargo', 'modules_info'}),
             (('loadout', 'module_vt', 'entity', 'ship'), {'cargo', 'modules_info', 'loadout'}),
-            (('entity', 'status'), {'location'}),
+            # RAM Location is used only with native status, so the status profile alone is not enough.
+            (('entity', 'status'), set()),
+            (('entity', 'status', 'ship'), {'status', 'location'}),
         )
         for names, expected in cases:
             with self.subTest(tables=names), _ported(*names):
@@ -120,6 +122,13 @@ class NativeDataFlowKindsTests(unittest.TestCase):
                 self.assertEqual(native_data_flow_kinds(FAKE_BUILD), DATA_FLOW_KINDS - off)
         with _ported(*every):
             self.assertTrue(is_native_data_flow_build_supported(FAKE_BUILD))
+
+    def test_status_profile_set_to_none_fails_closed(self):
+        # NativeStatusBridge treats a None profile as unsupported, so status and location are off.
+        with _ported('ship', 'entity'), patch.dict(KNOWN_STATUS_PROFILES_BY_BUILD, {FAKE_BUILD: None}):
+            self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset())
+        with _ported('ship', 'entity', 'status'):
+            self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'status', 'location'}))
 
     def test_cargo_and_modules_each_need_their_own_component_pool(self):
         specs = {sp.name: sp for sp in KNOWN_LOADOUT_POOLS_BY_BUILD[BUILD_ID]}

@@ -24,6 +24,7 @@ from elite_access.ui import (
 )
 from elite_access.ui.polling import _PollLoopState
 from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD, KNOWN_ROUTE_POOLS_BY_BUILD
+from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
 from native.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
 from native.ui_root import (
     MissionBoardRootView,
@@ -792,14 +793,23 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
             h_init._poll_native_status_and_requests(r_init, ls_init, True)
             self.assertEqual(r_init.ship_calls, 1)
 
-            # No status flags and a cached ship. A build without native status (route table
-            # only) still refreshes ship telemetry every 5.0s; a full build is unchanged.
+            # No status flags. A build with ship pools but no native status still refreshes ship
+            # telemetry every 5.0s. A build without ship pools never calls ShipStateHub, whose
+            # identity check would wipe the cockpit caches. A full build is unchanged.
             fake_build = 'f' * 64
-            with patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, {fake_build: KNOWN_ROUTE_POOLS_BY_BUILD[VERIFIED_DF_BUILD]}):
-                for build, elapsed, calls in (
-                    (fake_build, 3.0, 0), (fake_build, 5.0, 1), (VERIFIED_DF_BUILD, 5.0, 0),
-                ):
-                    h_ns = _make_request_harness(active_ui=False, last_status=None, last_ship=SimpleNamespace())
+            route = {fake_build: KNOWN_ROUTE_POOLS_BY_BUILD[VERIFIED_DF_BUILD]}
+            pools = {fake_build: KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD[VERIFIED_DF_BUILD]}
+            cached = SimpleNamespace()
+            for build, ship_pools, last_ship, elapsed, calls in (
+                (fake_build, pools, cached, 3.0, 0),
+                (fake_build, pools, cached, 5.0, 1),
+                (fake_build, {}, cached, 5.0, 0),
+                (fake_build, {}, None, 5.0, 0),
+                (VERIFIED_DF_BUILD, {}, cached, 5.0, 0),
+            ):
+                with patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, route), \
+                        patch.dict(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, ship_pools):
+                    h_ns = _make_request_harness(active_ui=False, last_status=None, last_ship=last_ship)
                     h_ns._context = SimpleNamespace(build_id=build)
                     r_ns = _Reader()
                     ls_ns = _PollLoopState()
@@ -807,7 +817,9 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
                     ls_ns.last_data_flow_poll = clock.now_s - 2.0
                     ls_ns.last_ship_state_poll = clock.now_s - elapsed
                     h_ns._poll_native_status_and_requests(r_ns, ls_ns, True)
-                    self.assertEqual((r_ns.ship_calls, r_ns.df_calls), (calls, 1), (build[:4], elapsed))
+                    self.assertEqual(
+                        (r_ns.ship_calls, r_ns.df_calls), (calls, 1), (build[:4], bool(ship_pools), elapsed)
+                    )
 
             # Post-stamping on slow calls (and on exception).
             for fail in (False, True):
