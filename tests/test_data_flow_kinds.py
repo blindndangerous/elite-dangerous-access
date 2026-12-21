@@ -18,6 +18,7 @@ from elite_access.runtime.native_data_readers import (
     NativeStatusFlowReader,
 )
 from native.as3_catalog import BUILD_ID
+from native.build_profiles import _LEGACY_CARGO_BAY_OFFSETS_BY_BUILD, resolve_cargo_bay_offsets
 from native.data_flow import (
     DATA_FLOW_KINDS,
     HUB_BACKED_KINDS,
@@ -43,6 +44,8 @@ TABLES = {
     'module_vt': _MM_IF_VT_BY_BUILD,
     'missions': KNOWN_MISSION_POOLS_BY_BUILD,
     'route': KNOWN_ROUTE_POOLS_BY_BUILD,
+    # FAKE_BUILD has no BuildProfile, so the resolver falls back to this table.
+    'cargo_offsets': _LEGACY_CARGO_BAY_OFFSETS_BY_BUILD,
 }
 
 
@@ -51,7 +54,11 @@ def _ported(*names: str) -> ExitStack:
     stack = ExitStack()
     for name in names:
         table = TABLES[name]
-        stack.enter_context(patch.dict(table, {FAKE_BUILD: table[BUILD_ID]}))
+        if name == 'cargo_offsets':
+            value = resolve_cargo_bay_offsets(BUILD_ID)
+        else:
+            value = table[BUILD_ID]
+        stack.enter_context(patch.dict(table, {FAKE_BUILD: value}))
     return stack
 
 
@@ -97,9 +104,14 @@ class NativeDataFlowKindsTests(unittest.TestCase):
             (('status',), set()),
             (('route',), {'nav_route'}),
             (('missions',), {'missions'}),
-            (('loadout',), {'cargo'}),
-            (('loadout', 'module_vt'), {'cargo', 'modules_info'}),
-            (('loadout', 'module_vt', 'entity', 'ship'), {'cargo', 'modules_info', 'loadout'}),
+            # Cargo needs the ship pools (to find the player's ship) and the cargo bay offsets.
+            (('loadout',), set()),
+            (('loadout', 'ship'), set()),
+            (('loadout', 'cargo_offsets'), set()),
+            (('loadout', 'ship', 'cargo_offsets'), {'cargo'}),
+            (('loadout', 'module_vt'), {'modules_info'}),
+            (('loadout', 'module_vt', 'entity', 'ship'), {'modules_info', 'loadout'}),
+            (('loadout', 'module_vt', 'entity', 'ship', 'cargo_offsets'), {'cargo', 'modules_info', 'loadout'}),
             # RAM Location is used only with native status, so the status profile alone is not enough.
             (('entity', 'status'), set()),
             (('entity', 'status', 'ship'), {'status', 'location'}),
@@ -116,6 +128,8 @@ class NativeDataFlowKindsTests(unittest.TestCase):
             ('missions', {'missions'}),
             ('module_vt', {'modules_info', 'loadout'}),
             ('entity', {'loadout', 'location'}),
+            ('ship', {'status', 'cargo', 'loadout', 'location'}),
+            ('cargo_offsets', {'cargo'}),
         )
         for missing, off in cases:
             with self.subTest(missing=missing), _ported(*(n for n in every if n != missing)):
@@ -137,11 +151,11 @@ class NativeDataFlowKindsTests(unittest.TestCase):
             ('CockpitDataComponent', {'modules_info'}),
         )
         for name, expected in cases:
-            with self.subTest(component=name), _ported('module_vt'), \
+            with self.subTest(component=name), _ported('module_vt', 'ship', 'cargo_offsets'), \
                     patch.dict(KNOWN_LOADOUT_POOLS_BY_BUILD, {FAKE_BUILD: (specs[name],)}):
                 self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset(expected))
         # The RAM Loadout event needs the module list, so the cargo pool alone does not turn it on.
-        with _ported('module_vt', 'entity', 'ship'), \
+        with _ported('module_vt', 'entity', 'ship', 'cargo_offsets'), \
                 patch.dict(KNOWN_LOADOUT_POOLS_BY_BUILD, {FAKE_BUILD: (specs['CargoBayComponent'],)}):
             self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'cargo'}))
 

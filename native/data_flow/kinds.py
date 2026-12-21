@@ -6,6 +6,7 @@ Journal-directory files for the rest.
 """
 from __future__ import annotations
 
+from native.build_profiles import resolve_cargo_bay_offsets
 from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
 from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
 
@@ -40,7 +41,13 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
     status = status_profile and ship_pools
     checks = {
         'status': status,
-        'cargo': 'CargoBayComponent' in loadout_pools,
+        # The cargo pool slab also holds NPC ships. Only the ship state snapshot names the
+        # player's ship entity, and the reader needs the verified cargo bay offsets.
+        'cargo': (
+            'CargoBayComponent' in loadout_pools
+            and ship_pools
+            and resolve_cargo_bay_offsets(build_id) is not None
+        ),
         'nav_route': bool(KNOWN_ROUTE_POOLS_BY_BUILD.get(build_id)),
         'modules_info': modules,
         # Ship name and fuel capacity come from the ship state snapshot.
