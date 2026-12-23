@@ -32,6 +32,7 @@ from native.data_flow import (
     native_data_flow_kinds,
 )
 from native.data_flow.loadout_readers import _MM_IF_VT_BY_BUILD
+from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
 from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
 from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
 
@@ -44,6 +45,7 @@ TABLES = {
     'module_vt': _MM_IF_VT_BY_BUILD,
     'missions': KNOWN_MISSION_POOLS_BY_BUILD,
     'route': KNOWN_ROUTE_POOLS_BY_BUILD,
+    'route_sentinel': ROUTE_SENTINEL_OFFSET_BY_BUILD,
     # FAKE_BUILD has no BuildProfile, so the resolver falls back to this table.
     'cargo_offsets': _LEGACY_CARGO_BAY_OFFSETS_BY_BUILD,
 }
@@ -102,7 +104,10 @@ class NativeDataFlowKindsTests(unittest.TestCase):
         cases = (
             (('status', 'ship'), {'status'}),
             (('status',), set()),
-            (('route',), {'nav_route'}),
+            # NavRoute needs the route pools and the verified route sentinel offset.
+            (('route',), set()),
+            (('route_sentinel',), set()),
+            (('route', 'route_sentinel'), {'nav_route'}),
             (('missions',), {'missions'}),
             # Cargo needs the ship pools (to find the player's ship) and the cargo bay offsets.
             (('loadout',), set()),
@@ -125,6 +130,7 @@ class NativeDataFlowKindsTests(unittest.TestCase):
         every = tuple(TABLES)
         cases = (
             ('route', {'nav_route'}),
+            ('route_sentinel', {'nav_route'}),
             ('missions', {'missions'}),
             ('module_vt', {'modules_info', 'loadout'}),
             ('entity', {'loadout', 'location'}),

@@ -24,6 +24,7 @@ from elite_access.ui import (
 )
 from elite_access.ui.polling import _PollLoopState
 from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD, KNOWN_ROUTE_POOLS_BY_BUILD
+from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
 from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
 from native.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
 from native.ui_root import (
@@ -727,7 +728,8 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
 
             # A build with one hub-backed table is polled; a build with none is not.
             fake_build = 'f' * 64
-            for tables, calls in (((KNOWN_ROUTE_POOLS_BY_BUILD,), 1), ((), 0)):
+            route_tables = (KNOWN_ROUTE_POOLS_BY_BUILD, ROUTE_SENTINEL_OFFSET_BY_BUILD)
+            for tables, calls in ((route_tables, 1), ((), 0)):
                 with ExitStack() as stack:
                     for table in tables:
                         stack.enter_context(patch.dict(table, {fake_build: table[VERIFIED_DF_BUILD]}))
@@ -798,6 +800,7 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
             # identity check would wipe the cockpit caches. A full build is unchanged.
             fake_build = 'f' * 64
             route = {fake_build: KNOWN_ROUTE_POOLS_BY_BUILD[VERIFIED_DF_BUILD]}
+            sentinel = {fake_build: ROUTE_SENTINEL_OFFSET_BY_BUILD[VERIFIED_DF_BUILD]}
             pools = {fake_build: KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD[VERIFIED_DF_BUILD]}
             cached = SimpleNamespace()
             for build, ship_pools, last_ship, elapsed, calls in (
@@ -808,6 +811,7 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
                 (VERIFIED_DF_BUILD, {}, cached, 5.0, 0),
             ):
                 with patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, route), \
+                        patch.dict(ROUTE_SENTINEL_OFFSET_BY_BUILD, sentinel), \
                         patch.dict(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, ship_pools):
                     h_ns = _make_request_harness(active_ui=False, last_status=None, last_ship=last_ship)
                     h_ns._context = SimpleNamespace(build_id=build)

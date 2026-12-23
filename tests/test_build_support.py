@@ -22,6 +22,7 @@ from elite_access.ui import UIProvider
 from native.as3_catalog import BUILD_ID
 from native.build_support import FEATURES, supported_features
 from native.data_flow import KNOWN_ROUTE_POOLS_BY_BUILD
+from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
 from native.radar_models import RADAR_VISIBLE_OFFSET_BY_BUILD
 from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
 from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
@@ -257,7 +258,8 @@ class MenuRetryCadenceTests(unittest.TestCase):
 
     def test_partial_data_flow_build_retries_at_cockpit_cadence(self):
         # Only the route table is ported: no cockpit feature, but DataFlowHub polls NavRoute.
-        with patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, {FAKE_BUILD: KNOWN_ROUTE_POOLS_BY_BUILD[BUILD_ID]}):
+        with patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, {FAKE_BUILD: KNOWN_ROUTE_POOLS_BY_BUILD[BUILD_ID]}), \
+                patch.dict(ROUTE_SENTINEL_OFFSET_BY_BUILD, {FAKE_BUILD: ROUTE_SENTINEL_OFFSET_BY_BUILD[BUILD_ID]}):
             self.assertEqual(supported_features(FAKE_BUILD), frozenset())
             self.assertGreaterEqual(self._attempts_in(FAKE_BUILD, 0.8), 2)
 

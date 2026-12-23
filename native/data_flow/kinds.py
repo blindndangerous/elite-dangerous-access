@@ -13,7 +13,7 @@ from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
 from .entity_readers import KNOWN_DATA_FLOW_POOLS_BY_BUILD
 from .loadout_readers import _MM_IF_VT_BY_BUILD, KNOWN_LOADOUT_POOLS_BY_BUILD
 from .mission_reader import KNOWN_MISSION_POOLS_BY_BUILD
-from .route_reader import KNOWN_ROUTE_POOLS_BY_BUILD
+from .route_reader import KNOWN_ROUTE_POOLS_BY_BUILD, route_sentinel_offset
 
 # 'status' replaces Status.json. 'cargo', 'nav_route' and 'modules_info' replace
 # the companion JSON files. 'loadout', 'missions' and 'location' are the RAM
@@ -48,7 +48,11 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
             and ship_pools
             and resolve_cargo_bay_offsets(build_id) is not None
         ),
-        'nav_route': bool(KNOWN_ROUTE_POOLS_BY_BUILD.get(build_id)),
+        # NativeRouteReader also needs the verified PlayerRouteManager sentinel offset.
+        'nav_route': (
+            bool(KNOWN_ROUTE_POOLS_BY_BUILD.get(build_id))
+            and route_sentinel_offset(build_id) is not None
+        ),
         'modules_info': modules,
         # Ship name and fuel capacity come from the ship state snapshot.
         'loadout': modules and entity and ship_pools,

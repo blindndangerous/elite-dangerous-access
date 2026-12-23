@@ -986,6 +986,7 @@ class DataFlowHubTests(unittest.TestCase):
 
         # Partial build: each kind follows its own tables.
         from native.data_flow import KNOWN_ROUTE_POOLS_BY_BUILD
+        from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
         from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
         from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
 
@@ -997,6 +998,10 @@ class DataFlowHubTests(unittest.TestCase):
                 {partial_bid: KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD[verified_bid]},
             ),
             mock.patch.dict(KNOWN_ROUTE_POOLS_BY_BUILD, {partial_bid: KNOWN_ROUTE_POOLS_BY_BUILD[verified_bid]}),
+            mock.patch.dict(
+                ROUTE_SENTINEL_OFFSET_BY_BUILD,
+                {partial_bid: ROUTE_SENTINEL_OFFSET_BY_BUILD[verified_bid]},
+            ),
         ):
             partial_h = _run_bootstrap_for_build(partial_bid)
         partial_readers = dict(partial_h.readers)
