@@ -737,6 +737,17 @@ class SoundscapeStabilityTests(unittest.TestCase):
             nav_target=ShipNavTargetView(locked_target_id=8, target_type_name='star'),
             dest_is_primary_star=True, recent_jump_arrival=True, arrival_auto_active=None,
         ))
+        # Distant planet with explicit target_type_name='planet' MUST stay rejected even when
+        # same_body_dest=True and body_is_planet=True; empty type still falls back safely.
+        self.assertIsNone(resolve_intentional_body_lock(
+            supercruise=True, compass_snap=dest_ahead,
+            nav_target=ShipNavTargetView(locked_target_id=9, target_type_name='planet', distance_m=500.0 * 299_792_458.0),
+            same_body_dest=True, body_is_planet=True, arrival_auto_active=False,
+        ))
+        self.assertEqual(resolve_intentional_body_lock(
+            supercruise=True, compass_snap=dest_ahead,
+            nav_target=None, same_body_dest=True, body_is_planet=True, arrival_auto_active=False,
+        ), 'planet')
 
         # Warning chime contract, cooldown, and load_soundscape_wav_bytes 5-key contract
         self.assertEqual(

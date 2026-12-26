@@ -62,7 +62,7 @@ def resolve_intentional_body_lock(
         return 'star'
     if t_type == 'planet' and _nav_body_distance_plausible(nav_target, body_kind='planet'):
         return 'planet'
-    if same_body_dest and body_is_planet and t_type in ('', 'planet'):
+    if same_body_dest and body_is_planet and t_type == '':
         return 'planet'
     return None
 
