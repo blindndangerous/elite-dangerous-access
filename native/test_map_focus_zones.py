@@ -52,6 +52,13 @@ class _FakeGraph:
             raise ValueError('missing')
         return obj['values'][name]
 
+    def reference(self, obj: dict, name: str, text: bool = False):
+        del text
+        val = obj.get('values', {}).get(name)
+        if isinstance(val, dict):
+            return val
+        raise ValueError('missing')
+
 
 def _node(addr: int, name: str | None = None, *, visible: bool = True, kind: str = 'container') -> dict:
     return {'address': addr, 'owner_slot': addr, 'name': name, 'kind': kind, 'own_visible': visible}
@@ -395,6 +402,677 @@ class MapFocusZonesTest(unittest.TestCase):
         )
         out = format_ui_focus(cur, prev_obs=prev)
         self.assertTrue(out.startswith('3D 지도, Inner Orion Spur' if is_ko else '3D map, Inner Orion Spur'), out)
+
+    def test_star_type_composite_vbox_and_int32_scroll_never_clip_controls(self) -> None:
+        from native.scaleform.container_nav import read_container_scroll_and_wrap
+
+        class _TypedFakeGraph(_FakeGraph):
+            def value(self, obj: dict, name: str, kind: str):
+                val = super().value(obj, name, kind)
+                if kind == 'int32' and not (isinstance(val, int) and not isinstance(val, bool)):
+                    raise TypeError(f'expected int32 for {name}')
+                if kind == 'number' and not isinstance(val, float):
+                    raise TypeError(f'expected number for {name}')
+                return val
+
+        content = _node(1, 'content')
+        lhp = _node(10, 'leftHandPanel')
+        dlp = _node(11, 'defaultLeftPanel')
+        lvl1 = _node(12, 'menuBtnsLevel1')
+        mbpl = _node(13, None)
+        vs = _node(14, 'panelsViewStack')
+        panel = _node(15, 'gmCheckboxButtonsPanel')
+        hdr = _node(16, 'lhsHeader')
+        toggle_all = _node(17, 'toggleAllButton')
+        cb_list = _node(18, 'checkboxBtnList')
+        irc = _node(19, None)
+        rows = [_node(100 + i, None) for i in range(15)]
+
+        nodes = {n['address']: n for n in (
+            content, lhp, dlp, lvl1, mbpl, vs, panel, hdr, toggle_all, cb_list, irc, *rows,
+        )}
+        objs = {
+            1: _obj(1, 'components::Content'),
+            10: _obj(10, 'components::LeftHandPanel'),
+            11: _obj(11, 'core.components::HBox'),
+            12: _obj(12, 'core.components::VDataPane'),
+            13: _obj(13, 'components::MenuButtonsAndPanelListComponent'),
+            14: _obj(14, 'core.components::ViewStack'),
+            15: _obj(15, 'components.leftHandPanels::GMCheckboxButtonListComponent'),
+            16: _obj(16, 'components::LHSHeaderDetails'),
+            17: _obj(17, 'core.components::Button', _enabled=True, _focusable=True),
+            18: _obj(18, 'core.components::VMenu', _currScrollPos=0, _maxScrollPos=1),
+            19: _obj(19, 'flash.display::Sprite'),
+            **{100 + i: _obj(100 + i, 'components.itemRenderers::CheckboxButton') for i in range(15)},
+        }
+        cmap = {
+            1: [lhp],
+            10: [dlp],
+            11: [lvl1],
+            12: [mbpl],
+            13: [vs],
+            14: [panel],
+            15: [hdr, toggle_all, cb_list],
+            18: [irc],
+            19: rows,
+        }
+        g = _TypedFakeGraph(nodes, objs, cmap, sprite_addrs={19})
+        anc_base = (
+            (content, objs[1]['class']),
+            (lhp, objs[10]['class']),
+            (dlp, objs[11]['class']),
+            (lvl1, objs[12]['class']),
+            (mbpl, objs[13]['class']),
+            (vs, objs[14]['class']),
+            (panel, objs[15]['class']),
+        )
+        anc_row = anc_base + ((cb_list, objs[18]['class']), (irc, None))
+
+        # int32 scroll slots are read accurately.
+        sc0 = read_container_scroll_and_wrap(g, objs[18], None)
+        self.assertTrue(sc0['is_scrollable'])
+        self.assertFalse(sc0['can_scroll_up'])
+        self.assertTrue(sc0['can_scroll_down'])
+
+        # O-type Stars (idx=0/15): Toggle All sits above checkboxBtnList -> MUST NOT block Up!
+        m_top = extract_map_focus_context(
+            g, content, rows[0], objs[100], 'CheckboxButton', anc_row,
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertTrue(m_top['at_top'])
+        self.assertFalse(m_top['can_escape_up'])
+        self.assertEqual(compute_map_boundary_flags(m_top)[0], False)
+
+        # Toggle All button: lhsHeader is chrome, checkboxBtnList sits below -> block Up only, NOT Down!
+        m_toggle = extract_map_focus_context(
+            g, content, toggle_all, objs[17], 'Button', anc_base,
+            'leftHandPanel', None, 'toggleAllButton', None, None, None,
+        )
+        self.assertTrue(m_toggle['can_escape_up'])
+        self.assertFalse(m_toggle['can_escape_down'])
+        self.assertEqual(compute_map_boundary_flags(m_toggle)[:2], (True, False))
+
+        # Non Sequence Stars (idx=14/15) with int32 curr=0 < max=1: MUST NOT block Down (Apply Filter to Route)!
+        m_mid = extract_map_focus_context(
+            g, content, rows[14], objs[114], 'CheckboxButton', anc_row,
+            'leftHandPanel', None, None, 14, None, None,
+        )
+        self.assertFalse(m_mid['at_bottom'])
+        self.assertFalse(m_mid['can_escape_down'])
+        self.assertEqual(compute_map_boundary_flags(m_mid)[1], False)
+
+        # Scrolled to bottom (curr=1, max=1) on bottom-most row (idx=15): blocks Down cleanly.
+        objs[18]['values']['_currScrollPos'] = 1
+        m_bot = extract_map_focus_context(
+            g, content, rows[14], objs[114], 'CheckboxButton', anc_row,
+            'leftHandPanel', None, None, 15, None, None,
+        )
+        self.assertTrue(m_bot['at_bottom'])
+        self.assertTrue(m_bot['can_escape_down'])
+        self.assertEqual(compute_map_boundary_flags(m_bot)[1], True)
+
+    def test_opaque_containers_scrollpane_and_generic_direction_fail_open(self) -> None:
+        content = _node(1, 'content')
+        lhp = _node(10, 'leftHandPanel')
+        panel = _node(11, 'panel')
+        grid = _node(12, 'powersGridList')
+        tree = _node(13, 'tradeRouteCommodityTreeMenu')
+        sp = _node(14, 'contentScrollPane')
+        unknown = _node(15, 'futureWidget')
+        dir_box = _node(16, 'customVBox')
+        btn_prev = _node(17, 'prevBtn')
+        btn_cur = _node(18, 'curBtn')
+        btn_next = _node(19, 'nextBtn')
+
+        nodes = {n['address']: n for n in (content, lhp, panel, grid, tree, sp, unknown, dir_box, btn_prev, btn_cur, btn_next)}
+        objs = {
+            1: _obj(1, 'components::Content'),
+            10: _obj(10, 'components::LeftHandPanel'),
+            11: _obj(11, 'components.leftHandPanels::GMOptionsComponent'),
+            12: _obj(12, 'core.components::VGridList'),
+            13: _obj(13, 'core.components::TreeMenu'),
+            14: _obj(14, 'core.components::ScrollPane', _vScroll=10.0, _vMaxScroll=100.0),
+            15: _obj(15, 'custom::FutureFilterContainer'),
+            16: _obj(16, 'custom::DirectedContainer', _direction='vertical'),
+            17: _obj(17, 'core.components::Button'),
+            18: _obj(18, 'core.components::Button'),
+            19: _obj(19, 'core.components::Button'),
+        }
+        cmap = {1: [lhp], 10: [panel], 16: [btn_prev, btn_cur, btn_next]}
+        g = _FakeGraph(nodes, objs, cmap)
+
+        # VGridList -> fails open on Up, Down, Right.
+        m_grid = extract_map_focus_context(
+            g, content, btn_cur, objs[18], 'Button',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (panel, objs[11]['class']), (grid, objs[12]['class'])),
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertEqual(compute_map_boundary_flags(m_grid), (False, False, False))
+
+        # TreeMenu -> fails open on Up, Down.
+        m_tree = extract_map_focus_context(
+            g, content, btn_cur, objs[18], 'Button',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (panel, objs[11]['class']), (tree, objs[13]['class'])),
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertEqual(compute_map_boundary_flags(m_tree)[:2], (False, False))
+
+        # ScrollPane with scroll room both ways -> fails open on Up, Down.
+        m_sp = extract_map_focus_context(
+            g, content, btn_cur, objs[18], 'Button',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (panel, objs[11]['class']), (sp, objs[14]['class'])),
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertEqual(compute_map_boundary_flags(m_sp)[:2], (False, False))
+
+        # Unknown future container -> strict fail-open on Up, Down.
+        m_unk = extract_map_focus_context(
+            g, content, btn_cur, objs[18], 'Button',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (panel, objs[11]['class']), (unknown, objs[15]['class'])),
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertEqual(compute_map_boundary_flags(m_unk)[:2], (False, False))
+
+        # Generic _direction='vertical' container with prev and next siblings -> fails open both ways.
+        m_dir = extract_map_focus_context(
+            g, content, btn_cur, objs[18], 'Button',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (dir_box, objs[16]['class'])),
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertEqual(compute_map_boundary_flags(m_dir)[:2], (False, False))
+
+    def test_lhs_header_live_reads_and_verified_null_focus_manager_skip_walk(self) -> None:
+        from unittest import mock
+        from native.scaleform import focus as sf_focus
+        from native.scaleform.models import UISessionCache
+        from native.scaleform.screens.map_panels import _read_lhs_header_texts
+
+        # 1. Reused lhsHeader singleton must reflect in-place category changes immediately (no stale TTL cache).
+        cache = UISessionCache(0x1000)
+        panel_node = _node(50, 'gmCheckboxButtonsPanel')
+        hdr_node = _node(51, 'lhsHeader')
+        hdr_obj = _obj(51, 'components::LHSHeaderDetails', headingLabel='Allegiance')
+        panel_obj = _obj(50, 'components.leftHandPanels::GMCheckboxButtonListComponent', lhsHeader=hdr_obj)
+        g = _FakeGraph({50: panel_node, 51: hdr_node}, {50: panel_obj, 51: hdr_obj}, {50: [hdr_node]})
+        with (
+            mock.patch('native.scaleform.screens.map_panels._read_references_fast', return_value={'lhsHeader': hdr_obj}),
+            mock.patch('native.scaleform.screens.map_panels._read_label_container_text', side_effect=['Allegiance', None, 'Star Class', None]) as m_lbl,
+        ):
+            self.assertEqual(_read_lhs_header_texts(g, panel_obj, panel_node, cache), ('Allegiance',))
+            self.assertEqual(_read_lhs_header_texts(g, panel_obj, panel_node, cache), ('Star Class',))
+            self.assertEqual(m_lbl.call_count, 4)
+
+        # 2. Verified-null FocusManager on MapUIApp skips _walk_focus_tree completely.
+        class _DummySess:
+            game = {'pid': 1, 'creation': 1, 'path': r'C:\synthetic\EliteDangerous64.exe'}
+            build_id = sf_focus.BUILD_ID
+            module_base = 0x1000
+            supports_fast_packet = False
+
+            def begin(self, *_a, **_kw):
+                return {}
+
+            def end(self):
+                return {'validated': True, 'identity_and_file_verified_at_end': True, 'elapsed_ms': 2}
+
+        root_node = _node(1, 'content')
+        map_graph = _FakeGraph({1: root_node}, {1: _obj(1, 'components::Content')}, {})
+        fake_io = mock.Mock()
+        fake_io.count = 1
+        fake_io._focus_manager_verified_null = False
+        map_graph.io = fake_io
+        chosen = (2, 'MapUIApp', 'map_ui', 'Galaxy Map', map_graph, {'root': '0x1'}, _obj(1, 'MapUIApp'))
+
+        def fake_fm_null(graph, **_kw):
+            graph.io._focus_manager_verified_null = True
+            return None
+
+        def fake_fm_unverified(graph, **_kw):
+            graph.io._focus_manager_verified_null = False
+            return None
+
+        with (
+            mock.patch.object(sf_focus, 'ModuleWatchReads', return_value=fake_io),
+            mock.patch.object(sf_focus, '_select_active_root', return_value=chosen),
+            mock.patch.object(sf_focus, '_read_focus_via_focus_manager', side_effect=fake_fm_null),
+            mock.patch.object(sf_focus, '_walk_focus_tree') as m_walk,
+            mock.patch.object(sf_focus, '_read_galaxy_map_labels_overlay', return_value=None),
+            mock.patch.object(sf_focus, '_read_map_selection_fallback', return_value=('galaxyMapOverlay', None, ('Sol',), None)),
+            mock.patch.object(sf_focus, '_finish_packet', return_value={'validated': True, 'identity_and_file_verified_at_end': True, 'elapsed_ms': 2}),
+        ):
+            snap = sf_focus.read_active_ui_focus(_DummySess(), game=_DummySess.game, gui_focus=6)
+            self.assertIsNotNone(snap)
+            self.assertEqual(snap.control_name, 'map_selection')
+            self.assertEqual(m_walk.call_count, 0)
+
+        with (
+            mock.patch.object(sf_focus, 'ModuleWatchReads', return_value=fake_io),
+            mock.patch.object(sf_focus, '_select_active_root', return_value=chosen),
+            mock.patch.object(sf_focus, '_read_focus_via_focus_manager', side_effect=fake_fm_unverified),
+            mock.patch.object(sf_focus, '_walk_focus_tree', return_value=None) as m_walk2,
+            mock.patch.object(sf_focus, '_read_galaxy_map_labels_overlay', return_value=None),
+            mock.patch.object(sf_focus, '_read_map_selection_fallback', return_value=('galaxyMapOverlay', None, ('Sol',), None)),
+            mock.patch.object(sf_focus, '_finish_packet', return_value={'validated': True, 'identity_and_file_verified_at_end': True, 'elapsed_ms': 2}),
+        ):
+            snap2 = sf_focus.read_active_ui_focus(_DummySess(), game=_DummySess.game, gui_focus=6)
+            self.assertIsNotNone(snap2)
+            self.assertEqual(m_walk2.call_count, 1)
+
+    def test_scaleform_skin_and_content_wrappers_match_live_hierarchy(self) -> None:
+        import struct
+        from native.scaleform.container_nav import is_node_visually_bottom
+        from native.scaleform.screens.map_panels import _find_visible_viewstack_child
+
+        class _LiveTypedGraph(_FakeGraph):
+            def value(self, obj: dict, name: str, kind: str):
+                val = super().value(obj, name, kind)
+                if kind == 'int32' and not (isinstance(val, int) and not isinstance(val, bool)):
+                    raise TypeError(f'expected int32 for {name}')
+                if kind == 'number' and not isinstance(val, float):
+                    raise TypeError(f'expected number for {name}')
+                return val
+
+        nodes: dict[int, dict] = {}
+        objs: dict[int, dict] = {}
+        cmap: dict[int, list[dict]] = {}
+        sprites: set[int] = set()
+        next_addr = [5000]
+
+        def alloc_sprite(name: str | None = None, *, visible: bool = True) -> dict:
+            addr = next_addr[0]
+            next_addr[0] += 1
+            n = _node(addr, name, visible=visible)
+            nodes[addr] = n
+            objs[addr] = _obj(addr, 'flash.display::Sprite', visible=visible)
+            sprites.add(addr)
+            return n
+
+        def add_container(addr: int, name: str | None, cls: str, logical_kids: list[dict], *, visible: bool = True, **vals) -> tuple[dict, dict, dict]:
+            skin = alloc_sprite(None, visible=True)
+            content_sp = alloc_sprite(None, visible=True)
+            n = _node(addr, name, visible=visible)
+            o = _obj(addr, cls, visible=visible, _content=objs[content_sp['address']], **vals)
+            nodes[addr] = n
+            objs[addr] = o
+            cmap[addr] = [skin, content_sp]
+            cmap[content_sp['address']] = list(logical_kids)
+            return n, o, content_sp
+
+        # Leaf nodes.
+        bm_btn = _node(1001, None)
+        col_btn = _node(1002, None)
+        g1_btn = _node(1003, None)
+        faction_btn = _node(1101, None)
+        star_type_btn = _node(1102, None)
+        lhs_hdr = _node(1201, 'lhsHeader')
+        toggle_all = _node(1202, 'toggleAllButton')
+        cb_irc = alloc_sprite(None)
+        cb_rows = [_node(1300 + i, None) for i in range(16)]
+        for n in (bm_btn, col_btn, g1_btn, faction_btn, star_type_btn, lhs_hdr, toggle_all, *cb_rows):
+            nodes[n['address']] = n
+
+        objs[1001] = _obj(1001, 'components.itemRenderers::LHSMenuButton', _enabled=True, _focusable=True)
+        objs[1002] = _obj(1002, 'components.itemRenderers::LHSMenuButton', _enabled=True, _focusable=True)
+        objs[1003] = _obj(1003, 'components.itemRenderers::LHSMenuButton', _enabled=True, _focusable=True)
+        objs[1101] = _obj(1101, 'components.itemRenderers::LHSMenuButton', _enabled=True, _focusable=True)
+        objs[1102] = _obj(1102, 'components.itemRenderers::LHSMenuButton', _enabled=True, _focusable=True)
+        objs[1201] = _obj(1201, 'components::LHSHeaderDetails', _focusable=False)
+        objs[1202] = _obj(1202, 'core.components::Button', _enabled=True, _focusable=True)
+        for i in range(16):
+            objs[1300 + i] = _obj(1300 + i, 'components.itemRenderers::CheckboxButton', _enabled=True, _focusable=True)
+
+        # Level-0 lists and groups (each with [_skinContainer, _content]).
+        bl0 = _node(1010, 'buttonsList')
+        bl0_irc = alloc_sprite(None)
+        nodes[1010] = bl0
+        objs[1010] = _obj(1010, 'core.components::VList', _itemRendererContainer=objs[bl0_irc['address']], _currScrollPos=0, _maxScrollPos=0, _focusable=True)
+        cmap[1010] = [alloc_sprite(), bl0_irc]
+        cmap[bl0_irc['address']] = [bm_btn, col_btn]
+
+        bl1 = _node(1011, 'buttonsList')
+        bl1_irc = alloc_sprite(None)
+        nodes[1011] = bl1
+        objs[1011] = _obj(1011, 'core.components::VList', _itemRendererContainer=objs[bl1_irc['address']], _currScrollPos=0, _maxScrollPos=0, _focusable=True)
+        cmap[1011] = [alloc_sprite(), bl1_irc]
+        cmap[bl1_irc['address']] = [g1_btn]
+
+        div0 = _node(1012, 'divider')
+        nodes[1012] = div0
+        objs[1012] = _obj(1012, 'core.components::Asset', _focusable=False)
+        grp0, _grp0_o, grp0_c = add_container(1020, None, 'components::MenuButtonListComponent', [bl0, div0], _focusable=True)
+        grp1, _grp1_o, _grp1_c = add_container(1021, None, 'components::MenuButtonListComponent', [bl1], _focusable=True)
+
+        lvl0_rc, lvl0_rc_o, lvl0_rc_c = add_container(1030, None, 'core.components::VBox', [grp0, grp1], _focusable=True)
+        lvl0, _lvl0_o, lvl0_c = add_container(1031, 'menuBtnsLevel0', 'core.components::VDataPane', [lvl0_rc], _rendererContainer=lvl0_rc_o, _focusable=True)
+
+        # Checkbox subpanel inside ViewStack (realistic [_skinContainer, _content] on every container).
+        cb_list = _node(1210, 'checkboxBtnList')
+        nodes[1210] = cb_list
+        objs[1210] = _obj(1210, 'core.components::VMenu', _itemRendererContainer=objs[cb_irc['address']], _currScrollPos=0, _maxScrollPos=1, _focusable=True)
+        cmap[1210] = [alloc_sprite(), cb_irc]
+        cmap[cb_irc['address']] = list(cb_rows)
+
+        cb_panel, _cb_panel_o, cb_panel_c = add_container(
+            1220, 'gmCheckboxButtonsPanel', 'components.leftHandPanels::GMCheckboxButtonListComponent',
+            [lhs_hdr, toggle_all, cb_list], _focusable=True,
+        )
+        vs, vs_o, vs_c = add_container(1230, 'panelsViewStack', 'core.components::ViewStack', [cb_panel], _visibleIndex=0, _focusable=True)
+
+        # Level-1 MenuButtonsAndPanelListComponent inside menuBtnsLevel1.
+        mb_list = _node(1110, 'menuButtonsList')
+        mb_irc = alloc_sprite(None)
+        nodes[1110] = mb_list
+        objs[1110] = _obj(1110, 'components::MapUIVList', _itemRendererContainer=objs[mb_irc['address']], _currScrollPos=0, _maxScrollPos=0, _focusable=True)
+        cmap[1110] = [alloc_sprite(), mb_irc]
+        cmap[mb_irc['address']] = [faction_btn, star_type_btn]
+
+        mbpl, _mbpl_o, mbpl_c = add_container(1120, None, 'components::MenuButtonsAndPanelListComponent', [mb_list, vs], _focusable=True)
+        lvl1_rc, lvl1_rc_o, lvl1_rc_c = add_container(1130, None, 'core.components::VBox', [mbpl], _focusable=True)
+        lvl1, lvl1_o, lvl1_c = add_container(1131, 'menuBtnsLevel1', 'core.components::VDataPane', [lvl1_rc], _rendererContainer=lvl1_rc_o, visible=False, _focusable=False)
+
+        # Top-level LeftHandPanel, defaultLeftPanel, RightHandPanel, Content.
+        dlp, _dlp_o, dlp_c = add_container(1040, 'defaultLeftPanel', 'core.components::HBox', [lvl0, lvl1], _focusable=True)
+        lhp, _lhp_o, lhp_c = add_container(1050, 'leftHandPanel', 'components::LeftHandPanel', [dlp], _focusable=True)
+        rhp, rhp_o, _rhp_c = add_container(1060, 'rightHandPanel', 'components::RightHandPanel', [], visible=False, _focusable=False)
+        content, _content_o, _content_c = add_container(1070, 'content', 'components::Content', [lhp, rhp], rightHandPanel=rhp_o)
+
+        g = _LiveTypedGraph(nodes, objs, cmap, sprite_addrs=sprites)
+
+        # 1. GMCheckboxButtonListComponent: Toggle All blocks Up only, NEVER cuts off checkboxBtnList.
+        anc_cb_panel = (
+            (content, objs[1070]['class']),
+            (lhp, objs[1050]['class']),
+            (lhp_c, None),
+            (dlp, objs[1040]['class']),
+            (dlp_c, None),
+            (lvl1, objs[1131]['class']),
+            (lvl1_c, None),
+            (lvl1_rc, objs[1130]['class']),
+            (lvl1_rc_c, None),
+            (mbpl, objs[1120]['class']),
+            (mbpl_c, None),
+            (vs, objs[1230]['class']),
+            (vs_c, None),
+            (cb_panel, objs[1220]['class']),
+            (cb_panel_c, None),
+        )
+        m_toggle = extract_map_focus_context(
+            g, content, toggle_all, objs[1202], 'Button', anc_cb_panel,
+            'leftHandPanel', None, 'toggleAllButton', None, None, None,
+        )
+        self.assertTrue(m_toggle['can_escape_up'])
+        self.assertFalse(m_toggle['can_escape_down'])
+        self.assertTrue(m_toggle['can_escape_right'])
+        self.assertEqual(compute_map_boundary_flags(m_toggle), (True, False, True))
+
+        # O-type Stars (idx=0): Toggle All sits above -> cannot escape Up; B-type below -> cannot escape Down.
+        anc_cb_row = anc_cb_panel + ((cb_list, objs[1210]['class']), (cb_irc, None))
+        m_cb0 = extract_map_focus_context(
+            g, content, cb_rows[0], objs[1300], 'CheckboxButton', anc_cb_row,
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertFalse(m_cb0['can_escape_up'])
+        self.assertFalse(m_cb0['can_escape_down'])
+
+        # Non Sequence Stars (idx=14, curr=0 < max=1): cannot escape Down (reaches Apply Filter to Route).
+        m_cb14 = extract_map_focus_context(
+            g, content, cb_rows[14], objs[1314], 'CheckboxButton', anc_cb_row,
+            'leftHandPanel', None, None, 14, None, None,
+        )
+        self.assertFalse(m_cb14['at_bottom'])
+        self.assertFalse(m_cb14['can_escape_down'])
+
+        # Apply Filter to Route (idx=15, curr=1 == max=1): blocks Down cleanly.
+        objs[1210]['values']['_currScrollPos'] = 1
+        m_cb15 = extract_map_focus_context(
+            g, content, cb_rows[15], objs[1315], 'CheckboxButton', anc_cb_row,
+            'leftHandPanel', None, None, 15, None, None,
+        )
+        self.assertTrue(m_cb15['at_bottom'])
+        self.assertTrue(m_cb15['can_escape_down'])
+        self.assertEqual(compute_map_boundary_flags(m_cb15)[1], True)
+
+        # 2. left_level0 with hidden/non-focusable menuBtnsLevel1.
+        anc_l0 = (
+            (content, objs[1070]['class']),
+            (lhp, objs[1050]['class']),
+            (lhp_c, None),
+            (dlp, objs[1040]['class']),
+            (dlp_c, None),
+            (lvl0, objs[1031]['class']),
+            (lvl0_c, None),
+            (lvl0_rc, objs[1030]['class']),
+            (lvl0_rc_c, None),
+            (grp0, objs[1020]['class']),
+            (grp0_c, None),
+            (bl0, objs[1010]['class']),
+            (bl0_irc, None),
+        )
+        m_bm = extract_map_focus_context(
+            g, content, bm_btn, objs[1001], 'LHSMenuButton', anc_l0,
+            'leftHandPanel', None, None, 0, False, None,
+        )
+        self.assertEqual((m_bm['group_index'], m_bm['group_count']), (0, 2))
+        self.assertTrue(m_bm['can_escape_up'])
+        self.assertFalse(m_bm['can_escape_down'])
+        self.assertTrue(m_bm['can_escape_right'])
+        self.assertEqual(compute_map_boundary_flags(m_bm), (True, False, True))
+
+        m_col = extract_map_focus_context(
+            g, content, col_btn, objs[1002], 'LHSMenuButton', anc_l0,
+            'leftHandPanel', None, None, 1, False, None,
+        )
+        self.assertFalse(m_col['can_escape_up'])
+        self.assertFalse(m_col['can_escape_down'])
+        self.assertTrue(m_col['can_escape_right'])
+
+        # When menuBtnsLevel1 is visible and focusable, Right can escape into it.
+        lvl1['own_visible'] = True
+        lvl1_o['own_visible'] = True
+        lvl1_o['values']['_focusable'] = True
+        m_bm_exp = extract_map_focus_context(
+            g, content, bm_btn, objs[1001], 'LHSMenuButton', anc_l0,
+            'leftHandPanel', None, None, 0, True, None,
+        )
+        self.assertFalse(m_bm_exp['can_escape_right'])
+
+        # 3. left_level1 with active panelsViewStack -> Right can enter subpanel.
+        anc_l1 = (
+            (content, objs[1070]['class']),
+            (lhp, objs[1050]['class']),
+            (lhp_c, None),
+            (dlp, objs[1040]['class']),
+            (dlp_c, None),
+            (lvl1, objs[1131]['class']),
+            (lvl1_c, None),
+            (lvl1_rc, objs[1130]['class']),
+            (lvl1_rc_c, None),
+            (mbpl, objs[1120]['class']),
+            (mbpl_c, None),
+            (mb_list, objs[1110]['class']),
+            (mb_irc, None),
+        )
+        m_fi = extract_map_focus_context(
+            g, content, faction_btn, objs[1101], 'LHSMenuButton', anc_l1,
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertTrue(m_fi['can_escape_up'])
+        self.assertFalse(m_fi['can_escape_down'])
+        self.assertFalse(m_fi['can_escape_right'])
+        self.assertEqual(compute_map_boundary_flags(m_fi), (True, False, False))
+
+        m_st = extract_map_focus_context(
+            g, content, star_type_btn, objs[1102], 'LHSMenuButton', anc_l1,
+            'leftHandPanel', None, None, 1, None, None,
+        )
+        self.assertFalse(m_st['can_escape_up'])
+        self.assertTrue(m_st['can_escape_down'])
+        self.assertFalse(m_st['can_escape_right'])
+        self.assertEqual(compute_map_boundary_flags(m_st), (False, True, False))
+
+        # 4. _find_visible_viewstack_child unwraps ViewStack._content (not _skinContainer).
+        active_obj, active_node = _find_visible_viewstack_child(g, vs_o, vs, None)
+        self.assertIsNotNone(active_node)
+        self.assertEqual(active_node['address'], cb_panel['address'])
+        self.assertIsNotNone(active_obj)
+        self.assertEqual(active_obj['class'], 'components.leftHandPanels::GMCheckboxButtonListComponent')
+
+        # 5. is_node_visually_bottom handles gp == 0 (identity transform at y=0) and fails open when all gp == 0.
+        r0 = {'address': 0x1000, 'owner_slot': 0x10}
+        r1 = {'address': 0x2000, 'owner_slot': 0x20}
+
+        class _GeomIO:
+            def __init__(self, mem: dict[int, bytes]) -> None:
+                self._mem = mem
+
+            def read(self, addr, *_args):
+                return self._mem[addr]
+
+            def read_many(self, reqs):
+                return [self._mem[r[0]] for r in reqs]
+
+        g_mixed = _FakeGraph({}, {}, {})
+        g_mixed.io = _GeomIO({
+            0x1050: struct.pack('<Q', 0),
+            0x2050: struct.pack('<Q', 0x3000),
+            0x3000: struct.pack('<2i', 0, 600),
+        })
+        self.assertFalse(is_node_visually_bottom(g_mixed, r0, [r0, r1]))
+        self.assertTrue(is_node_visually_bottom(g_mixed, r1, [r0, r1]))
+
+        g_zero = _FakeGraph({}, {}, {})
+        g_zero.io = _GeomIO({
+            0x1050: struct.pack('<Q', 0),
+            0x2050: struct.pack('<Q', 0),
+        })
+        self.assertFalse(is_node_visually_bottom(g_zero, r0, [r0, r1]))
+        self.assertFalse(is_node_visually_bottom(g_zero, r1, [r0, r1]))
+
+    def test_map_lhs_button_own_identity_beats_open_viewstack_panel_header(self) -> None:
+        from native.scaleform.screens.map_panels import _peek_map_button_details
+
+        nodes: dict[int, dict] = {}
+        objs: dict[int, dict] = {}
+        cmap: dict[int, list[dict]] = {}
+        sprites: set[int] = set()
+        next_addr = [8000]
+
+        def alloc_sprite() -> dict:
+            addr = next_addr[0]
+            next_addr[0] += 1
+            n = _node(addr, None)
+            nodes[addr] = n
+            objs[addr] = _obj(addr, 'flash.display::Sprite')
+            sprites.add(addr)
+            return n
+
+        def add_container(addr: int, name: str | None, cls: str, kids: list[dict], **vals) -> tuple[dict, dict, dict]:
+            skin = alloc_sprite()
+            content_sp = alloc_sprite()
+            n = _node(addr, name)
+            o = _obj(addr, cls, _content=objs[content_sp['address']], **vals)
+            nodes[addr] = n
+            objs[addr] = o
+            cmap[addr] = [skin, content_sp]
+            cmap[content_sp['address']] = list(kids)
+            return n, o, content_sp
+
+        # Header nodes on gmCheckboxButtonsPanel ("Map mode" / "Star Class").
+        h_sub_lbl = _node(2101, 'headingLabel')
+        h_main_lbl = _node(2102, 'mainHeadingLabel')
+        h_sub_tf = _node(2103, 'label', kind='text')
+        h_main_tf = _node(2104, 'label', kind='text')
+        h_sub_obj = _obj(2101, 'core.components::Label')
+        h_main_obj = _obj(2102, 'core.components::Label')
+        lhs_hdr_node = _node(2105, 'lhsHeader')
+        lhs_hdr_obj = _obj(2105, 'components::LHSHeaderDetails', headingLabel=h_sub_obj, mainHeadingLabel=h_main_obj)
+        for n, o in ((h_sub_lbl, h_sub_obj), (h_main_lbl, h_main_obj), (lhs_hdr_node, lhs_hdr_obj)):
+            nodes[n['address']] = n
+            objs[n['address']] = o
+        nodes[h_sub_tf['address']] = h_sub_tf
+        nodes[h_main_tf['address']] = h_main_tf
+        cmap[2101] = [h_sub_tf]
+        cmap[2102] = [h_main_tf]
+        cmap[2105] = [h_sub_lbl, h_main_lbl]
+
+        cb_panel, _cb_panel_o, _cb_panel_c = add_container(
+            2110, 'gmCheckboxButtonsPanel', 'components.leftHandPanels::GMCheckboxButtonListComponent',
+            [lhs_hdr_node], lhsHeader=lhs_hdr_obj,
+        )
+        vs, vs_o, _vs_c = add_container(2120, 'panelsViewStack', 'core.components::ViewStack', [cb_panel], _visibleIndex=0)
+        mbpl, _mbpl_o, _mbpl_c = add_container(
+            2130, None, 'components::MenuButtonsAndPanelListComponent', [vs], panelsViewStack=vs_o,
+        )
+        lvl1, lvl1_o, _lvl1_c = add_container(2140, 'menuBtnsLevel1', 'core.components::VDataPane', [mbpl])
+        lhp, lhp_o, _lhp_c = add_container(2150, 'leftHandPanel', 'components::LeftHandPanel', [lvl1], menuBtnsLevel1=lvl1_o)
+        tip_node = _node(2160, 'lhsButtonDetailsComponent', visible=False)
+        tip_obj = _obj(2160, 'components::LHSButtonDetailsComponent', visible=False)
+        nodes[2160] = tip_node
+        objs[2160] = tip_obj
+        content, _content_o, _content_c = add_container(
+            2170, 'content', 'components::Content', [lhp, tip_node],
+            leftHandPanel=lhp_o, lhsButtonDetailsComponent=tip_obj,
+        )
+
+        # LHSMenuButton mocks whose tooltips are hidden and _data.label is empty/missing.
+        btn_sec = _obj(2201, 'components.itemRenderers::LHSMenuButton', _data={'iconString': 'GM_Security'})
+        btn_star = _obj(2202, 'components.itemRenderers::LHSMenuButton', _data={'iconString': 'GM_StarType'})
+        btn_blank = _obj(2203, 'components.itemRenderers::LHSMenuButton', _data={})
+        btn_pilot = _obj(2204, 'components.itemRenderers::LHSMenuButton', _data={'iconString': 'GM_PilotFed'})
+
+        g = _FakeGraph(nodes, objs, cmap, sprite_addrs=sprites)
+        # Provide text strings for LHSHeaderDetails labels so panel-header fallback WOULD return ('Map mode', 'Star Class').
+        hdr_texts = {2103: 'Map mode', 2104: 'Star Class'}
+        g.menu.string = lambda *_a: ''
+        g.text = lambda node_addr, *_a: hdr_texts.get(node_addr, '')
+        orig_value = g.value
+
+        def _with_text(o: dict, nm: str, kd: str):
+            if nm == 'text' and o['display'] in hdr_texts:
+                return hdr_texts[o['display']]
+            return orig_value(o, nm, kd)
+
+        g.value = _with_text
+        # Attach a simple _read_label_container_text patch so header lookup returns live text deterministically.
+        from unittest import mock
+
+        anc_l1 = (
+            (content, objs[2170]['class']),
+            (lhp, objs[2150]['class']),
+            (lvl1, objs[2140]['class']),
+            (mbpl, objs[2130]['class']),
+        )
+        anc_l0 = (
+            (content, objs[2170]['class']),
+            (lhp, objs[2150]['class']),
+        )
+
+        def _fake_label(_g, ref, fld, _cache):
+            if ref is lhs_hdr_obj:
+                return 'Map mode' if fld == 'headingLabel' else 'Star Class'
+            return None
+
+        with mock.patch('native.scaleform.screens.map_panels._read_label_container_text', side_effect=_fake_label):
+            # 1. Untoggled L1 button with own icon -> 'Security', NOT active panel 'Star Class'.
+            self.assertEqual(
+                _peek_map_button_details(g, anc_l1, 'LHSMenuButton', False, None, btn_obj=btn_sec),
+                (('Security',), None),
+            )
+            # 2. Toggled L1 button with own icon -> 'Star Type', NOT active panel 'Star Class'.
+            self.assertEqual(
+                _peek_map_button_details(g, anc_l1, 'LHSMenuButton', True, None, btn_obj=btn_star),
+                (('Star Type',), None),
+            )
+            # 3. Untoggled L1 button with NO _data and NO icon -> empty, NEVER hijacks active panel header.
+            self.assertEqual(
+                _peek_map_button_details(g, anc_l1, 'LHSMenuButton', False, None, btn_obj=btn_blank),
+                ((), None),
+            )
+            # 4. Expanded L0 button with own icon while Star Class panel is open -> 'Pilot Fed', NOT ('Star Class', 'Map mode').
+            self.assertEqual(
+                _peek_map_button_details(g, anc_l0, 'LHSMenuButton', True, None, btn_obj=btn_pilot),
+                (('Pilot Fed',), None),
+            )
 
 
 if __name__ == '__main__':

@@ -380,6 +380,10 @@ def _read_focus_via_focus_manager(
     Returns a focus hit dict on verified match, or None to trigger fail-closed tree-walk fallback.
     """
     io = getattr(graph, 'io', None)
+    try:
+        io._focus_manager_verified_null = False
+    except Exception:
+        pass
     if (cache is None
             or io is None
             or not callable(getattr(io, 'read_many', None))
@@ -484,7 +488,13 @@ def _read_focus_via_focus_manager(
                 cache.root_managers.pop(holder, None)
             return None
         cur_focus = struct.unpack('<Q', cf_raw)[0]
-        if not cur_focus or (cur_focus & 7):
+        if cur_focus == 0:
+            try:
+                io._focus_manager_verified_null = True
+            except Exception:
+                pass
+            return None
+        if cur_focus & 7:
             return None
         foc_obj = graph.instance(cur_focus, fm_inst + fm['cf_offset'])
         if foc_obj.get('own_visible') is False:

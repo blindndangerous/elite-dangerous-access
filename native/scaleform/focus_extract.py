@@ -218,6 +218,12 @@ def _extract_focused_node_hit(
             texts, description = _order_and_clean_texts(named_texts)
     elif short_cls in _TABULAR_CONTAINER_CLASSES:
         texts, description = _collect_structured_texts(graph, node, max_nodes=160)
+    elif (
+        root_class == 'MapUIApp'
+        and short_cls in ('VBox', 'Box', 'ScrollPane')
+        and _find_ancestor(ancestors, names=('panelsContainer',)) is not None
+    ):
+        texts, description = _peek_map_rhs_summary(graph, ancestors)
     else:
         trunc: list[bool] = []
         named_texts = _collect_named_texts(graph, node, max_nodes=48, truncated_out=trunc)
