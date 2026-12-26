@@ -356,7 +356,7 @@ class SnapshotsMixin:
         enabled: bool,
         *,
         callback=None,
-        interval_s: float = 0.40,
+        interval_s: float = 0.16,
     ) -> None:
         """Enable lightweight periodic Galaxy Map camera and star polling while GuiFocus == 6."""
         with self._lock:

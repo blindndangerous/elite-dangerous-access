@@ -164,13 +164,13 @@ class GalaxyMapNavigatorTests(unittest.TestCase):
                 nav.set_map_active(True)
                 nav.refresh_snapshot(snap)
 
-                # Step boundaries and items
-                self.assertIn('1/3', nav.step(-1))  # clamps at first
+                # Circular step wrap-around and items
+                self.assertIn("3/3 Jackson's Lighthouse", nav.step(-1))  # wraps 1/3 -> 3/3
+                self.assertIn('1/3 Carener', nav.step(1))  # wraps 3/3 -> 1/3
                 msg2 = nav.step(1)
                 self.assertIn('2/3 Core Sys Sector BA-A c0-29', msg2)
                 msg3 = nav.step(1)
                 self.assertIn("3/3 Jackson's Lighthouse", msg3)
-                self.assertIn('3/3', nav.step(1))  # clamps at last
 
                 # Detail & clipboard copy
                 det = nav.detail()
@@ -606,6 +606,856 @@ class GalaxyMapHotkeysAndStateTests(unittest.TestCase):
                 harness_next = _HotkeyHarness()
                 harness_next._handle_galaxy_map_hotkey('map_next')
                 self.assertIn('1/2', harness_next.delivered[0].text)
+
+    def test_streaming_grace_wait_post_settle_auto_update_and_step_refresh_both_langs(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        def _make_stars(count: int, *, base_addr: int = 1000, origin_x: float = 0.0) -> tuple[GalaxyMapStarView, ...]:
+            return tuple(
+                GalaxyMapStarView(
+                    system_address=base_addr + i,
+                    star_system=f'TestSys {i}',
+                    star_class='K',
+                    star_pos=(origin_x + float(i) * 2.0, 0.0, 0.0),
+                    name_source='catalog',
+                )
+                for i in range(count)
+            )
+
+        def _snap(cam: GalaxyMapCameraView, stars: tuple[GalaxyMapStarView, ...], render_count: int) -> GalaxyMapSnapshot:
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=cam,
+                stars=stars,
+                active_render_count=render_count,
+            )
+
+        for lang, ready_tok, update_tok in (
+            ('ko', '29개', '33개'),
+            ('en', '29 stars', '33 stars'),
+        ):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(settle_seconds=0.45, clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                nav.set_map_active(True)
+                c0 = _cam(pivot=(10.0, 0.0, 0.0), zoom=80.0)
+
+                # 1. Initial arrival with render=29, stars=0 waits silently instead of saying empty.
+                self.assertIsNone(nav.consume_snapshot(_snap(c0, (), 29)))
+                self.assertTrue(nav.needs_refresh_for_step())
+
+                # Stars arrive within grace wait -> settles cleanly onto all 29 stars.
+                now[0] = 10.6
+                msg_init = nav.consume_snapshot(_snap(c0, _make_stars(29, origin_x=10.0), 29))
+                self.assertIsNotNone(msg_init)
+                self.assertIn(ready_tok, msg_init)
+                self.assertFalse(nav.needs_refresh_for_step())
+
+                # 2. Camera pan stop with render=29, stars=0 waits silently, then settles on full list.
+                c1 = _cam(pivot=(500.0, 0.0, 0.0), zoom=80.0)
+                now[0] = 11.0
+                self.assertIsNone(nav.consume_snapshot(_snap(c1, (), 29)))
+                self.assertTrue(nav.needs_refresh_for_step())
+                now[0] = 11.6
+                self.assertIsNone(nav.consume_snapshot(_snap(c1, (), 29)))
+                now[0] = 12.1
+                msg_pan = nav.consume_snapshot(_snap(c1, _make_stars(29, base_addr=2000, origin_x=500.0), 29))
+                self.assertIsNotNone(msg_pan)
+                self.assertIn(ready_tok, msg_pan)
+
+                # 3. Partial settle after timeout (1/33) auto-updates when all 33 arrive; ±1 flicker is silent.
+                c2 = _cam(pivot=(900.0, 0.0, 0.0), zoom=80.0)
+                now[0] = 13.0
+                self.assertIsNone(nav.consume_snapshot(_snap(c2, (), 33)))
+                now[0] = 13.5  # first stationary poll starts grace wait (render=33, stars=0)
+                self.assertIsNone(nav.consume_snapshot(_snap(c2, (), 33)))
+                now[0] = 15.5  # past _STREAM_WAIT_MAX_S (1.8s)
+                msg_partial = nav.consume_snapshot(_snap(c2, _make_stars(1, base_addr=3000, origin_x=900.0), 33))
+                self.assertIsNotNone(msg_partial)
+                now[0] = 16.0
+                msg_full = nav.consume_snapshot(_snap(c2, _make_stars(33, base_addr=3000, origin_x=900.0), 33))
+                self.assertIsNotNone(msg_full)
+                self.assertIn(update_tok, msg_full)
+                # Minor ±1 boundary flicker updates silently without speaking.
+                now[0] = 16.4
+                self.assertIsNone(nav.consume_snapshot(_snap(c2, _make_stars(32, base_addr=3000, origin_x=900.0), 32)))
+                self.assertEqual(nav.status()['item_count'], 32)
+
+                # 4. Late arrival after timeout (0 -> 29) auto-updates and speaks.
+                c3 = _cam(pivot=(1300.0, 0.0, 0.0), zoom=80.0)
+                now[0] = 17.0
+                self.assertIsNone(nav.consume_snapshot(_snap(c3, (), 29)))
+                now[0] = 17.5  # first stationary poll starts grace wait
+                self.assertIsNone(nav.consume_snapshot(_snap(c3, (), 29)))
+                now[0] = 19.5  # past grace window -> settles empty with active_render_count=29
+                self.assertIsNotNone(nav.consume_snapshot(_snap(c3, (), 29)))
+                self.assertTrue(nav.needs_refresh_for_step())
+                now[0] = 20.0
+                msg_late = nav.consume_snapshot(_snap(c3, _make_stars(29, base_addr=4000, origin_x=1300.0), 29))
+                self.assertIsNotNone(msg_late)
+                self.assertIn(ready_tok, msg_late)
+                self.assertFalse(nav.needs_refresh_for_step())
+
+                # 5. Immediate map_next refreshes without Alt+R when camera_moving=True.
+                fresh_snap = _snap(_cam(pivot=(1700.0, 0.0, 0.0), zoom=80.0), _make_stars(5, base_addr=5000, origin_x=1700.0), 5)
+                snap_calls = [0]
+
+                def _req_snap(timeout=1.2):
+                    snap_calls[0] += 1
+                    return fresh_snap
+
+                gate_calls: list[dict] = []
+
+                class _MonitorWorker(GalaxyMapRuntimeMixin):
+                    def __init__(self) -> None:
+                        self.stop = threading.Event()
+                        self._galaxy_map_samples = queue.SimpleQueue()
+                        self.galaxy_map_navigator = GalaxyMapNavigator(settle_seconds=0.45, clock=lambda: now[0])
+                        self.galaxy_map_navigator.set_map_active(True)
+                        self.galaxy_map_navigator.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                        self.provider = SimpleNamespace(
+                            request_galaxy_map_snapshot=_req_snap,
+                            latest_galaxy_map_snapshot=lambda max_age_s=60.0: fresh_snap,
+                            on_map_canvas=lambda: True,
+                        )
+                        self.dashboard_gate = SimpleNamespace(
+                            is_open=False,
+                            set_galaxy_map_snap_state=lambda **kw: gate_calls.append(kw),
+                        )
+                        self.engine = SimpleNamespace(
+                            make_message=lambda txt, prio, key, scope=None: SimpleNamespace(text=txt, key=key),
+                        )
+                        self.state: dict = {}
+                        self.delivered: list = []
+                        self.recorded: list = []
+
+                    def _hotkey_out_of_game_blocked(self) -> bool:
+                        return False
+
+                    def _refresh_owner_after_blocking_call(self) -> bool:
+                        return True
+
+                    def _is_game_foreground(self) -> bool:
+                        return True
+
+                    def _read_valid_state(self, key: str):
+                        if key == 'navigation.gui_focus':
+                            return 6
+                        return None
+
+                    def deliver(self, msgs) -> None:
+                        self.delivered.extend(msgs)
+
+                    def record(self, src, kind, payload) -> None:
+                        self.recorded.append((src, kind, payload))
+
+                with patch('elite_access.runtime.galaxy_map_mixin.UIProvider', SimpleNamespace):
+                    w = _MonitorWorker()
+                    w._on_galaxy_map_sample(fresh_snap)
+                    w._poll_galaxy_map_monitor()
+                    self.assertTrue(any(c.get('armed') for c in gate_calls))
+                    # Simulate camera moving so stepping triggers immediate snapshot refresh.
+                    w.galaxy_map_navigator.consume_snapshot(_snap(_cam(pivot=(1900.0, 0.0, 0.0), zoom=80.0), (), 5))
+                    self.assertTrue(w.galaxy_map_navigator.needs_refresh_for_step())
+                    w._handle_galaxy_map_hotkey('map_next')
+                    self.assertEqual(snap_calls[0], 1)
+                    self.assertIn('1/5', w.delivered[-1].text)
+
+    def test_mid_pan_ticker_reports_distance_sector_and_zoom_both_langs(self) -> None:
+        from types import SimpleNamespace
+
+        def _cam_sec(pivot, *, zoom=80.0, yaw_deg=0.0, pitch_deg=45.0, sector='Outopps'):
+            c = _cam(pivot=pivot, yaw_deg=yaw_deg, pitch_deg=pitch_deg, zoom=zoom)
+            return GalaxyMapCameraView(
+                pitch_deg=c.pitch_deg,
+                yaw_deg=c.yaw_deg,
+                zoom=c.zoom,
+                pivot_pos=c.pivot_pos,
+                eye_pos=c.eye_pos,
+                right_vec=c.right_vec,
+                up_vec=c.up_vec,
+                forward_vec=c.forward_vec,
+                forward_xz=c.forward_xz,
+                camera_sector=sector,
+            )
+
+        def _snap(cam, stars=(), render_count=0):
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=cam,
+                stars=stars,
+                active_render_count=render_count,
+            )
+
+        for lang, pan_tok, zoom_tok, zoom_ov_tok, zoom_in_tok in (
+            ('ko', '광년, Outopps', '줌 아웃 300광년', '줌 아웃 520광년, 은하 시야', '줌 인 180광년'),
+            ('en', 'ly, Outopps', 'Zoom out 300 ly', 'Zoom out 520 ly, galactic view', 'Zoom in 180 ly'),
+        ):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                nav.set_map_active(True)
+                init_msg = nav.consume_snapshot(_snap(_cam_sec((100.0, 0.0, 0.0), sector='Sol'), _sample_snapshot().stars, 3))
+                self.assertIsNotNone(init_msg)
+
+                # First moving sample stays silent.
+                now[0] = 10.2
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((400.0, 0.0, 0.0), sector='Outopps'))))
+
+                # Sector change within 0.50s stays silent.
+                now[0] = 10.5
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((600.0, 0.0, 0.0), sector='Outopps'))))
+
+                # Sector change past 0.50s with >= 10 ly delta emits short ticker.
+                now[0] = 10.8
+                tick_sec = nav.consume_snapshot(_snap(_cam_sec((1200.0, 0.0, 0.0), sector='Outopps')))
+                self.assertIsNotNone(tick_sec)
+                assert tick_sec is not None
+                self.assertIn('1200', tick_sec)
+                self.assertIn(pan_tok, tick_sec)
+
+                # Same-sector pan < 1.15s since last tick stays silent.
+                now[0] = 11.4
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((1350.0, 0.0, 0.0), sector='Outopps'))))
+
+                # Continuous pan past 1.15s emits next distance+sector ticker.
+                now[0] = 12.0
+                tick_pan = nav.consume_snapshot(_snap(_cam_sec((1500.0, 0.0, 0.0), sector='Outopps')))
+                self.assertIsNotNone(tick_pan)
+                assert tick_pan is not None
+                self.assertIn('1500', tick_pan)
+                self.assertIn(pan_tok, tick_pan)
+
+                # Zoom-only hold emits zoom ticker at 0.40s cadence with direction and galactic-view tag.
+                now[0] = 13.2
+                tick_zoom = nav.consume_snapshot(_snap(_cam_sec((1500.0, 0.0, 0.0), zoom=300.0, sector='Outopps')))
+                self.assertIsNotNone(tick_zoom)
+                assert tick_zoom is not None
+                self.assertIn(zoom_tok, tick_zoom)
+
+                now[0] = 13.65
+                tick_zoom_ov = nav.consume_snapshot(_snap(_cam_sec((1500.0, 0.0, 0.0), zoom=520.0, sector='Outopps')))
+                self.assertIsNotNone(tick_zoom_ov)
+                assert tick_zoom_ov is not None
+                self.assertIn(zoom_ov_tok, tick_zoom_ov)
+
+                now[0] = 14.10
+                tick_zoom_in = nav.consume_snapshot(_snap(_cam_sec((1500.0, 0.0, 0.0), zoom=180.0, sector='Outopps')))
+                self.assertIsNotNone(tick_zoom_in)
+                assert tick_zoom_in is not None
+                self.assertIn(zoom_in_tok, tick_zoom_in)
+
+                # Rotation-only hold stays silent even past 1.15s.
+                now[0] = 16.0
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((1500.0, 0.0, 0.0), zoom=180.0, yaw_deg=90.0, sector='Outopps'))))
+
+        # Verify _poll_galaxy_map_monitor records 'galaxy_map_pan' and wakes/delivers speech before record.
+        order: list[str] = []
+
+        class _PanWorker(GalaxyMapRuntimeMixin):
+            def __init__(self) -> None:
+                self.stop = threading.Event()
+                self._galaxy_map_samples = queue.SimpleQueue()
+                self.galaxy_map_navigator = GalaxyMapNavigator(clock=lambda: clock[0])
+                self.dashboard_gate = None
+                self.provider = SimpleNamespace(publication_ready=threading.Event())
+                self.engine = SimpleNamespace(
+                    make_message=lambda txt, prio, key, scope=None: {'text': txt, 'priority': prio, 'key': key, 'scope': scope},
+                )
+                self.state: dict = {}
+                self.delivered: list = []
+                self.recorded: list = []
+
+            def _is_game_foreground(self) -> bool:
+                return True
+
+            def _read_valid_state(self, key: str):
+                if key == 'navigation.gui_focus':
+                    return 6
+                if key == 'location.star_pos':
+                    return (0.0, 0.0, 0.0)
+                if key == 'location.system':
+                    return 'Sol'
+                return None
+
+            def deliver(self, msgs) -> None:
+                order.append('deliver')
+                self.delivered.extend(msgs)
+
+            def record(self, src, kind, payload) -> None:
+                order.append(f'record:{kind}')
+                self.recorded.append((src, kind, payload))
+
+        clock = [20.0]
+        with i18n.use_language('ko'):
+            pw = _PanWorker()
+            pw.galaxy_map_navigator.set_map_active(True)
+            s_init = _snap(_cam_sec((0.0, 0.0, 0.0), sector='Sol'), _sample_snapshot().stars, 3)
+            pw._on_galaxy_map_sample(s_init)
+            self.assertTrue(pw.provider.publication_ready.is_set())
+            pw._poll_galaxy_map_monitor()
+            order.clear()
+            clock[0] = 20.2
+            pw._on_galaxy_map_sample(_snap(_cam_sec((400.0, 0.0, 0.0), sector='Outopps')))
+            pw._poll_galaxy_map_monitor()
+            self.assertEqual(order, [])
+            clock[0] = 21.4
+            pw._on_galaxy_map_sample(_snap(_cam_sec((1200.0, 0.0, 0.0), sector='Outopps')))
+            pw._poll_galaxy_map_monitor()
+            self.assertEqual(order, ['deliver', 'record:galaxy_map_pan'])
+            self.assertTrue(pw.delivered[-1]['key'].startswith('galmap:pan:'))
+            self.assertIn('1200', pw.delivered[-1]['text'])
+
+    def test_fast_settle_loading_cue_usable_stars_and_cursor_preservation_both_langs(self) -> None:
+        def _stars(count: int, *, base_addr: int = 1000, origin_x: float = 0.0) -> tuple[GalaxyMapStarView, ...]:
+            return tuple(
+                GalaxyMapStarView(
+                    system_address=base_addr + i,
+                    star_system=f'Sys-{i}',
+                    star_class='K',
+                    star_pos=(origin_x + float(i) * 0.05, 0.0, 0.0),
+                    name_source='catalog',
+                )
+                for i in range(count)
+            )
+
+        def _cam_sec(pivot, *, zoom=80.0, sector='Outopps'):
+            c = _cam(pivot=pivot, zoom=zoom)
+            return GalaxyMapCameraView(
+                pitch_deg=c.pitch_deg,
+                yaw_deg=c.yaw_deg,
+                zoom=c.zoom,
+                pivot_pos=c.pivot_pos,
+                eye_pos=c.eye_pos,
+                right_vec=c.right_vec,
+                up_vec=c.up_vec,
+                forward_vec=c.forward_vec,
+                forward_xz=c.forward_xz,
+                camera_sector=sector,
+            )
+
+        def _snap(cam, stars, render_count):
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=cam,
+                stars=stars,
+                active_render_count=render_count,
+            )
+
+        for lang, loading_tok, empty_bad, step_load_tok, count_tok in (
+            ('ko', '주변 성계 불러오는 중', '주변 성계가 없습니다', '잠시 후 다시 누르세요', '305개.'),
+            ('en', 'Loading nearby stars', 'No stars visible', 'Try again shortly', '305 stars.'),
+        ):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                nav.set_map_active(True)
+                nav.consume_snapshot(_snap(_cam_sec((0.0, 0.0, 0.0), sector='Sol'), _stars(5, base_addr=10), 5))
+
+                # Pan to dense region (render=1431, stars=0); default settle_seconds=0.14 settles on Poll 2 (~0.16s).
+                c_dense = _cam_sec((2000.0, 0.0, 0.0), sector='Outopps')
+                now[0] = 10.16
+                self.assertIsNone(nav.consume_snapshot(_snap(c_dense, (), 1431)))
+                now[0] = 10.32  # past default 0.14s settle -> starts 0.35s grace wait
+                self.assertIsNone(nav.consume_snapshot(_snap(c_dense, (), 1431)))
+                now[0] = 10.70  # past 0.35s grace wait -> speaks loading cue, never "empty"
+                load_msg = nav.consume_snapshot(_snap(c_dense, (), 1431))
+                self.assertIsNotNone(load_msg)
+                assert load_msg is not None
+                self.assertIn(loading_tok, load_msg)
+                self.assertNotIn(empty_bad, load_msg)
+                self.assertIn('Outopps', load_msg)
+                self.assertIn(step_load_tok, nav.step(1))
+
+                # 305/1431 usable stars arrive -> settles immediately without waiting for all 1431,
+                # and omits redundant camera location/sector already announced in loading cue.
+                now[0] = 10.90
+                usable_msg = nav.consume_snapshot(_snap(c_dense, _stars(305, base_addr=2000, origin_x=2000.0), 1431))
+                self.assertIsNotNone(usable_msg)
+                assert usable_msg is not None
+                self.assertTrue(usable_msg.startswith(count_tok), usable_msg)
+                self.assertNotIn('Outopps', usable_msg)
+
+                # User steps forward to index 3; late 1431/1431 merge preserves cursor silently!
+                nav.step(1)
+                nav.step(1)
+                nav.step(1)
+                focused = nav.current_star()
+                self.assertIsNotNone(focused)
+                assert focused is not None
+                focused_addr = focused.system_address
+                now[0] = 11.50
+                merge_msg = nav.consume_snapshot(_snap(c_dense, _stars(1431, base_addr=2000, origin_x=2000.0), 1431))
+                self.assertIsNone(merge_msg)
+                self.assertEqual(nav.status()['item_count'], 1431)
+                self.assertEqual(nav.current_star().system_address, focused_addr)
+
+                # Immediate settle on >= 5 usable stars during pan stop even when render_count is huge.
+                c_next = _cam_sec((2030.0, 0.0, 0.0), sector='Outopps')
+                now[0] = 12.00
+                self.assertIsNone(nav.consume_snapshot(_snap(c_next, _stars(10, base_addr=5000, origin_x=2030.0), 1431)))
+                now[0] = 12.16
+                fast_msg = nav.consume_snapshot(_snap(c_next, _stars(10, base_addr=5000, origin_x=2030.0), 1431))
+                self.assertIsNotNone(fast_msg)
+                assert fast_msg is not None
+                self.assertIn('1/10', fast_msg)
+
+    def test_concise_post_pan_speech_omits_prefix_for_short_same_sector_move_both_langs(self) -> None:
+        def _stars(count: int, *, base_addr: int = 100) -> tuple[GalaxyMapStarView, ...]:
+            return tuple(
+                GalaxyMapStarView(
+                    system_address=base_addr + i,
+                    star_system=f'P-{i}',
+                    star_class='G',
+                    star_pos=(2000.0 + float(i), 0.0, 0.0),
+                    name_source='catalog',
+                )
+                for i in range(count)
+            )
+
+        def _cam_sec(pivot, *, sector='Outopps'):
+            c = _cam(pivot=pivot, zoom=80.0)
+            return GalaxyMapCameraView(
+                pitch_deg=c.pitch_deg,
+                yaw_deg=c.yaw_deg,
+                zoom=c.zoom,
+                pivot_pos=c.pivot_pos,
+                eye_pos=c.eye_pos,
+                right_vec=c.right_vec,
+                up_vec=c.up_vec,
+                forward_vec=c.forward_vec,
+                forward_xz=c.forward_xz,
+                camera_sector=sector,
+            )
+
+        def _snap(cam, stars):
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=cam,
+                stars=stars,
+                active_render_count=len(stars),
+            )
+
+        for lang, short_prefix in (('ko', '5개. 1/5 '), ('en', '5 stars. 1/5 ')):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                nav.set_map_active(True)
+                init_msg = nav.consume_snapshot(_snap(_cam_sec((2000.0, 0.0, 0.0), sector='Outopps'), _stars(5)))
+                self.assertIsNotNone(init_msg)
+                assert init_msg is not None
+                self.assertIn('Outopps', init_msg)
+
+                # Short same-sector move (30 ly < 100 ly) omits camera location and sector prefix.
+                now[0] = 10.2
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((2030.0, 0.0, 0.0), sector='Outopps'), _stars(5, base_addr=200))))
+                now[0] = 10.4
+                short_msg = nav.consume_snapshot(_snap(_cam_sec((2030.0, 0.0, 0.0), sector='Outopps'), _stars(5, base_addr=200)))
+                self.assertIsNotNone(short_msg)
+                assert short_msg is not None
+                self.assertTrue(short_msg.startswith(short_prefix), short_msg)
+                self.assertNotIn('Outopps', short_msg)
+
+                # Crossing into a new sector includes camera location and sector.
+                now[0] = 10.6
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((2050.0, 0.0, 0.0), sector='Wredguia'), _stars(5, base_addr=300))))
+                now[0] = 10.8
+                sec_msg = nav.consume_snapshot(_snap(_cam_sec((2050.0, 0.0, 0.0), sector='Wredguia'), _stars(5, base_addr=300)))
+                self.assertIsNotNone(sec_msg)
+                assert sec_msg is not None
+                self.assertIn('Wredguia', sec_msg)
+
+                # Long move (>= 100 ly) in same sector includes camera location and sector.
+                now[0] = 11.0
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_sec((2200.0, 0.0, 0.0), sector='Wredguia'), _stars(5, base_addr=400))))
+                now[0] = 11.2
+                long_msg = nav.consume_snapshot(_snap(_cam_sec((2200.0, 0.0, 0.0), sector='Wredguia'), _stars(5, base_addr=400)))
+                self.assertIsNotNone(long_msg)
+                assert long_msg is not None
+                self.assertIn('Wredguia', long_msg)
+                self.assertIn('2200', long_msg)
+
+                # Manual refresh with force_context=True includes camera location and sector even without movement.
+                forced_msg = nav.refresh_snapshot(
+                    _snap(_cam_sec((2200.0, 0.0, 0.0), sector='Wredguia'), _stars(5, base_addr=400)),
+                    force_context=True,
+                )
+                self.assertIn('Wredguia', forced_msg)
+                self.assertIn('2200', forced_msg)
+
+    def test_single_star_circular_step_and_fast_default_repeat_intervals(self) -> None:
+        from elite_access.dashboard import VK_RIGHT
+
+        solo_snap = GalaxyMapSnapshot(
+            captured_mono=1.0,
+            build_id='test',
+            camera=_cam(pivot=(0.0, 0.0, 0.0)),
+            stars=(
+                GalaxyMapStarView(
+                    system_address=99,
+                    star_system='Solo Prime',
+                    star_class='G',
+                    star_pos=(1.0, 0.0, 0.0),
+                    name_source='catalog',
+                ),
+            ),
+            active_render_count=1,
+        )
+        nav = GalaxyMapNavigator()
+        nav.set_map_active(True)
+        nav.refresh_snapshot(solo_snap)
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                self.assertIn('1/1 Solo Prime', nav.step(-1))
+                self.assertIn('1/1 Solo Prime', nav.step(1))
+
+        # Default DashboardKeyGate repeats J/K and Left Alt+Right at 0.06s steps.
+        clock = [50.0]
+        gate = DashboardKeyGate(_clock=lambda: clock[0])
+        self.assertAlmostEqual(gate._map_step_repeat_interval_s, 0.06, places=4)
+        self.assertAlmostEqual(gate._review_repeat_interval_s, 0.06, places=4)
+
+        gate.configure(
+            in_game_blocked=False,
+            text_input_blocked=True,
+            galaxy_map_active=True,
+            galaxy_map_select_active=True,
+            review_h_active=True,
+            review_h_repeat=True,
+        )
+        # Hold K for ~0.19s -> fires initial + 3 repeats at 0.06s, 0.12s, 0.18s.
+        self.assertTrue(gate.handle_key(ord('K'), True, live_modifiers=(False, False, False), alt_sides=(False, False)))
+        for dt in (0.04, 0.061, 0.10, 0.122, 0.183):
+            clock[0] = 50.0 + dt
+            self.assertTrue(gate.handle_key(ord('K'), True, live_modifiers=(False, False, False), alt_sides=(False, False)))
+        self.assertTrue(gate.handle_key(ord('K'), False, live_modifiers=(False, False, False), alt_sides=(False, False)))
+        k_cmds = []
+        while not gate.commands.empty():
+            k_cmds.append(gate.commands.get_nowait())
+        self.assertEqual(k_cmds, ['hud:map_next'] * 4)
+
+        # Hold Left Alt + Right for ~0.13s -> fires initial + 2 repeats at 0.06s, 0.12s.
+        clock[0] = 60.0
+        self.assertTrue(gate.handle_key(VK_RIGHT, True, live_modifiers=(True, False, False), alt_sides=(True, False)))
+        for dt in (0.04, 0.061, 0.122):
+            clock[0] = 60.0 + dt
+            self.assertTrue(gate.handle_key(VK_RIGHT, True, live_modifiers=(True, False, False), alt_sides=(True, False)))
+        self.assertTrue(gate.handle_key(VK_RIGHT, False, live_modifiers=(True, False, False), alt_sides=(True, False)))
+        r_cmds = []
+        while not gate.commands.empty():
+            r_cmds.append(gate.commands.get_nowait())
+        self.assertEqual(r_cmds, ['hud:review_right'] * 3)
+
+    def test_zoom_settle_announcements_for_tap_loading_and_manual_refresh_both_langs(self) -> None:
+        def _stars(count: int, *, base_addr: int = 100) -> tuple[GalaxyMapStarView, ...]:
+            return tuple(
+                GalaxyMapStarView(
+                    system_address=base_addr + i,
+                    star_system=f'Z-{i}',
+                    star_class='K',
+                    star_pos=(2000.0 + float(i), 0.0, 0.0),
+                    name_source='catalog',
+                )
+                for i in range(count)
+            )
+
+        def _cam_z(pivot, *, zoom: float, sector: str = 'Outopps') -> GalaxyMapCameraView:
+            c = _cam(pivot=pivot, zoom=zoom)
+            return GalaxyMapCameraView(
+                pitch_deg=c.pitch_deg,
+                yaw_deg=c.yaw_deg,
+                zoom=c.zoom,
+                pivot_pos=c.pivot_pos,
+                eye_pos=c.eye_pos,
+                right_vec=c.right_vec,
+                up_vec=c.up_vec,
+                forward_vec=c.forward_vec,
+                forward_xz=c.forward_xz,
+                camera_sector=sector,
+            )
+
+        def _snap(cam, stars, render_count=None):
+            rc = len(stars) if render_count is None else render_count
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=cam,
+                stars=stars,
+                active_render_count=rc,
+            )
+
+        for lang, zin_pfx, zout_pfx, zload_pfx, zword, stars_pfx in (
+            ('ko', '줌 인 45광년. 5개. 1/5 ', '줌 아웃 320광년. 5개. 1/5 ', '줌 아웃 400광년. 주변 성계 불러오는 중', '줌 400광년', '5개. 1/5 '),
+            ('en', 'Zoom in 45 ly. 5 stars. 1/5 ', 'Zoom out 320 ly. 5 stars. 1/5 ', 'Zoom out 400 ly. Loading nearby stars', 'Zoom 400 ly', '5 stars. 1/5 '),
+        ):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                nav.set_map_active(True)
+                nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=110.0), _stars(5)))
+
+                # Short zoom-in tap (110 -> 45 ly) announces direction + ly on settle.
+                now[0] = 10.15
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=45.0), _stars(5, base_addr=200))))
+                now[0] = 10.35
+                zin_msg = nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=45.0), _stars(5, base_addr=200)))
+                self.assertIsNotNone(zin_msg)
+                assert zin_msg is not None
+                self.assertTrue(zin_msg.startswith(zin_pfx), zin_msg)
+
+                # Short zoom-out tap (45 -> 320 ly) announces direction + ly on settle.
+                now[0] = 10.50
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=320.0), _stars(5, base_addr=300))))
+                now[0] = 10.70
+                zout_msg = nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=320.0), _stars(5, base_addr=300)))
+                self.assertIsNotNone(zout_msg)
+                assert zout_msg is not None
+                self.assertTrue(zout_msg.startswith(zout_pfx), zout_msg)
+
+                # Zoom-out into loading state announces zoom once, not repeated when stars arrive.
+                now[0] = 11.00
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=400.0), (), 500)))
+                now[0] = 11.20
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=400.0), (), 500)))
+                now[0] = 11.60
+                load_msg = nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=400.0), (), 500))
+                self.assertIsNotNone(load_msg)
+                assert load_msg is not None
+                self.assertTrue(load_msg.startswith(zload_pfx), load_msg)
+
+                now[0] = 11.80
+                arrived_msg = nav.consume_snapshot(_snap(_cam_z((2000.0, 0.0, 0.0), zoom=400.0), _stars(5, base_addr=400), 500))
+                self.assertIsNotNone(arrived_msg)
+                assert arrived_msg is not None
+                self.assertTrue(arrived_msg.startswith(stars_pfx), arrived_msg)
+                self.assertNotIn('400', arrived_msg)
+
+                # Same-sector pan with unchanged zoom omits zoom prefix.
+                now[0] = 12.00
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_z((2030.0, 0.0, 0.0), zoom=400.0), _stars(5, base_addr=500))))
+                now[0] = 12.20
+                pan_msg = nav.consume_snapshot(_snap(_cam_z((2030.0, 0.0, 0.0), zoom=400.0), _stars(5, base_addr=500)))
+                self.assertIsNotNone(pan_msg)
+                assert pan_msg is not None
+                self.assertTrue(pan_msg.startswith(stars_pfx), pan_msg)
+
+                # Manual refresh (force_context=True) includes neutral zoom label.
+                ref_msg = nav.refresh_snapshot(
+                    _snap(_cam_z((2030.0, 0.0, 0.0), zoom=400.0), _stars(5, base_addr=500)),
+                    force_context=True,
+                )
+                self.assertIn(zword, ref_msg)
+                self.assertEqual(nav.status()['camera_zoom_ly'], 400.0)
+
+    def test_pure_zoom_sector_flicker_and_panel_suppression_both_langs(self) -> None:
+        from types import SimpleNamespace
+
+        def _cam_z(pivot, *, zoom: float, sector: str) -> GalaxyMapCameraView:
+            c = _cam(pivot=pivot, zoom=zoom)
+            return GalaxyMapCameraView(
+                pitch_deg=c.pitch_deg,
+                yaw_deg=c.yaw_deg,
+                zoom=c.zoom,
+                pivot_pos=c.pivot_pos,
+                eye_pos=c.eye_pos,
+                right_vec=c.right_vec,
+                up_vec=c.up_vec,
+                forward_vec=c.forward_vec,
+                forward_xz=c.forward_xz,
+                camera_sector=sector,
+            )
+
+        def _snap(cam, stars=(), rc=0):
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=cam,
+                stars=stars,
+                active_render_count=rc,
+            )
+
+        for lang, expect_zoom in (('ko', '줌 아웃 258광년'), ('en', 'Zoom out 258 ly')):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                nav.set_map_active(True)
+                nav.consume_snapshot(_snap(_cam_z((0.0, 0.0, 0.0), zoom=8.2, sector='Col 285 Sector'), _sample_snapshot().stars, 3))
+                # First moving sample with tiny pivot jitter and flickered sector stays silent.
+                now[0] = 10.16
+                self.assertIsNone(nav.consume_snapshot(_snap(_cam_z((0.2, 0.0, 0.0), zoom=40.0, sector='Wregoe'))))
+                # Second sample past 0.40s with < 10 ly pivot delta emits zoom ticker, NOT "0.2 ly, Wregoe".
+                now[0] = 10.62
+                tick = nav.consume_snapshot(_snap(_cam_z((0.2, 0.0, 0.0), zoom=258.0, sector='Wregoe')))
+                self.assertIsNotNone(tick)
+                assert tick is not None
+                self.assertEqual(tick, expect_zoom)
+                self.assertNotIn('Wregoe', tick)
+
+        # _poll_galaxy_map_monitor suppresses speech when not on map_canvas or while in_text_input.
+        class _PanelGuardWorker(GalaxyMapRuntimeMixin):
+            def __init__(self, *, on_canvas: bool, in_text: bool) -> None:
+                self.stop = threading.Event()
+                self._galaxy_map_samples = queue.SimpleQueue()
+                self.galaxy_map_navigator = GalaxyMapNavigator()
+                self.galaxy_map_navigator.set_map_active(True)
+                self.dashboard_gate = None
+                self.provider = SimpleNamespace(
+                    on_map_canvas=lambda: on_canvas,
+                    in_text_input=lambda: in_text,
+                    publication_ready=threading.Event(),
+                )
+                self.engine = SimpleNamespace(
+                    make_message=lambda txt, prio, key, scope=None: {'text': txt, 'key': key},
+                )
+                self.state: dict = {}
+                self.delivered: list = []
+
+            def _is_game_foreground(self) -> bool:
+                return True
+
+            def _read_valid_state(self, key: str):
+                return 6 if key == 'navigation.gui_focus' else None
+
+            def deliver(self, msgs) -> None:
+                self.delivered.extend(msgs)
+
+            def record(self, _src, _kind, _payload) -> None:
+                pass
+
+        for on_canvas, in_text in ((False, False), (True, True), (False, True)):
+            w = _PanelGuardWorker(on_canvas=on_canvas, in_text=in_text)
+            w._on_galaxy_map_sample(_snap(_cam_z((0.0, 0.0, 0.0), zoom=50.0, sector='Sol'), _sample_snapshot().stars, 3))
+            w._poll_galaxy_map_monitor()
+            self.assertEqual(w.delivered, [])
+
+    def test_local_zoom_filters_out_distant_galactic_landmarks_both_langs(self) -> None:
+        local_stars = (
+            GalaxyMapStarView(system_address=1, star_system='Ross 342', star_class='K', star_pos=(0.0, 0.0, 102.0), name_source='catalog'),
+            GalaxyMapStarView(system_address=2, star_system='Ross 340', star_class='G', star_pos=(5.0, 0.0, 110.0), name_source='catalog'),
+            GalaxyMapStarView(system_address=3, star_system='LP 467-16', star_class='M', star_pos=(-8.0, 2.0, 120.0), name_source='catalog'),
+        )
+        rohini = GalaxyMapStarView(system_address=9001, star_system='Rohini', star_class='G', star_pos=(-6370.0, -31.8, 4315.0), name_source='custom_db')
+        colonia = GalaxyMapStarView(system_address=9002, star_system='Colonia', star_class='G', star_pos=(-9530.0, -910.0, 19808.0), name_source='custom_db')
+        landmarks = tuple(
+            GalaxyMapStarView(
+                system_address=8000 + i,
+                star_system=f'Landmark-{i}',
+                star_class='G',
+                star_pos=(6000.0 + float(i) * 10.0, 0.0, 5000.0),
+                name_source='custom_db',
+            )
+            for i in range(27)
+        )
+
+        for lang, load_tok, empty_tok in (
+            ('ko', '주변 성계 불러오는 중', '주변 성계가 없습니다'),
+            ('en', 'Loading nearby stars', 'No stars visible nearby'),
+        ):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                nav = GalaxyMapNavigator(clock=lambda: now[0])
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='WISE J004945')
+                nav.set_map_active(True)
+
+                # 1. Local zoom (107.2 ly) excludes Rohini & Colonia; wrap-around stays inside the 3 local stars.
+                local_cam = _cam(pivot=(0.0, 0.0, 104.0), zoom=107.2)
+                msg = nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=local_cam,
+                    stars=local_stars + (rohini, colonia),
+                    active_render_count=5,
+                ))
+                self.assertIsNotNone(msg)
+                self.assertEqual(nav.status()['item_count'], 3)
+                wrapped = nav.step(-1)
+                self.assertIn('3/3 LP 467-16', wrapped)
+                self.assertNotIn('Rohini', wrapped)
+                self.assertNotIn('Colonia', wrapped)
+
+                # 2. Only distant landmarks loaded while streaming (render=1189) -> loading cue, not empty/landmarks.
+                now[0] = 10.2
+                self.assertIsNone(nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(50.0, 0.0, 104.0), zoom=107.2),
+                    stars=landmarks,
+                    active_render_count=1189,
+                )))
+                now[0] = 10.4
+                self.assertIsNone(nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(50.0, 0.0, 104.0), zoom=107.2),
+                    stars=landmarks,
+                    active_render_count=1189,
+                )))
+                now[0] = 10.8
+                load_msg = nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(50.0, 0.0, 104.0), zoom=107.2),
+                    stars=landmarks,
+                    active_render_count=1189,
+                ))
+                self.assertIsNotNone(load_msg)
+                assert load_msg is not None
+                self.assertIn(load_tok, load_msg)
+                self.assertTrue(nav.needs_refresh_for_step())
+                now[0] = 11.0
+                arrived = nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(50.0, 0.0, 104.0), zoom=107.2),
+                    stars=landmarks + local_stars,
+                    active_render_count=1189,
+                ))
+                self.assertIsNotNone(arrived)
+                self.assertEqual(nav.status()['item_count'], 3)
+
+                # 3. Inter-arm void at local zoom with only distant landmarks (not streaming) -> empty-void message.
+                void_msg = nav.refresh_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(0.0, 0.0, 104.0), zoom=100.0),
+                    stars=(rohini, colonia),
+                    active_render_count=2,
+                ))
+                self.assertIn(empty_tok, void_msg)
+                self.assertEqual(nav.status()['item_count'], 0)
+
+                # 4. Zoomed-out overview (1400 ly) keeps Rohini & Colonia.
+                ov_msg = nav.refresh_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(0.0, 0.0, 104.0), zoom=1400.0),
+                    stars=(rohini, colonia),
+                    active_render_count=2,
+                ))
+                self.assertIn('Rohini', ov_msg)
+                self.assertEqual(nav.status()['item_count'], 2)
+
+                # 5. Zoomed in right next to Rohini -> keeps Rohini because it is local to the camera.
+                near_rohini = nav.refresh_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0,
+                    build_id='test',
+                    camera=_cam(pivot=(-6360.0, -30.0, 4305.0), zoom=80.0),
+                    stars=(rohini, colonia),
+                    active_render_count=2,
+                ))
+                self.assertIn('Rohini', near_rohini)
+                self.assertEqual(nav.status()['item_count'], 1)
 
 
 if __name__ == '__main__':

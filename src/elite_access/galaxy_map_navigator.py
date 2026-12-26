@@ -19,13 +19,28 @@ SORT_MODES: tuple[str, ...] = ('camera', 'anchor')
 FILTER_MODES: tuple[str, ...] = ('all', 'scoopable', 'special')
 DIRECTION_MODES: tuple[str, ...] = ('camera', 'galactic')
 
-_DEFAULT_SETTLE_SECONDS = 0.45
+_DEFAULT_SETTLE_SECONDS = 0.14
+_STREAM_WAIT_MAX_S = 0.35
+_STREAM_USABLE_STARS = 5
+_PAN_TICKER_INTERVAL_S = 1.15
+_PAN_TICKER_SECTOR_MIN_S = 0.50
+_PAN_TICKER_MIN_DIST_LY = 10.0
+_ZOOM_TICKER_INTERVAL_S = 0.40
+_ZOOM_TICKER_MIN_DELTA_LY = 1.0
+_ZOOM_TICKER_MIN_RATIO = 1.12
+_ZOOM_SETTLE_MIN_DELTA_LY = 1.0
+_ZOOM_SETTLE_MIN_RATIO = 1.08
+_SHORT_MOVE_OMIT_CONTEXT_LY = 100.0
+_ACTIVE_STEP_GRACE_S = 4.0
 _PIVOT_MOVE_EPS_LY = 0.15
 _ANGLE_MOVE_EPS_DEG = 0.6
 _ZOOM_MOVE_EPS_LY = 0.5
 _ZOOMED_OUT_OVERVIEW_MIN_ZOOM_LY = 450.0
 _ZOOMED_OUT_OVERVIEW_MAX_RENDER = 40
 _ZOOMED_OUT_NEAREST_STAR_LY = 200.0
+_LOCAL_STAR_MAX_RADIUS_MIN_LY = 120.0
+_LOCAL_STAR_MAX_RADIUS_ZOOM_MULT = 2.5
+_LOCAL_STAR_MAX_RADIUS_CAP_LY = 900.0
 _CAMERA_CONTEXT_MIN_ANCHOR_DIST_LY = 100.0
 
 _CF_UNICODETEXT = 13
@@ -119,6 +134,20 @@ def _format_ly(val: float) -> str:
     if av >= 100.0:
         return f'{round(av):.0f}'
     return f'{av:.1f}'.rstrip('0').rstrip('.')
+
+
+def _format_zoom_label(zoom_ly: float, *, direction: str = '') -> str:
+    z_txt = _format_ly(zoom_ly)
+    overview_tag = (
+        pick(', 은하 시야', ', galactic view')
+        if zoom_ly >= _ZOOMED_OUT_OVERVIEW_MIN_ZOOM_LY
+        else ''
+    )
+    if direction == 'in':
+        return pick(f'줌 인 {z_txt}광년{overview_tag}', f'Zoom in {z_txt} ly{overview_tag}')
+    if direction == 'out':
+        return pick(f'줌 아웃 {z_txt}광년{overview_tag}', f'Zoom out {z_txt} ly{overview_tag}')
+    return pick(f'줌 {z_txt}광년{overview_tag}', f'Zoom {z_txt} ly{overview_tag}')
 
 
 def format_relative_direction(
@@ -240,6 +269,32 @@ def _is_zoomed_out_overview(snap: GalaxyMapSnapshot) -> bool:
     return min_cam_dist >= _ZOOMED_OUT_NEAREST_STAR_LY
 
 
+def _is_streaming_incomplete(snap: GalaxyMapSnapshot) -> bool:
+    """True while Stellar Forge has reserved render slots that are not yet populated."""
+    return (
+        snap.active_render_count > 0
+        and len(snap.stars) < snap.active_render_count
+        and not _is_zoomed_out_overview(snap)
+    )
+
+
+def _visible_local_stars(snap: GalaxyMapSnapshot) -> tuple[GalaxyMapStarView, ...]:
+    """Filter out distant galactic landmarks (e.g. Rohini 7,694 ly away) in local zoom view."""
+    if not snap.stars or _is_zoomed_out_overview(snap):
+        return snap.stars
+    max_dist = min(
+        _LOCAL_STAR_MAX_RADIUS_CAP_LY,
+        max(_LOCAL_STAR_MAX_RADIUS_MIN_LY, float(snap.camera.zoom) * _LOCAL_STAR_MAX_RADIUS_ZOOM_MULT),
+    )
+    piv = snap.camera.pivot_pos
+    return tuple(s for s in snap.stars if math.dist(piv, s.star_pos) <= max_dist)
+
+
+def _needs_streaming_wait(snap: GalaxyMapSnapshot) -> bool:
+    """True when render slots are reserved but too few local stars have hydrated to announce yet."""
+    return _is_streaming_incomplete(snap) and len(_visible_local_stars(snap)) < _STREAM_USABLE_STARS
+
+
 class GalaxyMapNavigator:
     """Stateful Galaxy Map star-stepper, filter/sort controller, and clipboard assistant."""
 
@@ -269,6 +324,16 @@ class GalaxyMapNavigator:
         self._camera_moving: bool = False
         self._pending_initial: bool = False
         self._last_announced_sector: str = ''
+        self._stream_wait_start: float = 0.0
+        self._stream_prev_count: int = -1
+        self._settled_addrs: frozenset[int] = frozenset()
+        self._last_context_pivot: tuple[float, float, float] | None = None
+        self._last_pan_tick_mono: float = 0.0
+        self._last_pan_tick_pivot: tuple[float, float, float] | None = None
+        self._last_pan_tick_zoom: float = 0.0
+        self._last_pan_tick_sector: str = ''
+        self._last_step_mono: float = 0.0
+        self._last_settled_zoom: float | None = None
 
     def reset(self) -> None:
         with self._lock:
@@ -282,6 +347,16 @@ class GalaxyMapNavigator:
             self._camera_moving = False
             self._pending_initial = False
             self._last_announced_sector = ''
+            self._stream_wait_start = 0.0
+            self._stream_prev_count = -1
+            self._settled_addrs = frozenset()
+            self._last_context_pivot = None
+            self._last_pan_tick_mono = 0.0
+            self._last_pan_tick_pivot = None
+            self._last_pan_tick_zoom = 0.0
+            self._last_pan_tick_sector = ''
+            self._last_step_mono = 0.0
+            self._last_settled_zoom = None
 
     def set_map_active(self, active: bool) -> None:
         with self._lock:
@@ -291,6 +366,17 @@ class GalaxyMapNavigator:
                 self._pending_initial = True
                 self._camera_moving = False
                 self._last_cam_sig = None
+                self._last_announced_sector = ''
+                self._stream_wait_start = 0.0
+                self._stream_prev_count = -1
+                self._settled_addrs = frozenset()
+                self._last_context_pivot = None
+                self._last_pan_tick_mono = 0.0
+                self._last_pan_tick_pivot = None
+                self._last_pan_tick_zoom = 0.0
+                self._last_pan_tick_sector = ''
+                self._last_step_mono = 0.0
+                self._last_settled_zoom = None
             elif not now_active and self._active:
                 self.reset()
 
@@ -328,6 +414,7 @@ class GalaxyMapNavigator:
                 'active_render_count': self._settled.active_render_count if self._settled is not None else 0,
                 'camera_moving': self._camera_moving,
                 'camera_sector': cam_sec,
+                'camera_zoom_ly': round(self._settled.camera.zoom, 1) if self._settled is not None else None,
                 'zoomed_out_overview': zoom_overview,
             }
 
@@ -335,7 +422,7 @@ class GalaxyMapNavigator:
         return self._anchor_pos if self._anchor_pos is not None else snap.camera.pivot_pos
 
     def _rebuild_items_locked(self, snap: GalaxyMapSnapshot, *, preserve_addr: int | None = None) -> None:
-        filtered = [s for s in snap.stars if star_matches_filter(s, self._filter_mode)]
+        filtered = [s for s in _visible_local_stars(snap) if star_matches_filter(s, self._filter_mode)]
         anchor = self._effective_anchor_locked(snap)
         ref = anchor if self._sort_mode == 'anchor' else snap.camera.pivot_pos
         filtered.sort(key=lambda s: (math.dist(ref, s.star_pos), s.star_system))
@@ -350,44 +437,146 @@ class GalaxyMapNavigator:
                     return
         self._index = 0
 
+    def _maybe_format_pan_ticker_locked(self, snap: GalaxyMapSnapshot, now: float) -> str | None:
+        elapsed_tick = now - self._last_pan_tick_mono
+        cur_sec = (snap.camera.camera_sector or '').strip()
+        sec_changed = bool(cur_sec) and cur_sec != self._last_pan_tick_sector
+        pivot_delta = (
+            math.dist(self._last_pan_tick_pivot, snap.camera.pivot_pos)
+            if self._last_pan_tick_pivot is not None
+            else 0.0
+        )
+        prev_zoom = self._last_pan_tick_zoom
+        zoom_delta = abs(snap.camera.zoom - prev_zoom)
+        zoom_ratio = (
+            (max(snap.camera.zoom, 1.0) / max(prev_zoom, 1.0))
+            if prev_zoom > 0.0
+            else 1.0
+        )
+        zoom_changed = zoom_delta >= _ZOOM_TICKER_MIN_DELTA_LY and (
+            zoom_ratio >= _ZOOM_TICKER_MIN_RATIO or zoom_ratio <= (1.0 / _ZOOM_TICKER_MIN_RATIO)
+        )
+        is_pan = pivot_delta >= _PAN_TICKER_MIN_DIST_LY
+        should_tick = (
+            (is_pan and elapsed_tick >= _PAN_TICKER_INTERVAL_S)
+            or (sec_changed and elapsed_tick >= _PAN_TICKER_SECTOR_MIN_S and pivot_delta >= _PAN_TICKER_MIN_DIST_LY)
+            or (not is_pan and zoom_changed and elapsed_tick >= _ZOOM_TICKER_INTERVAL_S)
+        )
+        if not should_tick:
+            return None
+        self._last_pan_tick_mono = now
+        self._last_pan_tick_pivot = snap.camera.pivot_pos
+        self._last_pan_tick_zoom = snap.camera.zoom
+        if cur_sec:
+            self._last_pan_tick_sector = cur_sec
+        if is_pan:
+            if self._anchor_pos is not None:
+                dist_ly = _format_ly(math.dist(self._anchor_pos, snap.camera.pivot_pos))
+                if cur_sec:
+                    return pick(f'{dist_ly}광년, {cur_sec}', f'{dist_ly} ly, {cur_sec}')
+                return pick(f'{dist_ly}광년', f'{dist_ly} ly')
+            if cur_sec:
+                return pick(f'구역 {cur_sec}', f'Sector {cur_sec}')
+            return pick(f'{_format_ly(pivot_delta)}광년 이동', f'Moved {_format_ly(pivot_delta)} ly')
+        z_dir = 'in' if snap.camera.zoom < prev_zoom else 'out'
+        return _format_zoom_label(snap.camera.zoom, direction=z_dir)
+
     def consume_snapshot(self, snap: GalaxyMapSnapshot) -> str | None:
-        """Accept a background GalaxyMapSnapshot, returning speech only when settled."""
+        """Accept a background GalaxyMapSnapshot, waiting briefly for star streaming."""
         now = float(self._clock())
         with self._lock:
             self._latest_raw = snap
             if not self._active:
                 return None
+
+            def _commit_settled(*, is_initial: bool) -> str:
+                self._settled = snap
+                self._settled_addrs = frozenset(s.system_address for s in snap.stars)
+                self._camera_moving = False
+                self._pending_initial = False
+                self._stream_wait_start = 0.0
+                self._stream_prev_count = -1
+                self._last_step_mono = 0.0
+                self._rebuild_items_locked(snap)
+                return self._format_settle_summary_locked(is_initial=is_initial)
+
             sig = _camera_signature(snap.camera)
             if self._last_cam_sig is None:
                 self._last_cam_sig = sig
                 self._last_move_mono = now
                 if self._pending_initial:
-                    self._pending_initial = False
-                    self._settled = snap
-                    self._rebuild_items_locked(snap)
-                    return self._format_settle_summary_locked(is_initial=True)
+                    if _needs_streaming_wait(snap):
+                        self._stream_wait_start = now
+                        self._stream_prev_count = len(_visible_local_stars(snap))
+                        return None
+                    return _commit_settled(is_initial=True)
                 return None
 
             if _camera_moved(self._last_cam_sig, sig):
+                was_moving = self._camera_moving
+                prev_sig = self._last_cam_sig
                 self._last_cam_sig = sig
                 self._last_move_mono = now
                 self._camera_moving = True
-                return None
+                self._stream_wait_start = 0.0
+                self._stream_prev_count = -1
+                if not was_moving:
+                    self._last_pan_tick_mono = now
+                    self._last_pan_tick_pivot = (prev_sig[0], prev_sig[1], prev_sig[2])
+                    self._last_pan_tick_zoom = prev_sig[5]
+                    self._last_pan_tick_sector = self._last_announced_sector
+                    return None
+                return self._maybe_format_pan_ticker_locked(snap, now)
 
-            if self._pending_initial:
-                self._pending_initial = False
-                self._settled = snap
-                self._rebuild_items_locked(snap)
-                return self._format_settle_summary_locked(is_initial=True)
+            if self._pending_initial or (
+                self._camera_moving and (now - self._last_move_mono) >= self._settle_seconds
+            ):
+                if _needs_streaming_wait(snap):
+                    local_count = len(_visible_local_stars(snap))
+                    if self._stream_wait_start <= 0.0:
+                        self._stream_wait_start = now
+                        self._stream_prev_count = local_count
+                        return None
+                    if (now - self._stream_wait_start) < _STREAM_WAIT_MAX_S:
+                        if local_count > self._stream_prev_count:
+                            self._stream_prev_count = local_count
+                            return None
+                        if local_count == 0:
+                            return None
+                return _commit_settled(is_initial=self._pending_initial)
 
-            if self._camera_moving and (now - self._last_move_mono) >= self._settle_seconds:
-                self._camera_moving = False
+            # Stationary post-settle refresh: absorb late-arriving stars or filter changes.
+            if not self._camera_moving and not self._pending_initial and self._settled is not None:
+                new_addrs = frozenset(s.system_address for s in snap.stars)
+                if new_addrs == self._settled_addrs:
+                    return None
+                prev_local = len(_visible_local_stars(self._settled))
+                new_local = len(_visible_local_stars(snap))
+                if _is_streaming_incomplete(snap) and new_local <= prev_local:
+                    return None
+                was_stepping = self._index > 0 or (
+                    self._last_step_mono > 0.0 and (now - self._last_step_mono) < _ACTIVE_STEP_GRACE_S
+                )
+                cur_addr = (
+                    self._items[self._index].system_address
+                    if (self._items and 0 <= self._index < len(self._items))
+                    else None
+                )
                 self._settled = snap
-                self._rebuild_items_locked(snap)
-                return self._format_settle_summary_locked(is_initial=False)
+                self._settled_addrs = new_addrs
+                self._rebuild_items_locked(snap, preserve_addr=cur_addr)
+                if prev_local == 0 and new_local > 0:
+                    self._index = 0
+                    self._last_step_mono = 0.0
+                    return self._format_settle_summary_locked(is_initial=False)
+                if not was_stepping and prev_local > 0 and new_local >= prev_local * 2 and (new_local - prev_local) >= 5:
+                    self._index = 0
+                    return self._format_settle_summary_locked(is_initial=False)
+                if prev_local > 0 and new_local == 0 and not _is_streaming_incomplete(snap):
+                    return self._format_settle_summary_locked(is_initial=False)
             return None
 
-    def refresh_snapshot(self, snap: GalaxyMapSnapshot | None) -> str:
+    def refresh_snapshot(self, snap: GalaxyMapSnapshot | None, *, force_context: bool = False) -> str:
         """Immediately rebuild the navigation list from *snap* (manual Alt+R)."""
         with self._lock:
             if snap is None:
@@ -397,16 +586,31 @@ class GalaxyMapNavigator:
                 )
             self._latest_raw = snap
             self._settled = snap
+            self._settled_addrs = frozenset(s.system_address for s in snap.stars)
             self._last_cam_sig = _camera_signature(snap.camera)
             self._last_move_mono = float(self._clock())
             self._camera_moving = False
             self._pending_initial = False
+            self._stream_wait_start = 0.0
+            self._stream_prev_count = -1
+            self._last_step_mono = 0.0
             self._rebuild_items_locked(snap)
-            return self._format_settle_summary_locked(is_initial=False)
+            return self._format_settle_summary_locked(is_initial=False, force_context=force_context)
 
     def needs_initial_snapshot(self) -> bool:
         with self._lock:
             return self._settled is None
+
+    def needs_refresh_for_step(self) -> bool:
+        """True when stepping/selecting should pull a fresh snapshot instead of using stale state."""
+        with self._lock:
+            return (
+                self._settled is None
+                or self._camera_moving
+                or self._pending_initial
+                or (not self._settled.stars and self._settled.active_render_count > 0)
+                or (not _visible_local_stars(self._settled) and _is_streaming_incomplete(self._settled))
+            )
 
     def current_star(self) -> GalaxyMapStarView | None:
         """Return the currently focused star in the settled navigation list, if any."""
@@ -427,8 +631,31 @@ class GalaxyMapNavigator:
             sel_addr = latest.camera.selected_system_address
             return sel_addr is None or sel_addr != cur_addr
 
-    def _format_camera_context_locked(self, snap: GalaxyMapSnapshot, *, is_initial: bool = False) -> str:
+    def _format_camera_context_locked(
+        self,
+        snap: GalaxyMapSnapshot,
+        *,
+        is_initial: bool = False,
+        force_context: bool = False,
+    ) -> str:
         """Summarize camera distance/direction from ship anchor plus current galactic sector."""
+        sec = (snap.camera.camera_sector or '').strip()
+        overview = _is_zoomed_out_overview(snap)
+        sector_changed = bool(sec) and sec != self._last_announced_sector
+        move_dist = (
+            math.dist(self._last_context_pivot, snap.camera.pivot_pos)
+            if self._last_context_pivot is not None
+            else float('inf')
+        )
+        long_move = move_dist >= _SHORT_MOVE_OMIT_CONTEXT_LY
+        local_stars = _visible_local_stars(snap)
+        truly_empty = (not local_stars) and not _is_streaming_incomplete(snap)
+        need_context = bool(is_initial or force_context or overview or sector_changed or long_move or truly_empty)
+        if not need_context:
+            if sec:
+                self._last_announced_sector = sec
+            return ''
+
         parts: list[str] = []
         far_camera = False
         if self._anchor_pos is not None:
@@ -452,26 +679,42 @@ class GalaxyMapNavigator:
                         f'Camera {_format_ly(cam_dist)} ly {cam_dir} {anchor_lbl}',
                     )
                 )
-        sec = (snap.camera.camera_sector or '').strip()
-        overview = _is_zoomed_out_overview(snap)
-        sector_changed = bool(sec) and sec != self._last_announced_sector
-        if sec and (is_initial or far_camera or overview or not snap.stars or sector_changed):
+        if sec and (is_initial or force_context or far_camera or overview or not local_stars or sector_changed or long_move):
             parts.append(pick(f'구역 {sec}', f'Sector {sec}'))
+        self._last_context_pivot = snap.camera.pivot_pos
         if sec:
             self._last_announced_sector = sec
         if not parts:
             return ''
         return ', '.join(parts) + '. '
 
-    def _format_settle_summary_locked(self, *, is_initial: bool) -> str:
+    def _format_settle_summary_locked(self, *, is_initial: bool, force_context: bool = False) -> str:
         snap = self._settled
         if snap is None:
             return pick(
                 '주변 성계가 없습니다. X로 줌 아웃하거나 W, A, S, D로 카메라를 움직인 뒤 Left Alt+R로 새로고침하세요.',
                 'No stars visible nearby. Zoom out with X or move the camera with W, A, S, D, then press Left Alt+R.',
             )
-        cam_ctx = self._format_camera_context_locked(snap, is_initial=is_initial)
-        if not snap.stars:
+        local_stars = _visible_local_stars(snap)
+        cam_ctx = self._format_camera_context_locked(snap, is_initial=is_initial, force_context=force_context)
+        emitting_overview = (
+            (not local_stars and snap.camera.zoom >= _ZOOMED_OUT_OVERVIEW_MIN_ZOOM_LY)
+            or (bool(self._items) and _is_zoomed_out_overview(snap))
+        )
+        zoom_ctx = ''
+        if not emitting_overview:
+            if force_context:
+                zoom_ctx = _format_zoom_label(snap.camera.zoom) + '. '
+            elif not is_initial and self._last_settled_zoom is not None and self._last_settled_zoom > 0.0:
+                dz = abs(snap.camera.zoom - self._last_settled_zoom)
+                zr = max(snap.camera.zoom, 1.0) / max(self._last_settled_zoom, 1.0)
+                if dz >= _ZOOM_SETTLE_MIN_DELTA_LY and (
+                    zr >= _ZOOM_SETTLE_MIN_RATIO or zr <= (1.0 / _ZOOM_SETTLE_MIN_RATIO)
+                ):
+                    z_dir = 'in' if snap.camera.zoom < self._last_settled_zoom else 'out'
+                    zoom_ctx = _format_zoom_label(snap.camera.zoom, direction=z_dir) + '. '
+        self._last_settled_zoom = float(snap.camera.zoom)
+        if not local_stars:
             if snap.camera.zoom >= _ZOOMED_OUT_OVERVIEW_MIN_ZOOM_LY:
                 return pick(
                     f'{cam_ctx}원거리 줌 아웃 상태(줌 {_format_ly(snap.camera.zoom)}광년)라 주변 성계가 로드되지 않았습니다. '
@@ -479,14 +722,19 @@ class GalaxyMapNavigator:
                     f'{cam_ctx}Zoomed out too far ({_format_ly(snap.camera.zoom)} ly), so nearby stars are not loaded. '
                     'Hold Z to zoom in or pan with W, A, S, D, then press Left Alt+R.',
                 )
+            if _is_streaming_incomplete(snap) or (not snap.stars and snap.active_render_count > 0):
+                return pick(
+                    f'{cam_ctx}{zoom_ctx}주변 성계 불러오는 중',
+                    f'{cam_ctx}{zoom_ctx}Loading nearby stars',
+                )
             return pick(
-                f'{cam_ctx}주변 성계가 없습니다. X로 줌 아웃하거나 W, A, S, D로 카메라를 움직인 뒤 Left Alt+R로 새로고침하세요.',
-                f'{cam_ctx}No stars visible nearby. Zoom out with X or move the camera with W, A, S, D, then press Left Alt+R.',
+                f'{cam_ctx}{zoom_ctx}주변 성계가 없습니다. X로 줌 아웃하거나 W, A, S, D로 카메라를 움직인 뒤 Left Alt+R로 새로고침하세요.',
+                f'{cam_ctx}{zoom_ctx}No stars visible nearby. Zoom out with X or move the camera with W, A, S, D, then press Left Alt+R.',
             )
         if not self._items:
             return pick(
-                f'{cam_ctx}주변 {len(snap.stars)}개 성계 중 현재 필터 조건에 맞는 성계가 없습니다.',
-                f'{cam_ctx}None of the {len(snap.stars)} nearby stars match the current filter.',
+                f'{cam_ctx}{zoom_ctx}주변 {len(local_stars)}개 성계 중 현재 필터 조건에 맞는 성계가 없습니다.',
+                f'{cam_ctx}{zoom_ctx}None of the {len(local_stars)} nearby stars match the current filter.',
             )
         anchor = self._effective_anchor_locked(snap)
         first_line = format_star_brief(
@@ -506,12 +754,12 @@ class GalaxyMapNavigator:
             )
         if is_initial:
             return pick(
-                f'{cam_ctx}은하 지도 탐색 준비, 주변 {len(self._items)}개 성계. {first_line}',
-                f'{cam_ctx}Galaxy Map navigator ready, {len(self._items)} stars. {first_line}',
+                f'{cam_ctx}{zoom_ctx}은하 지도 탐색 준비, 주변 {len(self._items)}개 성계. {first_line}',
+                f'{cam_ctx}{zoom_ctx}Galaxy Map navigator ready, {len(self._items)} stars. {first_line}',
             )
         return pick(
-            f'{cam_ctx}성계 목록 갱신, {len(self._items)}개. {first_line}',
-            f'{cam_ctx}Star list updated, {len(self._items)} stars. {first_line}',
+            f'{cam_ctx}{zoom_ctx}{len(self._items)}개. {first_line}',
+            f'{cam_ctx}{zoom_ctx}{len(self._items)} stars. {first_line}',
         )
 
     def _empty_message_locked(self) -> str:
@@ -520,37 +768,37 @@ class GalaxyMapNavigator:
                 '아직 성계 스냅샷이 없습니다. Left Alt+R로 불러오세요.',
                 'No star snapshot loaded yet. Press Left Alt+R to refresh.',
             )
-        if not self._settled.stars:
+        local_stars = _visible_local_stars(self._settled)
+        if not local_stars:
             if self._settled.camera.zoom >= _ZOOMED_OUT_OVERVIEW_MIN_ZOOM_LY:
                 return pick(
                     '원거리 줌 아웃 상태라 주변 성계가 없습니다. Z 키로 줌 인하거나 이동하세요.',
                     'Zoomed out too far for nearby stars. Hold Z to zoom in or pan elsewhere.',
+                )
+            if _is_streaming_incomplete(self._settled) or (
+                not self._settled.stars and self._settled.active_render_count > 0
+            ):
+                return pick(
+                    '주변 성계 불러오는 중입니다. 잠시 후 다시 누르세요.',
+                    'Loading nearby stars. Try again shortly.',
                 )
             return pick(
                 '현재 화면 주변에 성계가 없습니다. X로 줌 아웃하거나 이동하세요.',
                 'No stars around the camera. Zoom out with X or pan elsewhere.',
             )
         return pick(
-            f'주변 {len(self._settled.stars)}개 중 필터에 맞는 성계가 없습니다. Left Alt+F로 필터를 바꾸세요.',
-            f'No matching stars out of {len(self._settled.stars)} nearby. Press Left Alt+F to change filter.',
+            f'주변 {len(local_stars)}개 중 필터에 맞는 성계가 없습니다. Left Alt+F로 필터를 바꾸세요.',
+            f'No matching stars out of {len(local_stars)} nearby. Press Left Alt+F to change filter.',
         )
 
     def step(self, delta: int) -> str:
-        """Move backward/forward through the settled star list and format speech."""
+        """Move backward/forward through the settled star list (circular) and format speech."""
         with self._lock:
             snap = self._settled
             if snap is None or not self._items:
                 return self._empty_message_locked()
-            target = self._index + int(delta)
-            prefix = ''
-            if target < 0:
-                self._index = 0
-                prefix = pick('처음입니다.', 'First star.')
-            elif target >= len(self._items):
-                self._index = len(self._items) - 1
-                prefix = pick('마지막입니다.', 'Last star.')
-            else:
-                self._index = target
+            self._last_step_mono = float(self._clock())
+            self._index = (self._index + int(delta)) % len(self._items)
             anchor = self._effective_anchor_locked(snap)
             return format_star_brief(
                 self._items[self._index],
@@ -559,7 +807,6 @@ class GalaxyMapNavigator:
                 anchor_pos=anchor,
                 camera=snap.camera,
                 direction_mode=self._direction_mode,
-                prefix=prefix,
             )
 
     def _detail_lines_locked(self) -> tuple[str, ...]:

@@ -223,7 +223,7 @@ class UIProvider(
         self._galmap_done_event = threading.Event()
         self._galmap_monitor_enabled = False
         self._galmap_monitor_callback = None
-        self._galmap_monitor_interval_s = 0.40
+        self._galmap_monitor_interval_s = 0.16
         self._galmap_read_seq = 0
         self._last_galmap_snapshot = None
         self._last_galmap_ns: int | None = None
