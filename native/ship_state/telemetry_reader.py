@@ -52,6 +52,7 @@ from .constants import (
     _FUEL_RES_CAP_OFF,
     _FUEL_RES_CUR_OFF,
     _FUEL_SUBSPANS,
+    _HEAT_HUD_CAPACITY_SCALE,
     _HEAT_MGR_CUR_OFF,
     _HEAT_MGR_MAX_OFF,
     _HEAT_MGR_PTR_OFF,
@@ -488,7 +489,7 @@ class ShipTelemetryReaderMixin:
         # 2. VesselHeatComponent + HeatManager
         if vh is not None and _entity_matches(vh[1]):
             vh_inst, buf = vh
-            ratio = _clean_float(struct.unpack_from('<f', buf, _HEAT_RATIO_OFF)[0], min_v=0.0, max_v=10.0)
+            raw_ratio = _clean_float(struct.unpack_from('<f', buf, _HEAT_RATIO_OFF)[0], min_v=0.0, max_v=10.0)
             thermal_e: float | None = None
             thermal_c: float | None = None
             if hm_vt is not None and _is_plausible_user_ptr(hm_ptr):
@@ -506,11 +507,11 @@ class ShipTelemetryReaderMixin:
                     if ce is not None and mc is not None and 0.0 <= ce <= 10000.0 and 1.0 <= mc <= 10000.0:
                         thermal_e = ce
                         thermal_c = mc
-                        if ratio is None:
-                            ratio = ce / mc
-            if ratio is not None:
+                        if raw_ratio is None:
+                            raw_ratio = ce / mc
+            if raw_ratio is not None:
                 heat_view = ShipHeatView(
-                    heat_ratio=ratio,
+                    heat_ratio=raw_ratio / _HEAT_HUD_CAPACITY_SCALE,
                     thermal_energy=thermal_e,
                     thermal_capacity=thermal_c,
                 )
