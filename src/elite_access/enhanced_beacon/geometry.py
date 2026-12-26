@@ -387,11 +387,12 @@ def apply_single_collider_clamps(
     thermal_escape_active: bool,
     effective_recent_jump: bool,
     committed_tangent: tuple[float, float, float] | None,
+    ultra_close_escape: bool = False,
 ) -> tuple[float, float, float]:
     """Project ``raw_guided`` outside every active collider's safety cone."""
     guided = raw_guided
     for c_idx, c in enumerate(colliders):
-        if safe_scooping and c.kind == 'hazard_star':
+        if safe_scooping and c.kind == 'hazard_star' and not ultra_close_escape:
             continue
         if c.kind == 'hazard_star':
             if thermal_escape_active:
@@ -401,6 +402,8 @@ def apply_single_collider_clamps(
                     82.0,
                     max(54.0 if effective_recent_jump else 34.0, c.angular_radius_deg * 1.8 + 18.0),
                 )
+        elif ultra_close_escape and c.kind == 'planet_body':
+            min_clear_deg = min(72.0, max(62.0, c.angular_radius_deg + 24.0))
         else:
             min_clear_deg = min(65.0, c.angular_radius_deg + 12.0)
         guided = project_outside_cone(
@@ -410,6 +413,29 @@ def apply_single_collider_clamps(
             preferred_tangent=(committed_tangent if c_idx == 0 else None),
         )
     return guided
+
+
+def compute_supercruise_collider_gain_pitch(
+    threat: float,
+    *,
+    safe_scooping: bool,
+    kind: str,
+) -> tuple[float, float]:
+    """Map threat in ``[0.18, 1.0]`` to gain and pitch bend.
+
+    Preserves the audited ``hazard_star`` audible floor across rear/90-deg sweeps
+    while eliminating the ``0 -> 0.62`` entry cliff on ``planet_body`` colliders.
+    """
+    th = max(0.0, min(1.0, float(threat)))
+    if safe_scooping and kind == 'hazard_star':
+        return (max(0.24, min(0.42, 0.24 + 0.55 * th)), 0.95)
+    pitch_bend = max(0.92, min(1.14, 0.96 + 0.14 * th))
+    if kind == 'hazard_star':
+        gain = max(0.45, min(1.0, 0.46 + 0.54 * (th ** 0.70)))
+        return (gain, pitch_bend)
+    t_norm = max(0.0, min(1.0, (th - 0.18) / 0.82))
+    gain = max(0.08, min(1.0, 0.08 + 0.92 * (t_norm ** 0.70)))
+    return (gain, pitch_bend)
 
 
 def build_arrival_auto_target(

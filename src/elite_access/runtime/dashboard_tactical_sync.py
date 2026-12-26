@@ -562,12 +562,18 @@ class DashboardTacticalSyncMixin:
 
         collider_snd = getattr(self, 'collider_soundscape', None)
         if collider_snd is not None:
+            fsd_jump_snd = bool(
+                _is_true('flight.fsd_jump')
+                or getattr(self, '_hyperspace_jump_in_progress', False)
+            )
             collider_snd.update_context(
                 docked=docked_now,
                 gui_focus=gui_focus,
                 dashboard_open=dash_open,
-                foreground=beacons_fg,
+                foreground=(beacons_fg and not fsd_jump_snd),
             )
+            if fsd_jump_snd and hasattr(collider_snd, 'update_colliders'):
+                collider_snd.update_colliders(())
             self.state['collider_soundscape'] = collider_snd.status()
         enh_sol_cur = getattr(self, '_latest_enhanced_solution', None)
         if enh_sol_cur is not None:

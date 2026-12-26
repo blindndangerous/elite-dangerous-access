@@ -54,6 +54,16 @@ def clean_beacon_destination_name(raw: str | None) -> str | None:
     return result or None
 
 
+def _detour_reason_prefix(detour_reason: str | None) -> str | None:
+    if detour_reason == 'thermal':
+        return pick('열 위험', 'Heat danger')
+    if detour_reason == 'impact':
+        return pick('충돌 위험', 'Impact danger')
+    if detour_reason == 'ultra_close':
+        return pick('초근접 위험', 'Too close')
+    return None
+
+
 def _detour_prefix(detour_kind: str | None) -> str:
     if detour_kind == 'hazard_star':
         return pick('항성 우회', 'Star detour')
@@ -70,6 +80,7 @@ def format_turn_directive(
     destination_name: str | None = None,
     detour_active: bool = False,
     detour_kind: str | None = None,
+    detour_reason: str | None = None,
     concise: bool = False,
     jump_ready: bool = False,
     safe_disengage_ready: bool = False,
@@ -95,7 +106,10 @@ def format_turn_directive(
         )
 
     prefix_parts: list[str] = []
+    reason_txt = _detour_reason_prefix(detour_reason) if detour_active else None
     if detour_active:
+        if reason_txt:
+            prefix_parts.append(reason_txt)
         prefix_parts.append(_detour_prefix(detour_kind))
     elif not concise and clean_dest:
         prefix_parts.append(str(clean_dest))
@@ -144,10 +158,11 @@ def format_turn_directive(
         elif v_part:
             core = t('{v} 회전', 'Pitch {v}', v=v_part)
         elif detour_active:
-            return pick(
+            hold_txt = pick(
                 f'{_detour_prefix(detour_kind)} 방향 유지',
                 f'Hold {_detour_prefix(detour_kind).lower()} heading',
             )
+            return f'{reason_txt}, {hold_txt}' if reason_txt else hold_txt
         else:
             core = pick('정면 정렬', 'Aligned ahead')
         return f'{prefix}{core}'
@@ -250,6 +265,7 @@ class TurnCountdownMonitor:
         *,
         detour_active: bool = False,
         detour_kind: str | None = None,
+        detour_reason: str | None = None,
         detour_entered: bool = False,
         path_just_cleared: bool = False,
         verbosity: str = 'normal',
@@ -305,8 +321,11 @@ class TurnCountdownMonitor:
                 snapshot,
                 detour_active=True,
                 detour_kind=detour_kind,
+                detour_reason=detour_reason,
                 concise=True,
             )
+            if detour_reason in ('thermal', 'impact', 'ultra_close'):
+                return (text, 75, f'beacon:detour_danger:{detour_reason}')
             return (text, 66, 'beacon:detour_enter')
 
         if not self._seeded:
