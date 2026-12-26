@@ -42,7 +42,11 @@ class ShipFuelView:
 
 @dataclass(frozen=True)
 class ShipHeatView:
-    """Live 1-hop ``VesselHeatComponent`` + ``HeatManager`` thermal state."""
+    """Live 1-hop ``VesselHeatComponent`` + ``HeatManager`` HUD-normalized thermal state.
+
+    ``heat_ratio`` is normalized to the Scaleform HUD gauge (``1.0 == 100%`` HUD heat,
+    i.e. raw ``thermal_energy / thermal_capacity`` divided by ``1.5``).
+    """
 
     heat_ratio: float
     thermal_energy: float | None = None

@@ -558,6 +558,7 @@ class FlightStateMonitor:
         supercruise_assist: bool = False,
         proximity_active: bool = False,
         recent_impact: bool = False,
+        suppress_destination_approach: bool = False,
         now_mono: float | None = None,
     ) -> list[tuple[str, int, str]]:
         """Return list of ``(text, priority, key)`` alerts for new live HUD edges."""
@@ -631,7 +632,9 @@ class FlightStateMonitor:
             if sc_key != self._sc_target_key:
                 self._reset_supercruise_approach()
                 self._sc_target_key = sc_key
-            if dist_km is not None and speed_kms is not None and dist_km > 0.0 and speed_kms > 0.0:
+            if suppress_destination_approach:
+                self._reset_supercruise_approach()
+            elif dist_km is not None and speed_kms is not None and dist_km > 0.0 and speed_kms > 0.0:
                 prev_dist = self._sc_prev_dist_km
                 closing = prev_dist is not None and dist_km < prev_dist
                 receding = (

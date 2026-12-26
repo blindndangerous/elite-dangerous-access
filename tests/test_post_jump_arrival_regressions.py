@@ -273,12 +273,19 @@ class PostJumpArrivalRegressionTests(unittest.TestCase):
         w.state = {}
         w._last_dashboard_sync_key = 'prev'
 
-        # Draining bool post_jump_avoidance op must not raise AttributeError or alter _eddn_enabled
-        w._pending_settings_ops.put(('post_jump_avoidance', False))
+        # Exercising the public toggle API must not raise AttributeError or alter _eddn_enabled
+        w.set_post_jump_avoidance_enabled(False)
         w._drain_pending_settings()
         self.assertFalse(w._post_jump_avoidance_enabled)
         self.assertFalse(pja_state['enabled'])
         self.assertFalse(fb.post_jump_avoidance_enabled)
+        self.assertTrue(w._eddn_enabled)
+
+        w.set_post_jump_avoidance_enabled(True)
+        w._drain_pending_settings()
+        self.assertTrue(w._post_jump_avoidance_enabled)
+        self.assertTrue(pja_state['enabled'])
+        self.assertTrue(fb.post_jump_avoidance_enabled)
         self.assertTrue(w._eddn_enabled)
 
         # Draining full LauncherSettings must sync seamless_post_jump_beacon to _ship_feedback

@@ -269,6 +269,12 @@ class ProductWorker(
         self._last_orbital_body_name: str | None = None
         self._current_approach_body_id: int | None = None
         self._status_dest_body_id: int | None = None
+        self._current_star_body_id: int | None = None
+        self._current_star_body_name: str | None = None
+        self._current_system_address: int | None = None
+        self._arrival_auto_target: dict | None = None
+        self._cached_status_dest: tuple[bool, dict | None] = (False, None)
+        self._supercruise_exit_grace_until_mono: float = 0.0
         self._last_generic_hud_message: str | None = None
         self._prev_fsd_jump_flag = False
         self._hyperspace_jump_in_progress = False

@@ -196,12 +196,14 @@ class RadarCompassMixin:
         ts = float(getattr(self, '_latest_radar_snap_mono', 0.0) or 0.0)
         now_m = time.monotonic()
         if rad is None or not getattr(rad, 'visible', False) or ts <= 0.0 or (now_m - ts) > max_age_s:
-            self._last_radar_contact_sig = None
             return None
         blips = tuple(getattr(rad, 'blips', ()) or ())
         candidates = [b for b in blips if getattr(b, 'affiliation', None) in self._SHIP_AFFILIATIONS]
-        if self._is_supercruise_active(from_callback=from_callback):
-            # In supercruise with no locked target, never hijack the 3D beacon onto ambient
+        if (
+            self._is_supercruise_active(from_callback=from_callback)
+            or not self._is_combat_context_active(from_callback=from_callback)
+        ):
+            # Outside active normal-space combat, never hijack the 3D beacon onto ambient
             # unlocked neutral/friendly NPC traffic (prevents rapid blip flip-flop oscillations).
             candidates = [b for b in candidates if getattr(b, 'affiliation', None) == 'hostile_red']
         if not candidates:
@@ -347,6 +349,9 @@ class RadarCompassMixin:
             live_rad = self._build_radar_target_compass_snapshot(snapshot, from_callback=from_callback)
             if live_rad is not None:
                 return live_rad
+        filter_fn = getattr(self, '_apply_arrival_auto_target_filter', None)
+        if callable(filter_fn):
+            snapshot = filter_fn(snapshot, from_callback=from_callback)
         radar_allowed = bool(allow_radar_fallback or self._is_beacon_tracking_active())
         if not radar_allowed:
             return snapshot

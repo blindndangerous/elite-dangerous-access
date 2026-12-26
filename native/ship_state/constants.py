@@ -180,6 +180,9 @@ _FUEL_RES_CUR_OFF = _SUB_OFF + 0x170
 _FUEL_BURN_F64_OFF = _SUB_OFF + 0x1E8
 
 _HEAT_RATIO_OFF = 0x188
+# CockpitHUD::UpdateHeat passes (raw / 3.5, 1.5 / 3.5, 2.5 / 3.5) to Scaleform SetHeat;
+# Scaleform renders (arg1 / arg2) * 100%, so raw capacity ratio 1.5 == 100% HUD heat.
+_HEAT_HUD_CAPACITY_SCALE = 1.5
 _HEAT_MGR_PTR_OFF = 0xC8
 _HEAT_MGR_CUR_OFF = 0x138
 _HEAT_MGR_MAX_OFF = 0x158

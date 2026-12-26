@@ -361,7 +361,7 @@ class TestShipStateHub(unittest.TestCase):
         self.assertAlmostEqual(snap.fuel.main_capacity, 2.0, places=3)
         self.assertAlmostEqual(snap.fuel.burn_rate_t_per_hr, 0.424008, places=3)
         self.assertIsNotNone(snap.heat)
-        self.assertAlmostEqual(snap.heat.heat_percent, 57.31, places=1)
+        self.assertAlmostEqual(snap.heat.heat_percent, 38.21, places=1)
         self.assertAlmostEqual(snap.heat.thermal_energy, 80.24, places=2)
         self.assertAlmostEqual(snap.heat.thermal_capacity, 140.0, places=2)
         self.assertIsNotNone(snap.cargo)
@@ -389,11 +389,11 @@ class TestShipStateHub(unittest.TestCase):
 
         ko_txt = format_ship_telemetry_summary(snap, lang='ko')
         en_txt = format_ship_telemetry_summary(snap, lang='en')
-        self.assertIn('열 57%', ko_txt)
+        self.assertIn('열 38%', ko_txt)
         self.assertIn('화물 2/6t', ko_txt)
         self.assertIn('속도 120m/s', ko_txt)
         self.assertIn('스캔 감지됨', ko_txt)
-        self.assertIn('heat 57%', en_txt)
+        self.assertIn('heat 38%', en_txt)
         self.assertIn('cargo 2/6t', en_txt)
         self.assertIn('speed 120 m/s', en_txt)
         self.assertIn('scan detected', en_txt)
@@ -525,7 +525,7 @@ class TestShipStateHub(unittest.TestCase):
         self.assertAlmostEqual(snap.fuel.main_current, 1.5276, places=3)
         self.assertAlmostEqual(snap.fuel.main_capacity, 2.0, places=3)
         self.assertIsNotNone(snap.heat)
-        self.assertAlmostEqual(snap.heat.heat_percent, 56.97, places=1)
+        self.assertAlmostEqual(snap.heat.heat_percent, 37.98, places=1)
         self.assertIsNotNone(snap.docking)
         self.assertEqual(snap.docking.phase, 3)
         self.assertEqual(snap.docking.mode, MODE_PAD_ACTIVE)
@@ -1611,6 +1611,39 @@ class TestShipStateHub(unittest.TestCase):
                         (snap.ship_computer.missile_alert, snap.ship_computer.torpedo_alert),
                         expected,
                     )
+
+    def test_heat_ratio_normalized_to_hud_capacity_scale(self) -> None:
+        specs = {sp.name: sp for sp in KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD[VERIFIED_BUILD]}
+        vh_sp = specs['VesselHeatComponent']
+        hm_vt = 0x550F3E8
+        for raw_ratio, exp_pct, exp_overheat in (
+            (0.69, 46.0, False),
+            (1.049, 69.93, False),
+            (1.50, 100.0, True),
+        ):
+            with self.subTest(raw_ratio=raw_ratio):
+                sess = _SyntheticShipSession()
+                slab = 0x20EB3300000
+                sess.put_module(vh_sp.pool_rva + vh_sp.slab_offset, struct.pack('<Q', slab))
+                vh_buf = bytearray(0x4000)
+                struct.pack_into('<Q', vh_buf, 0x48, 0x4000)
+                struct.pack_into('<Q', vh_buf, 0x80, MOD_BASE + vh_sp.vtable_rva)
+                struct.pack_into('<Q', vh_buf, 0x80 + 0x38, SHIP_ENTITY)
+                hm_addr = 0x20EB9100000
+                hm_buf = bytearray(0x200)
+                struct.pack_into('<Q', hm_buf, 0, MOD_BASE + hm_vt)
+                struct.pack_into('<Q', hm_buf, 0x138, _encode_cobra_xor_float(raw_ratio * 100.0))
+                struct.pack_into('<Q', hm_buf, 0x158, _encode_cobra_xor_float(100.0))
+                sess.put_heap(hm_addr, hm_buf)
+                struct.pack_into('<Q', vh_buf, 0x80 + 0xC8, hm_addr)
+                struct.pack_into('<f', vh_buf, 0x80 + 0x188, raw_ratio)
+                sess.put_heap(slab, vh_buf)
+                hub = ShipStateHub()
+                hub._player_ship_entity = SHIP_ENTITY
+                snap = hub.read_snapshot(sess, sess.game, include_status=False, include_telemetry=True)
+                assert snap is not None and snap.heat is not None
+                self.assertAlmostEqual(snap.heat.heat_percent, exp_pct, places=1)
+                self.assertEqual(snap.heat.overheating, exp_overheat)
 
 
 if __name__ == '__main__':

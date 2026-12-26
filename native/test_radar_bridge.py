@@ -1460,11 +1460,12 @@ class SensorBridgeAndFusionTests(unittest.TestCase):
         from native.radar_bridge import RadarBlip, RadarSnapshot
 
         class _Host(RadarCompassMixin):
-            def __init__(self, supercruise: bool = False) -> None:
+            def __init__(self, supercruise: bool = False, combat: bool = False) -> None:
                 self.engine = object()
                 self.provider = None
                 self._owner_thread_id = None
                 self._cached_supercruise_active = supercruise
+                self._cached_combat_context_active = combat
                 self._manual_beacon_enabled = True
                 self._latest_radar_snap = None
                 self._latest_radar_snap_mono = 0.0
@@ -1474,6 +1475,8 @@ class SensorBridgeAndFusionTests(unittest.TestCase):
             def _read_valid_state(self, sid: str):
                 if sid == 'flight.supercruise':
                     return self._cached_supercruise_active
+                if sid == 'controls.hardpoints':
+                    return self._cached_combat_context_active
                 return None
 
         def _mk_blip(aff: str, x: float, y: float, z: float, dist_m: float, hp: bool = False) -> RadarBlip:
@@ -1509,8 +1512,20 @@ class SensorBridgeAndFusionTests(unittest.TestCase):
         assert snap_sc_h is not None
         self.assertFalse(snap_sc_h.in_front)
 
-        # 2. Normal space hysteresis holds sticky unlocked ship when a rival is only slightly closer
-        host_ns = _Host(supercruise=False)
+        # Peaceful normal space also blocks ambient unlocked neutral_orange traffic
+        host_peace = _Host(supercruise=False, combat=False)
+        host_peace._latest_radar_snap = RadarSnapshot(
+            visible=True,
+            blips=(
+                _mk_blip('neutral_orange', -0.8, 0.0, -0.5, 1000.0),
+                _mk_blip('neutral_orange', 0.0, 0.7, 0.7, 1020.0),
+            ),
+        )
+        host_peace._latest_radar_snap_mono = now
+        self.assertIsNone(host_peace._build_radar_contact_compass_snapshot())
+
+        # 2. Normal space combat hysteresis holds sticky unlocked ship when a rival is only slightly closer
+        host_ns = _Host(supercruise=False, combat=True)
         ship_a = _mk_blip('neutral_orange', -0.8, 0.0, -0.5, 1000.0)   # left-behind
         ship_b = _mk_blip('neutral_orange', 0.0, 0.7, 0.7, 1020.0)     # up-ahead
         host_ns._latest_radar_snap = RadarSnapshot(visible=True, blips=(ship_a, ship_b))
