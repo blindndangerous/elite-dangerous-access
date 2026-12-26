@@ -442,9 +442,13 @@ class SessionBootstrapMixin:
             seamless_dethrottle_only=bool(getattr(self, '_seamless_post_jump_beacon', True)),
             clock_ns=avoid_clock,
         )
-        # The RAM Loadout snapshot supplies ship name and fuel capacity when it is native.
-        if jdir is not None and 'loadout' not in native_kinds:
-            self._bootstrap_ship_from_latest_journal(jdir)
+        if jdir is not None:
+            boot_gal = getattr(self, '_bootstrap_galaxy_anchor_from_latest_journal', None)
+            if callable(boot_gal):
+                boot_gal(jdir)
+            # The RAM Loadout snapshot supplies ship name and fuel capacity when it is native.
+            if 'loadout' not in native_kinds:
+                self._bootstrap_ship_from_latest_journal(jdir)
         self.state['post_jump_avoidance'] = self.post_jump_avoidance.status()
         self.provider.start(self.context, owned_handle=self.owned_handle, stop=self.stop)
         self.state['menus'] = self.provider.status()
