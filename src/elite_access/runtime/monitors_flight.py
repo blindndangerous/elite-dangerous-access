@@ -347,6 +347,8 @@ class FlightMonitorsMixin:
         dest_fallback = self._recent_destination_name()
         if not dest_fallback and ship_fb is not None and getattr(ship_fb, 'settlement_docking_armed', False):
             dest_fallback = getattr(ship_fb, 'last_approached_settlement', None)
+        sup_fn = getattr(self, '_is_arrival_auto_target_suppressed', None)
+        suppress_dest_approach = bool(callable(sup_fn) and sup_fn(from_callback=False))
         alerts = self.flight_monitor.update(
             latest,
             supercruise=supercruise_now,
@@ -362,6 +364,7 @@ class FlightMonitorsMixin:
             supercruise_assist=(_val('flight.supercruise_assist') is True),
             proximity_active=prox_now,
             recent_impact=impact_now,
+            suppress_destination_approach=suppress_dest_approach,
         )
         verbosity = getattr(self.controller, 'verbosity', 'normal') if self.controller is not None else 'normal'
         speed_ms = None

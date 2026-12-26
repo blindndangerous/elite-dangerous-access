@@ -1,6 +1,18 @@
 """Enhanced 3D Beacon package: unified collider soundscape, predictive avoidance flow, and turn countdown."""
 from __future__ import annotations
 
+from .geometry import (
+    THERMAL_ESCAPE_ENTER_HEAT_PCT,
+    THERMAL_ESCAPE_EXIT_HEAT_PCT,
+    build_arrival_auto_target,
+    evaluate_arrival_auto_target_suppression,
+    is_self_targeted_star,
+    min_angle_on_arc_deg,
+    project_outside_cone,
+    slew_unit_vec,
+    suppress_compass_snapshot,
+    update_thermal_escape_latch,
+)
 from .models import (
     ASSETS_DIR,
     COLLIDER_MAX_GAIN,
@@ -48,10 +60,20 @@ __all__ = [
     'SOUNDSCAPE_RADIUS',
     'STALE_COLLIDER_TIMEOUT_NS',
     'SynthizerSoundscapeBackend',
+    'THERMAL_ESCAPE_ENTER_HEAT_PCT',
+    'THERMAL_ESCAPE_EXIT_HEAT_PCT',
     'TurnCountdownMonitor',
+    'build_arrival_auto_target',
+    'evaluate_arrival_auto_target_suppression',
     'format_turn_directive',
+    'is_self_targeted_star',
     'load_soundscape_wav_bytes',
+    'min_angle_on_arc_deg',
     'parse_speed_lookahead_scale',
+    'project_outside_cone',
     'ship_angular_speed_deg_s',
     'ship_local_linear_velocity',
+    'slew_unit_vec',
+    'suppress_compass_snapshot',
+    'update_thermal_escape_latch',
 ]

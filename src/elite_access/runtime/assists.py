@@ -1,13 +1,19 @@
 """Flight action dispatch, escape-vector alignment, post-jump avoidance, and compass whisper assists."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 import threading
 import time
 
 from ..combat_audio import CombatAudioEngine
 from ..compass_align_assist import CAPTURE_CONE_DEG, CompassAlignAssist
-from ..enhanced_beacon import format_turn_directive
+from ..destination import _read_status_destination
+from ..enhanced_beacon import (
+    evaluate_arrival_auto_target_suppression,
+    format_turn_directive,
+    suppress_compass_snapshot,
+)
 from ..environment import bindings_unchanged, read_bindings
 from ..i18n import pick, t
 from ..spatial_beacon import SpatialCompassBeacon
@@ -331,6 +337,9 @@ class AssistsMixin:
         if now_m - self._last_whisper_mono < 2.0:
             return
         snap = self.provider.latest_compass_snapshot(max_age_s=1.0)
+        resolve_fn = getattr(self, '_resolve_live_compass_snapshot', None)
+        if callable(resolve_fn):
+            snap = resolve_fn(snap)
         if snap is None or not snap.active or snap.aligned:
             return
         if getattr(snap, 'source', 'compass') == 'cargo_scoop' and getattr(snap, 'scoop_out_of_cone', False):
@@ -373,3 +382,101 @@ class AssistsMixin:
             )
         else:
             self.compass_align.set_bindings(self.bindings)
+
+    def _refresh_arrival_auto_target_cache(
+        self,
+        dest_name: str | None = None,
+        dest_bid: int | None = None,
+    ) -> tuple[str | None, int | None]:
+        """Refresh disk Status.json destination cache on the main thread and enrich missing fields."""
+        readable, dest = _read_status_destination(self)
+        st_dest = dest if isinstance(dest, dict) else None
+        self._cached_status_dest = (bool(readable), st_dest)
+        if st_dest is not None:
+            if not dest_name:
+                raw_n = st_dest.get('Name_Localised') or st_dest.get('Name')
+                if isinstance(raw_n, str) and raw_n.strip():
+                    dest_name = raw_n.strip()
+            if dest_bid is None and type(st_dest.get('Body')) is int:
+                dest_bid = st_dest['Body']
+        return (dest_name, dest_bid)
+
+    def _eval_arrival_auto_target_state(
+        self,
+        snapshot=None,
+        *,
+        from_callback: bool = False,
+    ) -> tuple[bool, bool]:
+        if getattr(self, '_arrival_auto_target', None) is None:
+            return (False, False)
+        owner_tid = getattr(self, '_owner_thread_id', None)
+        is_bg = from_callback or (owner_tid is not None and threading.get_ident() != owner_tid)
+        if is_bg:
+            st_known, st_dest = getattr(self, '_cached_status_dest', (False, None))
+            cached_flags = getattr(self, '_cached_flight_flags', None)
+            cached_ctx = getattr(self, '_cached_enhanced_ctx', None)
+            sc = bool(
+                cached_flags['supercruise']
+                if isinstance(cached_flags, dict) and 'supercruise' in cached_flags
+                else (cached_ctx.get('supercruise', False) if isinstance(cached_ctx, dict) else getattr(self, '_cached_supercruise_active', False))
+            )
+            sca = bool(cached_ctx.get('supercruise_assist', False)) if isinstance(cached_ctx, dict) else False
+            interdicted = bool(
+                cached_flags.get('interdicted', False) if isinstance(cached_flags, dict)
+                else (cached_ctx.get('interdicted', False) if isinstance(cached_ctx, dict) else False)
+            )
+            dest_name = cached_ctx.get('dest_name') if isinstance(cached_ctx, dict) else None
+            dest_bid = cached_ctx.get('dest_bid') if isinstance(cached_ctx, dict) else None
+            hud_name = None
+        else:
+            st_known, st_dest = _read_status_destination(self)
+            st_dest = st_dest if isinstance(st_dest, dict) else None
+            self._cached_status_dest = (bool(st_known), st_dest)
+            read_val = getattr(self, '_read_valid_state', None)
+            sc = (read_val('flight.supercruise') is True) if callable(read_val) else False
+            sca = (read_val('flight.supercruise_assist') is True) if callable(read_val) else False
+            interdicted = (read_val('warning.interdicted') is True) if callable(read_val) else False
+            dest_name = read_val('navigation.destination') if callable(read_val) else None
+            dest_bid = getattr(self, '_status_dest_body_id', None)
+            hud_name = None
+            if st_dest is None and not st_known:
+                hud_fn = getattr(self, '_fresh_hud_target_meta', None)
+                if callable(hud_fn):
+                    try:
+                        hud_name, _hud_dist = hud_fn(max_age_s=6.0, from_callback=False)
+                    except TypeError:
+                        hud_name, _hud_dist = hud_fn(max_age_s=6.0)
+        ship_fn = getattr(self, '_latest_ship_state_snapshot', None)
+        ship_snap = ship_fn() if callable(ship_fn) else None
+        nav_target = getattr(ship_snap, 'nav_target', None) if ship_snap is not None else None
+        esc_active = bool(getattr(self, '_escape_align_active', False))
+        now_m = time.monotonic()
+        with getattr(self, '_enhanced_lock', None) or nullcontext():
+            cur_state = getattr(self, '_arrival_auto_target', None)
+            if cur_state is None:
+                return (False, False)
+            suppress_cmp, suppress_app, next_state = evaluate_arrival_auto_target_suppression(
+                cur_state,
+                compass_snap=snapshot,
+                supercruise=sc,
+                supercruise_assist=sca,
+                escape_align_active=esc_active,
+                interdicted=interdicted,
+                nav_target=nav_target,
+                status_dest=st_dest,
+                status_dest_known=bool(st_known),
+                dest_name=dest_name if isinstance(dest_name, str) else None,
+                dest_bid=dest_bid if type(dest_bid) is int else None,
+                hud_target_name=hud_name if isinstance(hud_name, str) else None,
+                now_mono=now_m,
+            )
+            self._arrival_auto_target = next_state
+        return (suppress_cmp, suppress_app)
+
+    def _apply_arrival_auto_target_filter(self, snapshot, *, from_callback: bool = False):
+        suppress_cmp, _ = self._eval_arrival_auto_target_state(snapshot, from_callback=from_callback)
+        return suppress_compass_snapshot(snapshot) if suppress_cmp else snapshot
+
+    def _is_arrival_auto_target_suppressed(self, *, from_callback: bool = False) -> bool:
+        _, suppress_app = self._eval_arrival_auto_target_state(None, from_callback=from_callback)
+        return suppress_app

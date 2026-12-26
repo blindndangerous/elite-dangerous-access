@@ -10,6 +10,7 @@ from native.build_support import supported_features
 
 from .. import runtime_common as common
 from ..build_support_speech import build_support_notice, menu_block_notice
+from ..enhanced_beacon import build_arrival_auto_target
 from ..i18n import pick
 from ..official_data import JournalTailer
 from ..official_ingress import (
@@ -78,6 +79,12 @@ class PollLoopMixin:
         self._last_valid_near_planet_mono = 0.0
         self._last_orbital_body_name = None
         self._current_approach_body_id = None
+        self._current_star_body_id = None
+        self._current_star_body_name = None
+        self._current_system_address = None
+        self._arrival_auto_target = None
+        self._cached_status_dest = (False, None)
+        self._supercruise_exit_grace_until_mono = 0.0
         self._last_generic_hud_message = None
         self._hyperspace_jump_in_progress = False
         self._hyperspace_tunnel_observed = False
@@ -131,6 +138,26 @@ class PollLoopMixin:
             reset_rc()
         if isinstance(self.provider, UIProvider):
             self.provider.reset_ship_computer_state()
+
+    def _record_star_body_meta(self, payload: dict, *, clear_first: bool = False) -> None:
+        if clear_first:
+            self._current_star_body_id = None
+            self._current_star_body_name = None
+            self._current_system_address = None
+        sys_addr = payload.get('SystemAddress')
+        if type(sys_addr) is int and sys_addr > 0:
+            prev_sys = getattr(self, '_current_system_address', None)
+            if not clear_first and prev_sys not in (None, sys_addr):
+                self._current_star_body_id = None
+                self._current_star_body_name = None
+            self._current_system_address = sys_addr
+        if payload.get('BodyType') == 'Star':
+            bid = payload.get('BodyID')
+            if type(bid) is int:
+                self._current_star_body_id = bid
+            bname = payload.get('Body')
+            if isinstance(bname, str) and bname.strip():
+                self._current_star_body_name = bname.strip()
 
     def _announce_access_limits(self, menu_reason) -> None:
         """Speak build support once per cycle, then any menu-reading block once per reason."""
@@ -315,8 +342,27 @@ class PollLoopMixin:
                             if self.post_jump_avoidance is not None:
                                 self.post_jump_avoidance.set_ship_name(self._current_ship_name)
                     elif ev_kind in ('NavRoute', 'NavRouteClear'):
+                        if ev_kind == 'NavRoute':
+                            self._arrival_auto_target = None
                         self._last_companion_poll = 0.0
                         self._poll_companions(time.monotonic())
+                    elif ev_kind == 'FSDTarget':
+                        arr_st = getattr(self, '_arrival_auto_target', None)
+                        if isinstance(arr_st, dict):
+                            ft_sys = ev_payload.get('SystemAddress')
+                            ft_name = ev_payload.get('Name')
+                            arr_sys = arr_st.get('system_address')
+                            arr_name = arr_st.get('system_name')
+                            same_sys = (
+                                (type(ft_sys) is int and type(arr_sys) is int and ft_sys == arr_sys)
+                                or (
+                                    isinstance(ft_name, str) and ft_name.strip()
+                                    and isinstance(arr_name, str) and arr_name.strip()
+                                    and ft_name.strip().casefold() == arr_name.strip().casefold()
+                                )
+                            )
+                            if not same_sys:
+                                self._arrival_auto_target = None
                     elif ev_kind == 'DockingGranted':
                         self._docking_granted_active = True
                         pad_val = ev_payload.get('LandingPad')
@@ -339,6 +385,7 @@ class PollLoopMixin:
                         self._awaiting_cockpit_location = False
                         self._ship_destroyed = False
                         self._star_blocks_forward_path = False
+                        self._record_star_body_meta(ev_payload, clear_first=False)
                     elif ev_kind == 'Undocked':
                         self._awaiting_cockpit_location = False
                     elif ev_kind == 'Music':
@@ -357,6 +404,12 @@ class PollLoopMixin:
                         if ev_payload.get('JumpType') == 'Hyperspace':
                             self._hyperspace_jump_in_progress = True
                             self._current_system_star_class = None
+                            self._current_star_body_id = None
+                            self._current_star_body_name = None
+                            self._current_system_address = None
+                            self._arrival_auto_target = None
+                            self._cached_status_dest = (False, None)
+                            self._supercruise_exit_grace_until_mono = 0.0
                             raw_sc = ev_payload.get('StarClass')
                             raw_dest = ev_payload.get('StarSystem')
                             dest_sys = raw_dest.strip() if isinstance(raw_dest, str) and raw_dest.strip() else None
@@ -369,6 +422,9 @@ class PollLoopMixin:
                                 self.post_jump_avoidance.on_hyperspace_start(
                                     star_class=raw_sc,
                                 )
+                            reset_enh = getattr(self, '_reset_enhanced_beacon_state', None)
+                            if callable(reset_enh):
+                                reset_enh(clear_seamless=False, keep_jump_arrival=False)
                         else:
                             self._hyperspace_jump_in_progress = False
                             self._pending_jump_star_class = None
@@ -376,11 +432,14 @@ class PollLoopMixin:
                         self._hyperspace_jump_in_progress = False
                         self._pending_jump_star_class = None
                         self._last_generic_hud_message = None
+                        self._record_star_body_meta(ev_payload, clear_first=False)
+                        self._supercruise_exit_grace_until_mono = time.monotonic() + 2.5
                         if self.post_jump_avoidance is not None:
                             self.post_jump_avoidance.on_supercruise_exit()
                         locked_drop = bool(getattr(self, '_last_sc_destination_drop', False))
                         self._last_sc_destination_drop = False
                         btype = ev_payload.get('BodyType')
+                        emergency_star_drop = bool(btype == 'Star' and not locked_drop)
                         if btype == 'Station' and locked_drop:
                             self.flight_monitor.on_station_drop(
                                 ev_payload.get('Body') or ev_payload.get('StationName')
@@ -391,6 +450,9 @@ class PollLoopMixin:
                             recent_imp = bool(self.ship_computer_monitor.recent_impact())
                             if not locked_drop and not glide_active and (btype == 'Star' or recent_imp):
                                 self._play_collider_impact(intensity=1.0)
+                        reset_enh = getattr(self, '_reset_enhanced_beacon_state', None)
+                        if callable(reset_enh):
+                            reset_enh(clear_seamless=emergency_star_drop, keep_jump_arrival=False)
                     elif ev_kind == 'ApproachBody':
                         self._near_body_for_escape = True
                         bid = ev_payload.get('BodyID')
@@ -400,12 +462,16 @@ class PollLoopMixin:
                         if ev_kind in ('SupercruiseEntry', 'FSDJump', 'Docked'):
                             self._awaiting_cockpit_location = False
                             self._hyperspace_jump_in_progress = False
+                            if ev_kind in ('SupercruiseEntry', 'FSDJump'):
+                                self._supercruise_exit_grace_until_mono = 0.0
                             if ev_kind in ('SupercruiseEntry', 'Docked'):
                                 self._pending_jump_star_class = None
                             self._docking_computer_active = False
                             self._star_blocks_forward_path = False
                             if ev_kind == 'Docked':
                                 self._ship_destroyed = False
+                                self._arrival_auto_target = None
+                                self._cached_status_dest = (False, None)
                             self._last_generic_hud_message = None
                             self.flight_monitor.reset()
                             self._docking_granted_active = False
@@ -456,7 +522,11 @@ class PollLoopMixin:
                             if self.horizon_beacon is not None:
                                 self.horizon_beacon.update_orbital(None)
                         if ev_kind == 'FSDJump':
-                            self._last_fsd_jump_arrival_mono = time.monotonic()
+                            self._record_star_body_meta(ev_payload, clear_first=True)
+                            arr_mono = time.monotonic()
+                            self._last_fsd_jump_arrival_mono = arr_mono
+                            self._cached_status_dest = (False, None)
+                            self._arrival_auto_target = build_arrival_auto_target(ev_payload, now_mono=arr_mono)
                             raw_arr_sys = ev_payload.get('StarSystem')
                             arr_sys = raw_arr_sys.strip() if isinstance(raw_arr_sys, str) and raw_arr_sys.strip() else None
                             raw_arr_cls = ev_payload.get('StarClass')

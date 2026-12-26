@@ -11,6 +11,7 @@ from typing import Any
 from ..enhanced_beacon import (
     ColliderSoundscapeEngine,
     GuidedBeaconSolution,
+    is_self_targeted_star,
     ship_angular_speed_deg_s,
 )
 from ..i18n import pick
@@ -52,6 +53,10 @@ class EnhancedBeaconSyncMixin:
             return
         ctx = self._snapshot_enhanced_context(from_callback=False)
         in_game_now = bool(ctx.get('in_game', True))
+        fsd_jump_now = bool(
+            ctx.get('fsd_jump', False)
+            or getattr(self, '_hyperspace_jump_in_progress', False)
+        )
         docked_now = bool(ctx['docked'])
         supercruise_now = bool(ctx['supercruise'])
         docking_comp_now = bool(ctx.get('docking_computer', False))
@@ -307,30 +312,22 @@ class EnhancedBeaconSyncMixin:
             if isinstance(cached, dict):
                 return cached
             return {
-                'in_game': False,
-                'docked': False,
-                'supercruise': False,
-                'glide': False,
-                'overheating': False,
-                'scooping': False,
-                'interdicted': False,
-                'docking_computer': False,
-                'supercruise_assist': False,
-                'gui_focus': 0,
-                'dash_open': False,
-                'is_fg': True,
-                'body_name': None,
-                'dest_name': None,
-                'near_planet': False,
-                'approach_bid': None,
-                'dest_bid': None,
-                'verbosity': 'normal',
-                'post_jump_active': False,
+                'in_game': False, 'fsd_jump': False, 'docked': False, 'supercruise': False,
+                'glide': False, 'overheating': False, 'scooping': False, 'interdicted': False,
+                'docking_computer': False, 'supercruise_assist': False, 'gui_focus': 0,
+                'dash_open': False, 'is_fg': True, 'system_name': None, 'body_name': None,
+                'dest_name': None, 'near_planet': False, 'approach_bid': None, 'dest_bid': None,
+                'star_bid': None, 'star_name': None, 'sys_addr': None,
+                'verbosity': 'normal', 'post_jump_active': False,
             }
 
         _val = self._read_valid_state
         docked_now = _val('vehicle.docked') is True
         supercruise_now = _val('flight.supercruise') is True
+        if not supercruise_now:
+            self._supercruise_exit_grace_until_mono = 0.0
+        elif time.monotonic() < float(getattr(self, '_supercruise_exit_grace_until_mono', 0.0) or 0.0):
+            supercruise_now = False
         glide_now = _val('flight.glide_mode') is True
         overheating_now = _val('warning.overheating') is True
         scooping_now = _val('flight.scooping_fuel') is True
@@ -343,6 +340,10 @@ class EnhancedBeaconSyncMixin:
         is_fg_now = self._is_game_foreground()
         body_name_now = _val('location.body')
         dest_name_now = _val('navigation.destination')
+        dest_bid_now = getattr(self, '_status_dest_body_id', None)
+        ref_fn = getattr(self, '_refresh_arrival_auto_target_cache', None)
+        if callable(ref_fn):
+            dest_name_now, dest_bid_now = ref_fn(dest_name_now, dest_bid_now)
         near_planet_now = bool(
             getattr(self, '_orbital_monitor_active', False)
             or getattr(self, '_orbital_hud_live', False)
@@ -357,8 +358,13 @@ class EnhancedBeaconSyncMixin:
             if callable(in_game_fn)
             else (vehicle_val in ('ship', 'srv', 'fighter'))
         )
+        fsd_jump_now = bool(
+            _val('flight.fsd_jump') is True
+            or getattr(self, '_hyperspace_jump_in_progress', False)
+        )
         ctx = {
             'in_game': in_game_now,
+            'fsd_jump': fsd_jump_now,
             'docked': docked_now,
             'supercruise': supercruise_now,
             'glide': glide_now,
@@ -370,11 +376,15 @@ class EnhancedBeaconSyncMixin:
             'gui_focus': gui_focus_now,
             'dash_open': dash_open_now,
             'is_fg': is_fg_now,
+            'system_name': _val('location.system'),
             'body_name': body_name_now,
             'dest_name': dest_name_now,
             'near_planet': near_planet_now,
             'approach_bid': getattr(self, '_current_approach_body_id', None),
-            'dest_bid': getattr(self, '_status_dest_body_id', None),
+            'dest_bid': dest_bid_now,
+            'star_bid': getattr(self, '_current_star_body_id', None),
+            'star_name': getattr(self, '_current_star_body_name', None),
+            'sys_addr': getattr(self, '_current_system_address', None),
             'verbosity': getattr(ctrl, 'verbosity', 'normal') if ctrl is not None else 'normal',
             'post_jump_active': bool(pja is not None and pja.active),
         }
@@ -429,6 +439,10 @@ class EnhancedBeaconSyncMixin:
         ctx = self._snapshot_enhanced_context(from_callback=is_bg)
 
         in_game_now = bool(ctx.get('in_game', True))
+        fsd_jump_now = bool(
+            ctx.get('fsd_jump', False)
+            or getattr(self, '_hyperspace_jump_in_progress', False)
+        )
         docked_now = bool(ctx['docked'])
         supercruise_now = bool(ctx['supercruise'])
         glide_now = bool(ctx['glide'])
@@ -455,6 +469,15 @@ class EnhancedBeaconSyncMixin:
 
         if not dest_name_now and nav_target is not None and getattr(nav_target, 'target_name', ''):
             dest_name_now = nav_target.target_name
+        if not dest_name_now:
+            hud_meta_fn = getattr(self, '_fresh_hud_target_meta', None)
+            if callable(hud_meta_fn):
+                try:
+                    hud_name, _hud_dist = hud_meta_fn(max_age_s=6.0, from_callback=is_bg)
+                except TypeError:
+                    hud_name, _hud_dist = hud_meta_fn(max_age_s=6.0)
+                if hud_name:
+                    dest_name_now = hud_name
         same_body_dest = bool(
             (approach_bid is not None and dest_bid is not None and approach_bid == dest_bid)
             or (
@@ -467,6 +490,13 @@ class EnhancedBeaconSyncMixin:
                 nav_target is not None
                 and getattr(nav_target, 'target_type_name', '') in ('planet', 'surface_or_signal')
             )
+        )
+        dest_is_primary_star_now = is_self_targeted_star(
+            supercruise=supercruise_now, body_is_planet=near_planet_now,
+            nav_target=nav_target, body_name=body_name_now,
+            system_name=ctx.get('system_name'), dest_name=dest_name_now, dest_bid=dest_bid,
+            current_star_bid=ctx.get('star_bid'), current_star_name=ctx.get('star_name'),
+            current_system_address=ctx.get('sys_addr'),
         )
         landing_approach_now = bool(near_planet_now and (glide_now or same_body_dest))
         star_adv = getattr(self, 'star_avoidance', None)
@@ -486,7 +516,7 @@ class EnhancedBeaconSyncMixin:
         with enh_lock:
             if stop_ev is not None and stop_ev.is_set():
                 return None
-            if not in_game_now:
+            if not in_game_now or fsd_jump_now:
                 self._last_scanner_picture = None
                 existing_snd = getattr(self, 'collider_soundscape', None)
                 if existing_snd is not None:
@@ -499,12 +529,21 @@ class EnhancedBeaconSyncMixin:
                     existing_snd.update_colliders(())
                     if not is_bg and isinstance(getattr(self, 'state', None), dict):
                         self.state['collider_soundscape'] = existing_snd.status()
+                countdown = getattr(self, 'turn_countdown', None)
+                if countdown is not None:
+                    countdown.reset()
+                if fsd_jump_now:
+                    eq = getattr(self, '_enhanced_speech_queue', None)
+                    if eq is not None:
+                        self._drain_queue(eq)
                 ca = getattr(self, 'compass_align', None)
                 if ca is not None:
                     ca.update_compass(None)
                 self._latest_enhanced_solution = None
                 return None
             raw_cmp = compass_snap if compass_snap is not None else getattr(self, '_latest_raw_compass_snap', None)
+            if compass_snap is None and raw_cmp is not None and callable(flt := getattr(self, '_apply_arrival_auto_target_filter', None)):
+                raw_cmp = flt(raw_cmp, from_callback=is_bg)
             rad_snap = getattr(self, '_latest_radar_snap', None)
             rad_ts = float(getattr(self, '_latest_radar_snap_mono', 0.0) or 0.0)
             rad_snap = self._scanner_picture(rad_snap, rad_ts, now_m)
@@ -545,10 +584,21 @@ class EnhancedBeaconSyncMixin:
                 scooping=scooping_now,
                 heat_pct=fresh_heat,
                 obscured_armed=obscured_now,
+                dest_is_primary_star=dest_is_primary_star_now,
             )
             self._latest_enhanced_solution = solution
             if not is_bg and isinstance(getattr(self, 'state', None), dict):
                 self.state['enhanced_beacon'] = solution.to_record()
+            if not is_bg:
+                pop_ev = getattr(router, 'pop_transition_events', None)
+                rec_fn = getattr(self, 'record', None)
+                can_record = callable(rec_fn) and (
+                    getattr(self, 'store', None) is not None
+                    or 'record' in getattr(self, '__dict__', {})
+                )
+                if callable(pop_ev) and can_record:
+                    for ev in pop_ev():
+                        rec_fn('system', 'enhanced_beacon_transition', ev)
 
             # Resolve combat / interdiction / escape-align isolation before collider chimes & beacon updates
             dec = (
@@ -705,8 +755,13 @@ class EnhancedBeaconSyncMixin:
             if callable(in_game_fn)
             else True
         )
+        fsd_jump_now = bool(
+            self._read_valid_state('flight.fsd_jump') is True
+            or getattr(self, '_hyperspace_jump_in_progress', False)
+        )
         can_speak = bool(
             in_game_now
+            and not fsd_jump_now
             and sb is not None
             and sb.enabled
             and not combat_suppress

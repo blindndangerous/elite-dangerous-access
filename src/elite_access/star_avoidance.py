@@ -186,6 +186,8 @@ def format_star_evasion_callout(
 
 
 SAFE_SCOOPING_HEAT_CEILING_PCT: float = 68.0
+STAR_CAUTION_EXIT_HEAT_PCT: float = 60.0
+STAR_CRITICAL_EXIT_HEAT_PCT: float = 72.0
 
 
 def is_safe_fuel_scooping(
@@ -234,6 +236,8 @@ class StarAvoidanceAdvisor:
         self._was_danger: bool = False
         self._was_behind_safe: bool | None = None
         self._last_fsd_warn_mono: float = -1e9
+        self._hot_caution_latched: bool = False
+        self._hot_critical_latched: bool = False
 
     def reset(self) -> None:
         self._obscured_until_mono = 0.0
@@ -244,6 +248,8 @@ class StarAvoidanceAdvisor:
         self._was_danger = False
         self._was_behind_safe = None
         self._last_fsd_warn_mono = -1e9
+        self._hot_caution_latched = False
+        self._hot_critical_latched = False
 
     def arm_target_obscured(self, *, duration_s: float = 12.0, now_mono: float | None = None) -> None:
         now = time.monotonic() if now_mono is None else float(now_mono)
@@ -390,6 +396,8 @@ class StarAvoidanceAdvisor:
         if body is None:
             self._was_danger = False
             self._was_behind_safe = None
+            self._hot_caution_latched = False
+            self._hot_critical_latched = False
             return StarGuidanceDecision(primary_body_present=False)
 
         obscured = bool(supercruise and now < self._obscured_until_mono)
@@ -401,18 +409,32 @@ class StarAvoidanceAdvisor:
             impact=impact,
             obscured=obscured,
         )
-        hot_critical = bool(overheating) or (
+        heat_valid = (
             not isinstance(heat_pct, bool)
             and isinstance(heat_pct, (int, float))
             and math.isfinite(heat_pct)
-            and heat_pct >= 80.0
         )
-        hot_caution = bool(scooping and not safe_scooping) or (
-            not isinstance(heat_pct, bool)
-            and isinstance(heat_pct, (int, float))
-            and math.isfinite(heat_pct)
-            and heat_pct >= SAFE_SCOOPING_HEAT_CEILING_PCT
-        )
+        heat_val = float(heat_pct) if heat_valid else None
+        if not supercruise or safe_scooping:
+            self._hot_caution_latched = False
+            self._hot_critical_latched = False
+            hot_critical = bool(overheating) or (heat_val is not None and heat_val >= 80.0)
+            hot_caution = bool(scooping and not safe_scooping) or (
+                heat_val is not None and heat_val >= SAFE_SCOOPING_HEAT_CEILING_PCT
+            )
+        else:
+            if overheating or (heat_val is not None and heat_val >= 80.0):
+                self._hot_critical_latched = True
+            elif heat_val is None or heat_val <= STAR_CRITICAL_EXIT_HEAT_PCT:
+                self._hot_critical_latched = False
+            if (scooping and not safe_scooping) or self._hot_critical_latched or (
+                heat_val is not None and heat_val >= SAFE_SCOOPING_HEAT_CEILING_PCT
+            ):
+                self._hot_caution_latched = True
+            elif not scooping and (heat_val is None or heat_val <= STAR_CAUTION_EXIT_HEAT_PCT):
+                self._hot_caution_latched = False
+            hot_critical = self._hot_critical_latched
+            hot_caution = self._hot_caution_latched
         is_hazard_sphere = bool(getattr(body, 'is_hazard', False))
         is_planet = bool(body_is_planet and not is_hazard_sphere and not scooping)
         behind_safe = bool(getattr(body, 'behind_safe', False))
