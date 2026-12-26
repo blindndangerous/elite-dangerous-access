@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from native.build_profiles import resolve_cargo_bay_offsets
 from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
-from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
+from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD, resolve_status_manager_offsets
 
 from .entity_readers import KNOWN_DATA_FLOW_POOLS_BY_BUILD
 from .loadout_readers import _MM_IF_VT_BY_BUILD, KNOWN_LOADOUT_POOLS_BY_BUILD
@@ -28,8 +28,12 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
     """Return the data-flow kinds whose own native tables contain ``build_id``."""
     if not isinstance(build_id, str) or not build_id:
         return frozenset()
-    # Same check as NativeStatusBridge (native/status_bridge.py): a None profile is off.
-    status_profile = KNOWN_STATUS_PROFILES_BY_BUILD.get(build_id) is not None
+    # Same check as NativeStatusBridge._resolve (native/status_bridge.py): needs both a
+    # non-None profile and verified StatusManager field offsets.
+    status_profile = (
+        KNOWN_STATUS_PROFILES_BY_BUILD.get(build_id) is not None
+        and resolve_status_manager_offsets(build_id) is not None
+    )
     ship_pools = bool(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD.get(build_id))
     entity = bool(KNOWN_DATA_FLOW_POOLS_BY_BUILD.get(build_id))
     # The loadout table holds one pool spec per component. Each reader looks up its own.

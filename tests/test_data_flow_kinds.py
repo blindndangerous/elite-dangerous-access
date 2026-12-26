@@ -150,6 +150,13 @@ class NativeDataFlowKindsTests(unittest.TestCase):
         with _ported('ship', 'entity', 'status'):
             self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'status', 'location'}))
 
+    def test_status_without_verified_offsets_fails_closed(self):
+        # NativeStatusBridge._resolve also requires resolve_status_manager_offsets(build_id).
+        with _ported('ship', 'entity', 'status'):
+            with patch('native.data_flow.kinds.resolve_status_manager_offsets', return_value=None):
+                self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset())
+            self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'status', 'location'}))
+
     def test_cargo_and_modules_each_need_their_own_component_pool(self):
         specs = {sp.name: sp for sp in KNOWN_LOADOUT_POOLS_BY_BUILD[BUILD_ID]}
         cases = (
