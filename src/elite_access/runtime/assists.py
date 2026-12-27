@@ -290,6 +290,16 @@ class AssistsMixin:
             scope='journal_event',
         )
 
+    def _has_pending_post_jump_drain(self) -> bool:
+        """True while a deferred post-jump overview or completion/abort cue awaits draining."""
+        if getattr(self, '_deferred_post_jump_overview', None) is not None:
+            return True
+        for q_name in ('_post_jump_complete_queue', '_post_jump_abort_queue'):
+            q = getattr(self, q_name, None)
+            if q is not None and not q.empty():
+                return True
+        return False
+
     def _can_retain_deferred_post_jump_overview_while_not_in_game(self) -> bool:
         """Preserve deferred overview only across transient witchspace Flags=0 gaps."""
         engine = getattr(self, 'engine', None)
@@ -306,13 +316,22 @@ class AssistsMixin:
             return False
         pja = getattr(self, 'post_jump_avoidance', None)
         pja_active = bool(pja is not None and getattr(pja, 'active', False))
-        return pja_active or getattr(self, '_pending_fsd_jump_arrival', None) is not None
+        return (
+            pja_active
+            or getattr(self, '_pending_fsd_jump_arrival', None) is not None
+            or bool(getattr(self, '_native_sc_ready_for_pja', False))
+        )
 
     def _poll_post_jump_complete(self) -> None:
         if self.engine is None:
             return
         in_game_fn = getattr(self, '_is_in_game_cockpit', None)
-        if callable(in_game_fn) and not in_game_fn():
+        in_game_now = (not callable(in_game_fn)) or bool(in_game_fn())
+        native_sc_ready = bool(getattr(self, '_native_sc_ready_for_pja', False))
+        effective_in_game = in_game_now or (
+            native_sc_ready and self._can_retain_deferred_post_jump_overview_while_not_in_game()
+        )
+        if not effective_in_game:
             for q in (self._post_jump_complete_queue, self._post_jump_abort_queue):
                 while not q.empty():
                     try:

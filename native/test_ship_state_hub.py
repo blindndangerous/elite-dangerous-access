@@ -1688,6 +1688,30 @@ class TestShipStateHub(unittest.TestCase):
         assert s2 is not None and s2.mining is not None
         self.assertEqual(s2.mining.prospected_ids, ((0x8885C9C30, 0x11),))
 
+    def test_ship_state_hub_accepts_json_only_build_profile_and_rejects_unknown(self) -> None:
+        """MUST-6a: ShipStateHub honours JSON-only BuildProfile ship_component pools."""
+        import copy
+        from unittest.mock import patch
+        from native.build_profiles import compute_content_sha256, load_build_profile, validate_profile_dict
+
+        build_4502 = 'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae'
+        base = load_build_profile(build_4502)
+        assert base is not None
+        synth_bid = 'a' * 64
+        doc = copy.deepcopy(base.to_dict())
+        doc['build_id'] = synth_bid
+        doc['content_sha256'] = compute_content_sha256(doc)
+        synth_profile = validate_profile_dict(doc, expected_build_id=synth_bid)
+
+        hub = ShipStateHub()
+        self.assertEqual(hub.pool_registry._pool_group, 'ship_component')
+        sess_synth = _SyntheticShipSession(build_id=synth_bid)
+        with patch('native.build_profiles._load_bundled_profile_cached', side_effect=lambda b: synth_profile if b == synth_bid else None):
+            ok, bid, mb = hub._ensure_identity(sess_synth, sess_synth.game)
+            self.assertEqual((ok, bid, mb), (True, synth_bid, MOD_BASE))
+            sess_bad = _SyntheticShipSession(build_id='0' * 64)
+            self.assertEqual(hub._ensure_identity(sess_bad, sess_bad.game), (False, None, None))
+
 
 if __name__ == '__main__':
     unittest.main()

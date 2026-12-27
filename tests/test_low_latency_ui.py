@@ -284,8 +284,10 @@ class LowLatencyUITests(unittest.TestCase):
         put(dlg_res + 0x3a8, struct.pack('<Q', dlg_holder))
         put(dlg_as3 + 0x40, b'\x00')  # DialogBoxApp isOpen = False
 
+        from native.scaleform_constants import BUILD_ID as _SF_BUILD_ID
+
         class _FakeIO:
-            session = SimpleNamespace(supports_read_batch=True)
+            session = SimpleNamespace(supports_read_batch=True, build_id=_SF_BUILD_ID)
             limits = Limits(max_requests=500, max_seconds=3.0)
             phase = ''
 

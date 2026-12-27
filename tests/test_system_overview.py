@@ -705,6 +705,131 @@ class SystemOverviewTests(unittest.TestCase):
                 self.assertEqual(len(h_q.delivered), 1)
                 self.assertNotIn('ship:fsd_system_overview', [m.key for m in h_q.delivered[0]])
 
+    def test_post_jump_overview_survives_native_sc_ready_flags_zero_gap_ko_en(self) -> None:
+        """Issue #290: retain overview and completion when native_sc_ready leads Flags=0."""
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                ov_msg = SimpleNamespace(key='ship:fsd_system_overview', priority=FOCUS + 1, text='Class K scoopable')
+
+                # Path A: fast completion arrives while Status.json is still Flags=0 and pending arrival was popped.
+                h_a = self._make_defer_host()
+                h_a._maybe_defer_post_jump_overview([ov_msg])
+                h_a._in_game = False
+                h_a._pending_fsd_jump_arrival = None
+                h_a.post_jump_avoidance.active = False
+                h_a._native_sc_ready_for_pja = True
+                h_a._post_jump_complete_queue.put('seamless_ready')
+                h_a._poll_post_jump_complete()
+                self.assertEqual(len(h_a.delivered), 1)
+                keys_a = [m.key for m in h_a.delivered[0]]
+                self.assertEqual(keys_a[0], 'ship:fsd_system_overview')
+                self.assertTrue(any(k.startswith('flight:post_jump_avoidance_complete:') for k in keys_a))
+
+                # Path B: on_hyperspace_arrival() returned False (ineligible/dedup) while Flags=0.
+                h_b = self._make_defer_host()
+                h_b._maybe_defer_post_jump_overview([ov_msg])
+                h_b._in_game = False
+                h_b._pending_fsd_jump_arrival = None
+                h_b.post_jump_avoidance.active = False
+                h_b._native_sc_ready_for_pja = True
+                h_b._poll_post_jump_complete()
+                self.assertEqual(len(h_b.delivered), 1)
+                self.assertEqual([m.key for m in h_b.delivered[0]], ['ship:fsd_system_overview'])
+
+                # Hard exit guards still discard overview even if _native_sc_ready_for_pja is stale True.
+                for mode in ('ship_destroyed', 'frontend_blocked', 'stream_ended', 'reset_state'):
+                    h_exit = self._make_defer_host()
+                    h_exit._maybe_defer_post_jump_overview([ov_msg])
+                    h_exit._in_game = False
+                    h_exit._pending_fsd_jump_arrival = None
+                    h_exit.post_jump_avoidance.active = False
+                    h_exit._native_sc_ready_for_pja = True
+                    if mode == 'ship_destroyed':
+                        h_exit._ship_destroyed = True
+                        h_exit._poll_post_jump_complete()
+                    elif mode == 'frontend_blocked':
+                        h_exit._frontend_blocked = True
+                        h_exit._poll_post_jump_complete()
+                    elif mode == 'stream_ended':
+                        h_exit.engine._official_stream_ended = True
+                        h_exit._poll_post_jump_complete()
+                    else:
+                        h_exit._reset_session_runtime_state(awaiting_cockpit_location=True, ship_destroyed=False)
+                        self.assertFalse(h_exit._native_sc_ready_for_pja)
+                    self.assertIsNone(h_exit._deferred_post_jump_overview, msg=mode)
+
+    def test_sync_dashboard_context_then_poll_preserves_post_jump_cue_on_flags_zero_ko_en(self) -> None:
+        """Issue #290 Path A: real _sync_dashboard_context() -> _poll_post_jump_complete() tick order."""
+        import tempfile
+        from unittest.mock import Mock, patch
+        from elite_access.runtime.worker import ProductWorker
+        from elite_access.ui import UIProvider
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang), tempfile.TemporaryDirectory() as td:
+                w = ProductWorker({
+                    'mode': 'product', 'session_id': f'sess-290-tick-{lang}', 'project': td,
+                    'auto_launch': False,
+                })
+                try:
+                    w.state['game'] = {'pid': 101}
+                    w.engine = SimpleNamespace(
+                        session_active=True,
+                        _official_stream_ended=False,
+                        _flags=0,
+                        _status={'Flags': 0},
+                        read_state=lambda _id: SimpleNamespace(status='missing', value=None),
+                        make_message=lambda text, prio, key, scope='status': SimpleNamespace(
+                            text=text, priority=prio, key=key, scope=scope, made_at=time.monotonic(),
+                        ),
+                    )
+                    w.controller = SimpleNamespace(verbosity='normal')
+                    w.dashboard_gate = SimpleNamespace(is_open=False, configure=lambda **_kw: None)
+                    w.provider = Mock(spec=UIProvider)
+                    w.provider.in_text_input.return_value = False
+                    w.provider._compass_streaming = False
+                    w.provider.latest_compass_snapshot.return_value = None
+                    w.provider.latest_native_status_dict.return_value = ({'Flags': (1 << 4) | (1 << 24)}, 2_000)
+                    w.post_jump_avoidance = SimpleNamespace(
+                        active=False,
+                        update_context=lambda **_kw: None,
+                        status=lambda: {'active': False},
+                    )
+                    w._in_game = False
+                    w._is_in_game_cockpit = lambda: False
+                    w._provider_frontend_blocked = lambda: False
+                    w._activate_seamless_beacon = lambda: True
+                    w._fresh_heat_pct = lambda: None
+                    w._pending_fsd_jump_arrival = None
+                    w._hyperspace_jump_in_progress = False
+                    w._pja_native_trigger_ts_ns = 1_000
+                    ov_msg = SimpleNamespace(key='ship:fsd_system_overview', priority=FOCUS + 1, text='Class K scoopable')
+                    w._maybe_defer_post_jump_overview([ov_msg])
+                    w._post_jump_complete_queue.put('seamless_ready')
+                    delivered: list = []
+                    w.deliver = lambda msgs: delivered.append(list(msgs))
+                    w.record = lambda *_a, **_kw: None
+
+                    with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=101):
+                        w._sync_dashboard_context()
+                        self.assertTrue(w._native_sc_ready_for_pja)
+                        self.assertEqual(w._pja_native_trigger_ts_ns, 1_000)
+                        w._poll_post_jump_complete()
+
+                    self.assertEqual(len(delivered), 1)
+                    keys = [m.key for m in delivered[0]]
+                    self.assertEqual(keys[0], 'ship:fsd_system_overview')
+                    self.assertTrue(any(k.startswith('flight:post_jump_avoidance_complete:') for k in keys))
+                    self.assertIsNone(w._deferred_post_jump_overview)
+
+                    # Next tick after drain clears trigger timestamp and native_sc_ready latch.
+                    with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=101):
+                        w._sync_dashboard_context()
+                    self.assertFalse(w._native_sc_ready_for_pja)
+                    self.assertEqual(w._pja_native_trigger_ts_ns, 0)
+                finally:
+                    w.stop.set()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -85,6 +85,7 @@ class _ScaleformMemoryFixture:
 
     def __init__(self) -> None:
         self.base = 0x140000000
+        self.session = type('_Sess', (), {'build_id': BUILD_ID})()
         self.limits = Limits()
         self.data = bytearray(0x40000)
         self.serial_reads: list[tuple[int, int, int, int, int]] = []

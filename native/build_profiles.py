@@ -174,7 +174,7 @@ class CargoBayOffsets:
     vec_data_off: int
     entry_stride: int
     name_ptr_off: int
-    stolen_off: int
+    stolen_off: int | None
 
 
 @dataclass(frozen=True)
@@ -503,14 +503,18 @@ def resolve_cargo_bay_offsets(
         vec_data = _opt_nonneg_int(cb, 'vec_data')
         entry_stride = _opt_nonneg_int(cb, 'entry_stride')
         name_ptr = _opt_nonneg_int(cb, 'name_ptr')
-        stolen_raw = cb.get('stolen', 0x38)
-        stolen = stolen_raw if (type(stolen_raw) is int and stolen_raw >= 0) else None
-        if None in (cap_rel, used_rel, mass_rel, vec_count, vec_data, entry_stride, name_ptr, stolen):
+        if None in (cap_rel, used_rel, mass_rel, vec_count, vec_data, entry_stride, name_ptr):
             return None
         assert cap_rel is not None and used_rel is not None and mass_rel is not None
         assert vec_count is not None and vec_data is not None
-        assert entry_stride is not None and name_ptr is not None and stolen is not None
-        if vec_data != vec_count + 8 or entry_stride < 0x40 or name_ptr + 8 > entry_stride or stolen >= entry_stride:
+        assert entry_stride is not None and name_ptr is not None
+        if 'stolen' in cb:
+            stolen = _opt_nonneg_int(cb, 'stolen')
+            if stolen is None or stolen >= entry_stride:
+                return None
+        else:
+            stolen = None
+        if vec_data != vec_count + 8 or entry_stride < 0x40 or name_ptr + 8 > entry_stride:
             return None
         cap_off = _SUB_OBJECT_OFFSET + cap_rel
         used_off = _SUB_OBJECT_OFFSET + used_rel

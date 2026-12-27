@@ -315,6 +315,7 @@ class SessionBootstrapMixin:
         self._pja_native_trigger_ts_ns = 0
         self._pending_fsd_jump_arrival = None
         self._deferred_post_jump_overview = None
+        self._native_sc_ready_for_pja = False
         self._pending_jump_star_class = None
         self._current_system_star_class = None
         self._current_ship_name = None

@@ -209,6 +209,7 @@ class ProductWorker(
         self._latest_hud_speed_text: str | None = None
         self._last_sc_impact_mono: float = -1e9
         self._last_fsd_jump_arrival_mono: float = -1e9
+        self._native_sc_ready_for_pja = False
         self._prev_collision_impact_state = 0
         self._seamless_beacon_auto_active = False
         self._cached_enhanced_ctx: dict | None = None

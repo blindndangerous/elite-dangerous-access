@@ -434,6 +434,38 @@ class BuildProfilesTests(unittest.TestCase):
             self.assertEqual(radar_visible_offset(BUILD_4502), 0x2A0)
         self.assertEqual(radar_visible_offset(BUILD_4502), 0x2F0)
 
+    def test_cargo_bay_stolen_offset_fails_closed_when_omitted_and_honors_explicit(self) -> None:
+        base = load_build_profile(BUILD_4502)
+        assert base is not None
+        # 4.5.0.2 profile omits stolen -> must NOT extrapolate 0x38.
+        cb_4502 = resolve_cargo_bay_offsets(BUILD_4502)
+        assert cb_4502 is not None
+        self.assertIsNone(cb_4502.stolen_off)
+
+        # Explicit valid stolen offset is honoured.
+        doc = copy.deepcopy(base.to_dict())
+        doc['struct_offsets']['cargo_bay']['stolen'] = '0x3c'
+        doc['content_sha256'] = compute_content_sha256(doc)
+        prof_ok = validate_profile_dict(doc, expected_build_id=BUILD_4502)
+        cb_ok = resolve_cargo_bay_offsets(BUILD_4502, profile=prof_ok)
+        assert cb_ok is not None
+        self.assertEqual(cb_ok.stolen_off, 0x3C)
+
+        # Invalid explicit stolen offset (>= entry_stride) fails closed.
+        doc_bad = copy.deepcopy(base.to_dict())
+        doc_bad['struct_offsets']['cargo_bay']['stolen'] = '0x60'
+        doc_bad['content_sha256'] = compute_content_sha256(doc_bad)
+        prof_bad = validate_profile_dict(doc_bad, expected_build_id=BUILD_4502)
+        self.assertIsNone(resolve_cargo_bay_offsets(BUILD_4502, profile=prof_bad))
+
+        # Partial profile with valid stolen offset and missing entry_stride fails closed (no TypeError).
+        doc_partial = copy.deepcopy(base.to_dict())
+        doc_partial['struct_offsets']['cargo_bay']['stolen'] = '0x38'
+        del doc_partial['struct_offsets']['cargo_bay']['entry_stride']
+        doc_partial['content_sha256'] = compute_content_sha256(doc_partial)
+        prof_partial = validate_profile_dict(doc_partial, expected_build_id=BUILD_4502)
+        self.assertIsNone(resolve_cargo_bay_offsets(BUILD_4502, profile=prof_partial))
+
 
 if __name__ == '__main__':
     unittest.main()

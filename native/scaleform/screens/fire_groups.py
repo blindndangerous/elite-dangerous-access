@@ -147,7 +147,7 @@ def _renderer_order(graph: Any, menu_obj: dict, cache: UISessionCache | None) ->
     if io is None or not hasattr(graph, 'ensure_catalog'):
         order = (menu_obj.get('values') or {}).get('_visibleItemRenderers')
         return order if isinstance(order, list) else None
-    # The same Vector layout as HelpPacket.logical_renderers in native/help_menu_probe.py.
+    # The same Vector layout as HelpPacket.logical_renderers in native/scaleform/menu_packet.py.
     vector = _read_plain_ref_ptr(
         graph, menu_obj['as3'], menu_obj['owner_slot'], menu_obj['traits'], '_visibleItemRenderers', cache,
     )

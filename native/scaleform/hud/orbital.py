@@ -6,7 +6,7 @@ import re
 import struct
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import BUILD_ID, is_scaleform_build_supported
+from native.scaleform_constants import is_scaleform_build_supported
 from native.packet_session import Limits, identity_key, number
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged

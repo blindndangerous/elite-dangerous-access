@@ -518,7 +518,8 @@ class DashboardSyncMixin:
             self._hyperspace_tunnel_ts_ns = self._pja_native_trigger_ts_ns = 0
         elif not jump_in_prog:
             self._hyperspace_tunnel_observed, self._hyperspace_tunnel_ts_ns = False, 0
-        if not post_jump_active and self._pending_fsd_jump_arrival is None and not jump_in_prog:
+        pja_hold = post_jump_active or (callable(getattr(self, '_has_pending_post_jump_drain', None)) and self._has_pending_post_jump_drain())
+        if not pja_hold and self._pending_fsd_jump_arrival is None and not jump_in_prog:
             self._pja_native_trigger_ts_ns = 0
         pending_expired = (
             stream_ended or docked_now or ship_dead
@@ -527,7 +528,7 @@ class DashboardSyncMixin:
         if pending_expired and self._pending_fsd_jump_arrival is not None:
             self._pending_fsd_jump_arrival = None
         native_raw, native_ts_ns = None, 0
-        if self._pending_fsd_jump_arrival is not None or jump_in_prog or post_jump_active:
+        if self._pending_fsd_jump_arrival is not None or jump_in_prog or pja_hold:
             fn = getattr(getattr(self, 'provider', None), 'latest_native_status_dict', None)
             if callable(fn):
                 try:
@@ -562,10 +563,11 @@ class DashboardSyncMixin:
                 jump_in_prog=jump_in_prog,
                 tunnel_seen=tunnel_seen,
                 tunnel_ts=tunnel_ts,
-                post_jump_active=post_jump_active,
+                post_jump_active=pja_hold,
                 trig_ts=trig_ts,
             )
         )
+        self._native_sc_ready_for_pja = native_sc_ready
         if self.post_jump_avoidance is not None:
             pja_in_game = in_game or native_sc_ready
             n_gui = native_raw.get('GuiFocus') if native_sc_ready else None

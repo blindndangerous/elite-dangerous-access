@@ -5,7 +5,6 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import BUILD_ID
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
 from native.scaleform._i18n import _pick, _t
@@ -65,7 +64,7 @@ def _read_hud_popup_focused_ref(
             fi_off = None
         else:
             read_many_fn = getattr(graph.io, 'read_many', None)
-            _bid = getattr(getattr(graph.io, 'session', None), 'build_id', None) or BUILD_ID
+            _bid = getattr(getattr(graph.io, 'session', None), 'build_id', None)
             cat = catalog_slots(
                 graph.io.read, build_id=_bid, instance=ih_ptr,
                 instance_owner_slot=ih_slot, traits=ih_traits,

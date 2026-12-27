@@ -3779,6 +3779,26 @@ class ProductPolicyTests(unittest.TestCase):
                 self.assertIsNone(w._latest_collision_snap)
                 self.assertIsNone(w._latest_radar_snap)
 
+    def test_maintain_recovery_runs_without_acquisition_attribute(self):
+        with tempfile.TemporaryDirectory() as td:
+            w = product.ProductWorker({
+                'mode': 'product', 'session_id': 'sess-recovery-no-acq', 'project': td,
+                'auto_launch': False,
+            })
+            try:
+                w.owned_handle = None
+                w.provider = None
+                w.hotkeys = object()
+                w.cleanup_proof = ProviderStopProof(no_attach_verified=False, recovery_required=True, detail='test')
+                w.publish = lambda *_a, **_kw: None
+                w.process_commands = lambda: None
+                w.pause = lambda **_kw: True
+                self.assertFalse(hasattr(w, 'acquisition'))
+                # Must not raise AttributeError when checking recovery loop condition.
+                w.maintain_recovery(max_attempts=1)
+            finally:
+                w.stop.set()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -9,7 +9,7 @@ from native.as3_catalog import (
     catalog_slots as _catalog_slots,
     qualified_class_name as _qualified_class_name,
 )
-from native.scaleform_constants import BUILD_ID
+from native.scaleform_constants import resolve_scaleform_profile
 from native.scaleform_constants import FOCUS_DOMAIN_VT as _FM_DOMAIN_VT
 from native.scaleform_constants import VT_CLASS as _FM_VT_CLASS, VT_GLOBAL as _FM_VT_GLOBAL, VT_GLOBAL_TRAITS as _FM_VT_GLOBAL_TRAITS
 from native.packet_session import PacketAnchorChanged
@@ -204,7 +204,9 @@ def _resolve_singleton_manager(
     ))
     if struct.unpack('<Q', it_vt_raw)[0] != module_base + _FM_DOMAIN_VT['instance_traits']:
         return None, False
-    _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
+    _bid = getattr(getattr(io, 'session', None), 'build_id', None)
+    if resolve_scaleform_profile(_bid) is None:
+        return None, False
     qname = _qualified_class_name(
         io.read, build_id=_bid, module_base=module_base,
         traits=it_ptr, traits_owner_slot=desc + 0xd8,

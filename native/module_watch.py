@@ -10,8 +10,8 @@ import struct
 import time
 
 from native.packet_session import BatchWatchSession, WatchReads, number
-from native.scaleform_constants import FOCUS_DOMAIN_VT as VT, resolve_scaleform_profile
-from native.ui_scheduler_registry import BUILD_ID, REGISTRY_LOCKS_REQUEST, _same_unlocked_registry_locks
+from native.scaleform_constants import resolve_scaleform_profile
+from native.ui_scheduler_registry import _same_unlocked_registry_locks
 from elite_access.native_client import NativeReadError
 
 
