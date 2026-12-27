@@ -458,6 +458,14 @@ class BuildProfilesTests(unittest.TestCase):
         prof_bad = validate_profile_dict(doc_bad, expected_build_id=BUILD_4502)
         self.assertIsNone(resolve_cargo_bay_offsets(BUILD_4502, profile=prof_bad))
 
+        # Partial profile with valid stolen offset and missing entry_stride fails closed (no TypeError).
+        doc_partial = copy.deepcopy(base.to_dict())
+        doc_partial['struct_offsets']['cargo_bay']['stolen'] = '0x38'
+        del doc_partial['struct_offsets']['cargo_bay']['entry_stride']
+        doc_partial['content_sha256'] = compute_content_sha256(doc_partial)
+        prof_partial = validate_profile_dict(doc_partial, expected_build_id=BUILD_4502)
+        self.assertIsNone(resolve_cargo_bay_offsets(BUILD_4502, profile=prof_partial))
+
 
 if __name__ == '__main__':
     unittest.main()

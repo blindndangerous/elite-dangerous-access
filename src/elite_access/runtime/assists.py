@@ -290,6 +290,16 @@ class AssistsMixin:
             scope='journal_event',
         )
 
+    def _has_pending_post_jump_drain(self) -> bool:
+        """True while a deferred post-jump overview or completion/abort cue awaits draining."""
+        if getattr(self, '_deferred_post_jump_overview', None) is not None:
+            return True
+        for q_name in ('_post_jump_complete_queue', '_post_jump_abort_queue'):
+            q = getattr(self, q_name, None)
+            if q is not None and not q.empty():
+                return True
+        return False
+
     def _can_retain_deferred_post_jump_overview_while_not_in_game(self) -> bool:
         """Preserve deferred overview only across transient witchspace Flags=0 gaps."""
         engine = getattr(self, 'engine', None)
