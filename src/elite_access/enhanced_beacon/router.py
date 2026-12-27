@@ -64,6 +64,11 @@ class EnhancedBeaconRouter:
         """Whether a detour around a star or obstacle is currently active."""
         return self._detour_active
 
+    @property
+    def detour_kind(self) -> str | None:
+        """Active detour category ('hazard_star', 'planet_body', 'normal_obstacle') or None."""
+        return self._detour_kind if self._detour_active else None
+
     def pop_transition_events(self) -> list[dict[str, Any]]:
         """Drain compact state-transition diagnostics emitted during evaluate()."""
         if not self._transition_events:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 
 from ..accessibility import FOCUS
@@ -33,47 +34,68 @@ class FssSyncMixin:
     _fss_logged = 0.0
     _fss_state = None
     _fss_speech = None  # a queue, made with the worker
+    _fss_lock = None
+
+    def _get_fss_lock(self) -> threading.RLock:
+        lock = getattr(self, '_fss_lock', None)
+        if lock is None:
+            lock = threading.RLock()
+            self._fss_lock = lock
+        return lock
 
     def _sync_fss(self, *, gui_focus, in_game: bool, dash_open: bool, foreground: bool) -> None:
         if not isinstance(self.provider, UIProvider):
             return
         want = bool(in_game and gui_focus == FSS_GUI_FOCUS)
-        guide = self._fss_guide
-        if want and guide is None:
-            guide = self._fss_guide = FssGuide(beacon=SpatialCompassBeacon(), tone=TunerTone())
-        if guide is None:
-            return
-        if want != self._fss_active:
-            self._fss_active = want
-            self.provider.set_fss_monitoring(want, callback=self._on_fss_sample if want else None)
-            guide.reset()
-            guide.beacon.set_enabled(want)
-            self._fss_read_at, self._fss_unread_said = time.monotonic(), False
-            self._drain_queue(self._fss_speech)
-        self._fss_watched = want and foreground and not dash_open
-        # The beacon is silent while a game screen is open; for this one the FSS counts as the cockpit.
-        guide.beacon.update_context(docked=False, gui_focus=0, dashboard_open=dash_open, foreground=foreground)
+        toggle_monitoring: bool | None = None
+        with self._get_fss_lock():
+            guide = self._fss_guide
+            if want and guide is None:
+                guide = self._fss_guide = FssGuide(beacon=SpatialCompassBeacon(), tone=TunerTone())
+            if guide is None:
+                return
+            if want != self._fss_active:
+                self._fss_active = want
+                toggle_monitoring = want
+                guide.reset()
+                guide.beacon.set_enabled(want)
+                self._fss_read_at, self._fss_unread_said = time.monotonic(), False
+                self._drain_queue(self._fss_speech)
+            self._fss_watched = want and foreground and not dash_open
+            # The beacon is silent while a game screen is open; for this one the FSS counts as the cockpit.
+            guide.beacon.update_context(docked=False, gui_focus=0, dashboard_open=dash_open, foreground=foreground)
+        if toggle_monitoring is not None:
+            self.provider.set_fss_monitoring(
+                toggle_monitoring,
+                callback=self._on_fss_sample if toggle_monitoring else None,
+            )
 
     def _on_fss_sample(self, snapshot, text) -> None:
         """Runs on the reader thread, so the sounds follow the keys without waiting for the main loop."""
-        guide = self._fss_guide
-        if guide is None or not self._fss_active:
-            return
-        self._fss_read_at, self._fss_unread_said = time.monotonic(), False
-        for item in guide.update(snapshot, *((text.tuned_type, text.found, text.prompt) if text else ())):
-            self._fss_speech.put((*item, guide.found_name))
+        with self._get_fss_lock():
+            guide = self._fss_guide
+            if guide is None or not self._fss_active:
+                return
+            self._fss_read_at, self._fss_unread_said = time.monotonic(), False
+            for item in guide.update(snapshot, *((text.tuned_type, text.found, text.prompt) if text else ())):
+                self._fss_speech.put((*item, guide.found_name))
 
     def _poll_fss_speech(self) -> None:
-        if self._fss_active and self._fss_guide is not None and time.monotonic() - self._fss_logged >= 1.0:
-            self._fss_logged = time.monotonic()
-            state = self._fss_guide.state()
-            if state != self._fss_state:
-                self._fss_state = state
-                self.record('system', 'fss_state', state)
-        self._say_unread()
+        state_to_log = None
         exploration = self._exploration()
-        if self._fss_guide is not None and exploration is not None:
-            self._fss_guide.body_count = exploration.body_count
+        with self._get_fss_lock():
+            guide = self._fss_guide
+            if self._fss_active and guide is not None and time.monotonic() - self._fss_logged >= 1.0:
+                self._fss_logged = time.monotonic()
+                state = guide.state()
+                if state != self._fss_state:
+                    self._fss_state = state
+                    state_to_log = state
+            if guide is not None and exploration is not None:
+                guide.body_count = exploration.body_count
+        if state_to_log is not None:
+            self.record('system', 'fss_state', state_to_log)
+        self._say_unread()
         self._say_found_signal()
         self._say_all_found()
         if self.engine is None or self._fss_speech is None or self._fss_speech.empty():
@@ -86,11 +108,13 @@ class FssSyncMixin:
                 self._fss_found_line, self._fss_found_last = (name, text, now), (name, now)
             else:
                 latest[key] = text
-        if not self._fss_active or not latest:
-            return
+        with self._get_fss_lock():
+            if not self._fss_active or self._fss_guide is None or not latest:
+                return
+            snap_state = self._fss_guide.state()
         self.deliver([self.engine.make_message(text, FOCUS, key, scope='status') for key, text in latest.items()])
         self.record('system', 'fss_guide', {
-            'spoken': latest, **self._fss_guide.state(), 'at': time.monotonic()})
+            'spoken': latest, **snap_state, 'at': time.monotonic()})
 
     def _say_unread(self) -> None:
         """Say once that there is no guidance, instead of just being silent."""
@@ -155,11 +179,19 @@ class FssSyncMixin:
         return bool(found) and not after.strip(' .') and len(before.split()) <= 2
 
     def _close_fss(self) -> None:
-        guide, self._fss_guide, self._fss_active = self._fss_guide, None, False
-        if guide is not None:
-            for part in (guide.beacon, guide.tone):
-                try:
-                    part.close()
-                except Exception:
-                    pass
-            self._drain_queue(self._fss_speech)
+        provider = getattr(self, 'provider', None)
+        if isinstance(provider, UIProvider):
+            try:
+                provider.set_fss_monitoring(False, callback=None)
+            except Exception:
+                pass
+        with self._get_fss_lock():
+            guide, self._fss_guide, self._fss_active = self._fss_guide, None, False
+            if guide is not None:
+                for part in (guide.beacon, guide.tone):
+                    try:
+                        part.close()
+                    except Exception:
+                        pass
+                if self._fss_speech is not None:
+                    self._drain_queue(self._fss_speech)

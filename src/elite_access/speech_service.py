@@ -555,6 +555,15 @@ class SpeechService:
                             ok = False
                             cleanup_verified = False
                 with self._cond:
+                    cancelled_after_send = (
+                        not cancelled_before_send
+                        and not cancelled_in_flight
+                        and self._active_cancelled_seq == utterance_seq
+                    )
+                    if cancelled_after_send:
+                        result = {**result, 'outcome': 'cancelled'}
+                        ok = False
+                        cleanup_verified = True
                     if not cancelled_before_send and ok and self._active_cancelled_seq != utterance_seq:
                         is_focus_msg = self._is_focus(msg)
                         self._last_spoken_was_focus = is_focus_msg
@@ -567,7 +576,7 @@ class SpeechService:
                     self._active_seq = None
                     self._record('speech_finished', key=msg.key, token=token,
                                  result=result, cleanup_verified=cleanup_verified, user_heard=None)
-                    if not ok and not cancelled_before_send and not cancelled_in_flight:
+                    if not ok and not cancelled_before_send and not cancelled_in_flight and not cancelled_after_send:
                         self._last_error = result.get('error_type') or 'speech_failed'
                     self._cond.notify_all()
                 if self.on_message_finished is not None:

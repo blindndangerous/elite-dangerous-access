@@ -125,6 +125,14 @@ class AssistsMixin:
     def _poll_escape_aligned(self) -> None:
         if self.engine is None or self._escape_aligned_queue.empty():
             return
+        in_game_fn = getattr(self, '_is_in_game_cockpit', None)
+        if callable(in_game_fn) and not in_game_fn():
+            while not self._escape_aligned_queue.empty():
+                try:
+                    self._escape_aligned_queue.get_nowait()
+                except Exception:
+                    break
+            return
         while not self.stop.is_set() and not self._escape_aligned_queue.empty():
             try:
                 is_jump = self._escape_aligned_queue.get_nowait()
@@ -229,6 +237,15 @@ class AssistsMixin:
     def _poll_post_jump_complete(self) -> None:
         if self.engine is None:
             return
+        in_game_fn = getattr(self, '_is_in_game_cockpit', None)
+        if callable(in_game_fn) and not in_game_fn():
+            for q in (self._post_jump_complete_queue, self._post_jump_abort_queue):
+                while not q.empty():
+                    try:
+                        q.get_nowait()
+                    except Exception:
+                        break
+            return
         while not self.stop.is_set() and not self._post_jump_complete_queue.empty():
             try:
                 outcome = self._post_jump_complete_queue.get_nowait()
@@ -311,6 +328,14 @@ class AssistsMixin:
                 or not isinstance(self.provider, UIProvider) or self.engine is None):
             return
         if getattr(self, '_latest_enhanced_solution', None) is not None:
+            return
+        in_game_fn = getattr(self, '_is_in_game_cockpit', None)
+        if callable(in_game_fn) and not in_game_fn():
+            return
+        if self._read_valid_state('context.vehicle') == 'on_foot':
+            return
+        fg_fn = getattr(self, '_is_game_foreground', None)
+        if callable(fg_fn) and not fg_fn():
             return
         last_mode = getattr(self, '_last_beacon_mode_decision', None)
         if last_mode is not None and getattr(last_mode, 'suppress_nav_whispers', False):

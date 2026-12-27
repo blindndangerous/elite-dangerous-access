@@ -176,6 +176,40 @@ class PRHygieneTests(unittest.TestCase):
             self.assertEqual(older_viols, [])
             self.assertTrue(any('CODE-QA-kr.md' in w for w in older_warns), older_warns)
 
+    def test_head_reads_git_commit_not_dirty_working_tree_and_merge_base_ratchet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root)
+            legacy = root / 'src' / 'pkg' / 'legacy_mod.py'
+            legacy.write_text('x = 1\n' * 850, encoding='utf-8')
+            _git(root, 'add', '.')
+            _git(root, 'commit', '-m', 'add legacy 850')
+
+            # Feature branch makes a small +5 edit to legacy_mod.py and adds a small module.
+            _git(root, 'checkout', '-b', 'feat')
+            legacy.write_text('x = 1\n' * 855, encoding='utf-8')
+            small = root / 'src' / 'pkg' / 'small_mod.py'
+            small.write_text('y = 1\n' * 20, encoding='utf-8')
+            _git(root, 'add', '.')
+            _git(root, 'commit', '-m', 'feat small changes')
+
+            # Main independently shrinks legacy_mod.py below 800 after branching.
+            _git(root, 'checkout', 'main')
+            legacy.write_text('x = 1\n' * 750, encoding='utf-8')
+            _git(root, 'add', 'src/pkg/legacy_mod.py')
+            _git(root, 'commit', '-m', 'main shrinks legacy')
+            main_sha = _git(root, 'rev-parse', 'HEAD')
+
+            # Switch back to feat and dirty the working tree with 900 lines & an extra doc.
+            _git(root, 'checkout', 'feat')
+            small.write_text('y = 1\n' * 900, encoding='utf-8')
+            (root / 'README-kr.md').unlink()
+
+            # --head HEAD must inspect committed HEAD (20 lines, README-kr present) and merge-base (850 lines).
+            viols, warns = check_pr_hygiene.check_hygiene_report(root, main_sha, 'HEAD')
+            self.assertEqual(viols, [])
+            self.assertEqual(warns, [])
+
     def test_forbidden_patterns_and_public_private_re_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

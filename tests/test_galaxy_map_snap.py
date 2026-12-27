@@ -583,6 +583,120 @@ class GalaxyMapSpaceGateTests(unittest.TestCase):
             release_pulse_a.set()
             assist.close()
 
+    def test_ensure_galaxy_map_snap_uses_flight_input_probe_for_nvda_modifiers_and_neutral_arm(self) -> None:
+        # Issue #239: NVDA modifiers (Ctrl/Insert/CapsLock/Left Alt) & arm_neutral must NOT cancel snap,
+        # while camera movement keys (W/A/S/D) must cancel immediately.
+        from elite_access.input_observation import InputEpochGate
+        from elite_access.runtime.assists import AssistsMixin
+
+        class _Host(GalaxyMapRuntimeMixin, AssistsMixin):
+            def __init__(self, gate: InputEpochGate) -> None:
+                self.provider = None
+                self.input_observer = SimpleNamespace(gate=gate)
+                self.galaxy_map_snap = None
+
+            def _send_align_key(self, *_a, **_kw) -> bool:
+                return True
+
+        gate = InputEpochGate(SimpleNamespace(pid=1), object())
+        gate.bind()
+        gate.foreground(True, neutral=True)
+        host = _Host(gate)
+        assist = host._ensure_galaxy_map_snap()
+        self.assertIsNotNone(assist._human_input_probe)
+
+        held0, ns0 = assist._human_input_probe()
+        self.assertFalse(held0)
+
+        # Ctrl (0x11), Left Alt (0xA4), Insert (0x2D), CapsLock (0x14), and arm_neutral() must NOT advance flight probe
+        for vk in (0x11, 0xA4, 0x2D, 0x14):
+            gate.event(vk, True)
+            held_d, ns_d = assist._human_input_probe()
+            self.assertFalse(held_d, f'modifier vk={hex(vk)} should not mark flight held')
+            self.assertEqual(ns_d, ns0, f'modifier vk={hex(vk)} should not advance flight timestamp')
+            gate.event(vk, False)
+            held_u, ns_u = assist._human_input_probe()
+            self.assertFalse(held_u)
+            self.assertEqual(ns_u, ns0)
+        gate.arm_neutral(gate.status()['epoch'])
+        held_n, ns_n = assist._human_input_probe()
+        self.assertFalse(held_n)
+        self.assertEqual(ns_n, ns0)
+
+        # Real camera movement key ('W' = 0x57) MUST immediately mark flight input active & advance timestamp
+        gate.event(ord('W'), True)
+        held_w, ns_w = assist._human_input_probe()
+        self.assertTrue(held_w)
+        self.assertGreater(ns_w, ns0)
+        gate.event(ord('W'), False)
+        assist.close()
+
+    def test_context_ok_uses_cached_gui_focus_silent_cancel_preserves_armed_and_cam_chk_abort_ko_en(self) -> None:
+        import threading
+        from elite_access.runtime.galaxy_map_mixin import GalaxyMapRuntimeMixin
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                # 1. _galaxy_map_snap_context_ok reads main-thread _last_synced_gui_focus, never _read_valid_state.
+                class _CtxHost(GalaxyMapRuntimeMixin):
+                    def __init__(self) -> None:
+                        self.stop = threading.Event()
+                        self.state = {'product_running': True}
+                        self._last_synced_gui_focus = 6
+                        self.dashboard_gate = SimpleNamespace(is_open=False)
+                        self.provider = None
+
+                    def _read_valid_state(self, _sid: str):
+                        raise AssertionError('must not touch unlocked StateCatalog from snap worker thread')
+
+                    def _is_game_foreground(self) -> bool:
+                        return True
+
+                host = _CtxHost()
+                self.assertTrue(host._galaxy_map_snap_context_ok())
+                host._last_synced_gui_focus = 0
+                self.assertFalse(host._galaxy_map_snap_context_ok())
+
+                # 2. Silent cancel preserves dashboard_gate armed state; non-silent clears both running & armed.
+                calls: list[dict] = []
+                host.dashboard_gate = SimpleNamespace(
+                    is_open=False,
+                    set_galaxy_map_snap_state=lambda **kw: calls.append(dict(kw)),
+                )
+                host._galaxy_map_snap_results = queue.SimpleQueue()
+                host._on_galaxy_map_snap_complete(GalaxyMapSnapResult('cancelled', 'Sol', 1, silent=True))
+                self.assertEqual(calls[-1], {'running': False})
+                host._on_galaxy_map_snap_complete(GalaxyMapSnapResult('selected', 'Sol', 1, silent=False))
+                self.assertEqual(calls[-1], {'running': False, 'armed': False})
+
+                # 3. Context loss during final cam_chk after UI_Select emits 'cancelled', not 'select_unconfirmed'.
+                ctx_flag = {'ok': True}
+                reads = {'n': 0}
+                results: list[GalaxyMapSnapResult] = []
+                done = threading.Event()
+                target = GalaxyMapStarView(system_address=10477373803, star_system='Sol', star_pos=(0.0, 0.0, 0.0))
+                hovered_cam = _make_cam((0.0, 0.0, 0.0), hovered=10477373803, selected=0)
+
+                def _cam_reader():
+                    reads['n'] += 1
+                    if reads['n'] >= 4:  # Final confirmation read after _MAX_SELECT_ATTEMPTS (3)
+                        ctx_flag['ok'] = False
+                        return hovered_cam
+                    return hovered_cam
+
+                assist = GalaxyMapSnapAssist(
+                    camera_reader=_cam_reader,
+                    key_sender=lambda *_a, **_kw: True,
+                    context_ok=lambda: ctx_flag['ok'],
+                    on_complete=lambda r: (results.append(r), done.set()),
+                )
+                self.addCleanup(assist.close)
+                self.assertTrue(assist.start_snap(target))
+                self.assertTrue(done.wait(3.0))
+                self.assertEqual(len(results), 1)
+                self.assertEqual(results[0].status, 'cancelled')
+                self.assertEqual(results[0].reason, 'context_lost')
+
 
 if __name__ == '__main__':
     unittest.main()

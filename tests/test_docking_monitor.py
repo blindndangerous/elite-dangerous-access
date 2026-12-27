@@ -669,6 +669,160 @@ class TestDockingAudioBeacon(unittest.TestCase):
                         ],
                     )
 
+    def test_auto_docking_and_non_cockpit_suppress_manual_pad_speech_and_beacon_ko_and_en(self) -> None:
+        import queue as _q
+        import threading as _th
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from elite_access import runtime as product
+        from elite_access.accessibility import AccessibilityEngine
+        from elite_access.dashboard_input import DashboardKeyGate
+        from elite_access.docking_monitor import ManualDockingMonitor
+        from elite_access.trace import Observation
+        from elite_access.ui import UIProvider
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                w = product.ProductWorker.__new__(product.ProductWorker)
+                w.stop = _th.Event()
+                w.dashboard_gate = DashboardKeyGate()
+                w.engine = AccessibilityEngine(expected_build_id='a' * 64, expected_session_id='s1')
+                w.controller = SimpleNamespace(verbosity='normal')
+                w.state = {'game': {'pid': 101}}
+                w.input_observer = None
+                w.spatial_beacon = None
+                w.horizon_beacon = None
+                w.compass_align = None
+                w.post_jump_avoidance = None
+                w.proximity_beacon = None
+                w.docking_monitor = ManualDockingMonitor()
+                w.bindings = {}
+                w._toggle_binding_cache = {}
+                w._beacon_error_announced = False
+                w._horizon_error_announced = False
+                w._docking_error_announced = False
+                w._proximity_error_announced = False
+                w._escape_align_active = False
+                w._escape_probe_active = False
+                w._scoop_auto_beacon_active = False
+                w._interdiction_auto_beacon_active = False
+                w._near_body_for_escape = False
+                w._fsd_charge_started_mono = None
+                w._prev_fsd_jump_flag = False
+                w._pending_fsd_jump_arrival = None
+                w._horizon_beacon_enabled = False
+                w._orbital_monitor_active = False
+                w._orbital_hud_live = False
+                w._last_orbital_pitch_deg = None
+                w._orbital_hold_level = False
+                w._last_valid_near_planet_mono = 0.0
+                w._last_orbital_body_name = None
+                w._last_generic_hud_message = None
+                w._last_dashboard_sync_key = None
+                w._sc_monitor_active = False
+                w._sc_monitor_interval_s = 1.0
+                w._hud_monitor_active = False
+                w._hud_monitor_interval_s = 1.25
+                w._manual_beacon_enabled = False
+                w._scoop_auto_suppressed = False
+                w._interdiction_auto_suppressed = False
+                w._docking_granted_active = True
+                w._docking_pad_number = 12
+                w._docking_pad_live = True
+                w._docking_monitor_active = True
+                w._docking_monitor_interval_s = 0.14
+                w._docking_computer_active = True
+                w._cs_monitor_active = False
+                w._collision_monitor_active = False
+                w._radar_monitor_active = False
+                w._proximity_audio_enabled = False
+                w._flight_hud_samples = _q.SimpleQueue()
+                w._ship_computer_samples = _q.SimpleQueue()
+                w._orbital_samples = _q.SimpleQueue()
+                w._docking_samples = _q.SimpleQueue()
+
+                class _RecDockBeacon:
+                    def __init__(self) -> None:
+                        self.enabled = True
+                        self.pads: list = []
+
+                    def set_enabled(self, v: bool) -> bool:
+                        self.enabled = bool(v)
+                        return self.enabled
+
+                    def update_pad(self, snap) -> None:
+                        self.pads.append(snap)
+
+                    def update_context(self, **_kw) -> None:
+                        pass
+
+                    def status(self) -> dict[str, object]:
+                        return {'enabled': self.enabled, 'backend_error': None}
+
+                w.docking_beacon = _RecDockBeacon()
+                w.provider = Mock(spec=UIProvider)
+                w.provider.in_text_input.return_value = False
+                w.provider._compass_streaming = False
+                w.provider.latest_compass_snapshot.return_value = None
+                w.provider.latest_hud_snapshot.return_value = None
+                w.provider.is_alive_healthy.return_value = True
+                w.provider.has_live_ui_focus_for_cancel.return_value = False
+                w.provider.current_focus_snapshot.return_value = (None, None)
+
+                delivered: list = []
+                w.deliver = lambda msgs: delivered.extend(msgs)
+                w.record = lambda *_a, **_kw: None
+
+                now_iso = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+                w.engine.consume(Observation(
+                    'a' * 64, 's1', 1, now_iso, 'status', 'Status',
+                    {'event': 'Status', 'timestamp': now_iso, 'Flags': (1 << 24) | (1 << 2), 'GuiFocus': 0},
+                ))
+                pad_snap = _FakePadSnap(pad_x=6.0, pad_y=8.0, pad_z=4.0, is_aligned=False)
+
+                with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=101):
+                    # 1. Auto-Docking active: disables monitor/beacon, ignores _on_docking_sample, suppresses speech.
+                    w._docking_samples.put(pad_snap)
+                    w._sync_dashboard_context()
+                    self.assertFalse(w._docking_monitor_active)
+                    self.assertFalse(w.docking_beacon.enabled)
+                    self.assertFalse(w._docking_pad_live)
+                    self.assertTrue(w._docking_samples.empty())
+
+                    w._on_docking_sample(pad_snap)
+                    self.assertIsNone(w.docking_beacon.pads[-1])
+                    self.assertFalse(w._docking_pad_live)
+                    w._poll_docking_monitor()
+                    self.assertEqual(delivered, [])
+
+                    # 2. Manual docking active, but GuiFocus=2 (panel open) -> no speech delivered.
+                    w._docking_computer_active = False
+                    w.engine.consume(Observation(
+                        'a' * 64, 's1', 2, now_iso, 'status', 'Status',
+                        {'event': 'Status', 'timestamp': now_iso, 'Flags': (1 << 24) | (1 << 2), 'GuiFocus': 2},
+                    ))
+                    w._docking_samples.put(pad_snap)
+                    w._poll_docking_monitor()
+                    self.assertEqual(delivered, [])
+
+                    # 3. GuiFocus=0, but background app -> no speech delivered.
+                    w.docking_monitor.reset()
+                    w.engine.consume(Observation(
+                        'a' * 64, 's1', 3, now_iso, 'status', 'Status',
+                        {'event': 'Status', 'timestamp': now_iso, 'Flags': (1 << 24) | (1 << 2), 'GuiFocus': 0},
+                    ))
+                    w._docking_samples.put(pad_snap)
+                    with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=999):
+                        w._poll_docking_monitor()
+                    self.assertEqual(delivered, [])
+
+                    # 4. Manual foreground cockpit (GuiFocus=0, dash closed) -> delivers manual pad cue.
+                    w.docking_monitor.reset()
+                    w._docking_samples.put(pad_snap)
+                    w._poll_docking_monitor()
+                    self.assertTrue(delivered)
+
 
 if __name__ == '__main__':
     unittest.main()

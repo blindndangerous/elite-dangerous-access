@@ -230,6 +230,9 @@ class EnhancedBeaconSyncMixin:
 
     def _activate_seamless_beacon(self) -> bool:
         """Auto-enable Enhanced 3D Beacon right after seamless post-jump dethrottle."""
+        in_game_fn = getattr(self, '_is_in_game_cockpit', None)
+        if callable(in_game_fn) and not in_game_fn():
+            return False
         self._ensure_beacon_and_align()
         sb = getattr(self, 'spatial_beacon', None)
         if sb is None:
@@ -556,8 +559,11 @@ class EnhancedBeaconSyncMixin:
                     scoop_filter = self._scoop_filter_beacon = ScoopTargetFilter()
                 if scoop_filter is not None:
                     col_snap = scoop_filter.apply(col_snap, scoop_ref, now_m)
+            active_detour_kind = getattr(router, 'detour_kind', None)
+            is_normal_obstacle_detour = (not supercruise_now and active_detour_kind == 'normal_obstacle')
+            sensor_missing = (col_snap is None) if is_normal_obstacle_detour else (rad_snap is None)
             blind = (
-                rad_snap is None
+                sensor_missing
                 and not interdicted_now
                 and not getattr(self, '_escape_align_active', False)
                 and bool(getattr(router, 'leading_around', False))

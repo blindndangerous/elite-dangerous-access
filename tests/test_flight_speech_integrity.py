@@ -332,11 +332,21 @@ class Stage2FlightRepeatFilterTests(unittest.TestCase):
                 kept_dup, dropped_dup = host._coalesce_heat_alerts([m_flight])
                 self.assertEqual(kept_dup, [])
                 self.assertEqual(dropped_dup, ['flight:fuel_scoop_100:123'])
-                # Brand-new scooping start re-arms the full announcement
+                # Brand-new scooping start in its OWN separate deliver() batch re-arms full announcement (#268)
                 m_start = SpeechMessage(text=start_text, priority=10, key='ship:fuel_scoop')
-                kept_rearm, dropped_rearm = host._coalesce_heat_alerts([m_start, m_ship])
-                self.assertEqual([m.key for m in kept_rearm], ['ship:fuel_scoop', 'ship:fuel_scoop_full'])
+                kept_start, dropped_start = host._coalesce_heat_alerts([m_start])
+                self.assertEqual([m.key for m in kept_start], ['ship:fuel_scoop'])
+                self.assertEqual(dropped_start, [])
+                kept_rearm, dropped_rearm = host._coalesce_heat_alerts([m_ship])
+                self.assertEqual([m.key for m in kept_rearm], ['ship:fuel_scoop_full'])
                 self.assertEqual(dropped_rearm, [])
+                # A second separate scoop-start batch also re-arms flight:fuel_scoop_100
+                kept_start2, dropped_start2 = host._coalesce_heat_alerts([m_start])
+                self.assertEqual([m.key for m in kept_start2], ['ship:fuel_scoop'])
+                self.assertEqual(dropped_start2, [])
+                kept_rearm2, dropped_rearm2 = host._coalesce_heat_alerts([m_flight])
+                self.assertEqual([m.key for m in kept_rearm2], ['flight:fuel_scoop_100:123'])
+                self.assertEqual(dropped_rearm2, [])
 
 
 if __name__ == '__main__':

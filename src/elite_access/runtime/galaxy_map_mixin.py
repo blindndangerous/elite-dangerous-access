@@ -689,7 +689,7 @@ class GalaxyMapRuntimeMixin:
     def _galaxy_map_snap_context_ok(self) -> bool:
         if self.stop.is_set() or not self.state.get('product_running'):
             return False
-        if self._read_valid_state('navigation.gui_focus') != 6:
+        if getattr(self, '_last_synced_gui_focus', None) != 6:
             return False
         if self.dashboard_gate is not None and self.dashboard_gate.is_open:
             return False
@@ -704,7 +704,10 @@ class GalaxyMapRuntimeMixin:
         gate = getattr(self, 'dashboard_gate', None)
         set_fn = getattr(gate, 'set_galaxy_map_snap_state', None)
         if callable(set_fn):
-            set_fn(running=False, armed=False)
+            if getattr(result, 'silent', False):
+                set_fn(running=False)
+            else:
+                set_fn(running=False, armed=False)
         res_q = getattr(self, '_galaxy_map_snap_results', None)
         if res_q is not None:
             res_q.put(result)
@@ -725,7 +728,7 @@ class GalaxyMapRuntimeMixin:
             key_sender=self._send_align_key,
             context_ok=self._galaxy_map_snap_context_ok,
             on_complete=self._on_galaxy_map_snap_complete,
-            human_input_probe=self._human_input_probe,
+            human_input_probe=self._flight_input_probe,
         )
         self.galaxy_map_snap = snap
         return snap

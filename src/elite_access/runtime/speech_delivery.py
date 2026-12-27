@@ -169,18 +169,19 @@ class SpeechDeliveryMixin:
         alert covers the same moment.
         """
         now_m = time.monotonic()
+        last_at = getattr(self, '_coalesce_last_mono', None)
+        if isinstance(last_at, dict):
+            for msg in pending:
+                if str(getattr(msg, 'key', '') or '') == 'ship:fuel_scoop':
+                    txt = str(getattr(msg, 'text', '') or '')
+                    if '시작' in txt or 'started' in txt.lower():
+                        last_at.pop('fuel_scoop_full', None)
         families = [self._heat_alert_family(m) for m in pending]
         if not any(families):
             return pending, []
-        last_at = getattr(self, '_coalesce_last_mono', None)
         if not isinstance(last_at, dict):
             last_at = {}
             self._coalesce_last_mono = last_at
-        for msg in pending:
-            if str(getattr(msg, 'key', '') or '') == 'ship:fuel_scoop':
-                txt = str(getattr(msg, 'text', '') or '')
-                if '시작' in txt or 'started' in txt.lower():
-                    last_at.pop('fuel_scoop_full', None)
         chosen: dict[str, object] = {}
         for family in ('heat', 'fuel_main', 'sca_on', 'sca_off', 'fuel_scoop_full'):
             if family in ('sca_on', 'sca_off'):
@@ -465,6 +466,10 @@ class SpeechDeliveryMixin:
                 self.provider.set_hud_monitoring(False)
                 self.provider.set_ship_computer_monitoring(False)
                 self.provider.set_orbital_monitoring(False)
+                self.provider.set_docking_monitoring(False)
+                self.provider.set_combat_survival_monitoring(False)
+                self.provider.set_collision_monitoring(False)
+                self.provider.set_radar_monitoring(False)
             except Exception:
                 pass
         self._hud_monitor_active = False
@@ -545,8 +550,10 @@ class SpeechDeliveryMixin:
         self._current_system_star_class = None
         self._star_blocks_forward_path = False
         self._ship_destroyed = False
-        self._drain_queue(self._collision_samples)
-        self._drain_queue(self._radar_samples)
+        for q_attr in ('_collision_samples', '_radar_samples'):
+            q = getattr(self, q_attr, None)
+            if q is not None:
+                self._drain_queue(q)
         td_gal = getattr(self, '_teardown_galaxy_map_state', None)
         if callable(td_gal):
             td_gal(close_snap=True)
@@ -660,6 +667,13 @@ class SpeechDeliveryMixin:
         self._drain_queue(self._orbital_samples)
         self._drain_queue(self._docking_samples)
         self._drain_queue(self._combat_survival_samples)
+        for q_attr in ('_collision_samples', '_radar_samples'):
+            q = getattr(self, q_attr, None)
+            if q is not None:
+                self._drain_queue(q)
+        self._latest_radar_target_pos, self._latest_radar_target_mono = None, 0.0
+        self._latest_radar_snap, self._latest_radar_snap_mono = None, 0.0
+        self._latest_collision_snap, self._latest_collision_snap_mono = None, 0.0
         if callable(reset_enh):
             reset_enh(close_soundscape=True)
         self._last_beacon_mode_decision = None

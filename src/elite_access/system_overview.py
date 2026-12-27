@@ -129,17 +129,6 @@ def format_system_overview(data: dict[str, Any], *, star_class: str | None = Non
     return ', '.join(parts) if parts else None
 
 
-def _raw_verified_str(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    stripped = value.strip()
-    if not stripped or len(stripped) > 128 or any(ord(ch) < 32 for ch in stripped):
-        return None
-    if stripped.casefold() in _EMPTY_LABELS:
-        return None
-    return stripped
-
-
 def resolve_arrival_star_class(
     data: dict[str, Any],
     pending_jump_star: tuple[str, str] | None,
@@ -158,6 +147,20 @@ def resolve_arrival_star_class(
     return None
 
 
+def _canonical_security_str(data: dict[str, Any]) -> str | None:
+    loc = _clean_verified_str(data.get('SystemSecurity_Localised'))
+    if loc:
+        return loc
+    raw = data.get('SystemSecurity')
+    if not isinstance(raw, str):
+        return None
+    norm = raw.strip().casefold()
+    for key, (_ko_txt, en_txt) in _SECURITY_MAP.items():
+        if key in norm:
+            return en_txt
+    return _clean_verified_str(raw)
+
+
 def extract_system_overview_fields(data: dict[str, Any]) -> dict[str, Any]:
     """Extract language-neutral verified system-overview fields for StateCatalog."""
     if not isinstance(data, dict):
@@ -166,7 +169,7 @@ def extract_system_overview_fields(data: dict[str, Any]) -> dict[str, Any]:
     star = _clean_verified_str(data.get('StarClass'))
     if star:
         out['location.star_class'] = star
-    sec = _clean_verified_str(data.get('SystemSecurity_Localised')) or _raw_verified_str(data.get('SystemSecurity'))
+    sec = _canonical_security_str(data)
     if sec:
         out['location.system_security'] = sec
     alleg = _clean_verified_str(data.get('SystemAllegiance'))
@@ -174,8 +177,8 @@ def extract_system_overview_fields(data: dict[str, Any]) -> dict[str, Any]:
         out['location.system_allegiance'] = alleg
     econ = _clean_verified_str(data.get('SystemEconomy_Localised'))
     if not econ:
-        raw_econ = _raw_verified_str(data.get('SystemEconomy'))
-        if raw_econ and raw_econ.casefold() not in ('$economy_none;', 'economy_none', 'none'):
+        raw_econ = _clean_verified_str(data.get('SystemEconomy'))
+        if raw_econ and raw_econ.casefold() not in ('economy_none', 'none'):
             econ = raw_econ
     if econ:
         out['location.system_economy'] = econ

@@ -793,6 +793,142 @@ class EddnContributorTests(unittest.TestCase):
             self.assertEqual(bg_contrib.status()['gameversion'], '4.4.2.1')
             self.assertTrue(bg_contrib.status()['live_eligible'])
 
+    def test_sanitize_and_contributor_reject_mismatched_system_context_injection_ko_and_en(self) -> None:
+        from elite_access.eddn_schemas import sanitize_journal_message
+        from elite_access.i18n import use_language
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                # Event for SystemB missing StarPos must NOT inherit SystemA's cached StarPos.
+                docked_b_name = {
+                    'timestamp': '2026-12-26T08:00:10Z',
+                    'event': 'Docked',
+                    'StarSystem': 'SystemB',
+                    'StationName': 'Beta Port',
+                    'MarketID': 1001,
+                }
+                self.assertIsNone(
+                    sanitize_journal_message(
+                        docked_b_name,
+                        star_system='SystemA',
+                        star_pos=[10.0, 20.0, 30.0],
+                        system_address=111,
+                        horizons=True,
+                        odyssey=True,
+                    )
+                )
+                # Disagreeing SystemAddress must also fail closed.
+                scan_b_addr = {
+                    'timestamp': '2026-12-26T08:00:11Z',
+                    'event': 'Scan',
+                    'BodyName': 'SystemB 1',
+                    'SystemAddress': 222,
+                }
+                self.assertIsNone(
+                    sanitize_journal_message(
+                        scan_b_addr,
+                        star_system='SystemA',
+                        star_pos=[10.0, 20.0, 30.0],
+                        system_address=111,
+                        horizons=True,
+                        odyssey=True,
+                    )
+                )
+                # Matching StarSystem + SystemAddress still injects missing StarPos cleanly.
+                docked_a = {
+                    'timestamp': '2026-12-26T08:00:12Z',
+                    'event': 'Docked',
+                    'StarSystem': 'systema',
+                    'SystemAddress': 111,
+                    'StationName': 'Alpha Port',
+                    'MarketID': 1002,
+                }
+                sanitized_a = sanitize_journal_message(
+                    docked_a,
+                    star_system='SystemA',
+                    star_pos=[10.0, 20.0, 30.0],
+                    system_address=111,
+                    horizons=True,
+                    odyssey=True,
+                )
+                self.assertIsNotNone(sanitized_a)
+                self.assertEqual(sanitized_a['StarPos'], [10.0, 20.0, 30.0])
+
+                # End-to-end via EddnContributor.on_journal_event()
+                uploads, transport = self._make_recording_transport()
+                contrib = EddnContributor(enabled=True, transport=transport)
+                self.addCleanup(contrib.close)
+                contrib.on_journal_event({'timestamp': '2026-12-26T08:00:00Z', 'event': 'Fileheader', 'gameversion': '4.4.2.1'})
+                contrib.on_journal_event({'timestamp': '2026-12-26T08:00:01Z', 'event': 'LoadGame', 'GameMode': 'Solo'})
+                self.assertTrue(contrib.on_journal_event({
+                    'timestamp': '2026-12-26T08:00:02Z',
+                    'event': 'Location',
+                    'StarSystem': 'SystemA',
+                    'StarPos': [10.0, 20.0, 30.0],
+                    'SystemAddress': 111,
+                }))
+                self.assertFalse(contrib.on_journal_event(docked_b_name))
+                self.assertFalse(contrib.on_journal_event(scan_b_addr))
+                self.assertTrue(contrib.on_journal_event(docked_a))
+                self.assertTrue(contrib.flush(timeout_s=2.0))
+                self.assertEqual(len(uploads), 2)
+
+    def test_set_enabled_noop_and_close_joins_retired_uploader_threads(self) -> None:
+        # 1. Repeated set_enabled(False) / set_enabled(True) does not rotate stop/queue unnecessarily.
+        _, transport = self._make_recording_transport()
+        c_noop = EddnContributor(enabled=False, transport=transport)
+        self.addCleanup(c_noop.close)
+        stop0, queue0 = c_noop._stop, c_noop._queue
+        self.assertFalse(c_noop.set_enabled(False))
+        self.assertIs(c_noop._stop, stop0)
+        self.assertIs(c_noop._queue, queue0)
+
+        self.assertTrue(c_noop.set_enabled(True))
+        stop1, queue1, thread1 = c_noop._stop, c_noop._queue, c_noop._thread
+        self.assertTrue(c_noop.set_enabled(True))
+        self.assertIs(c_noop._stop, stop1)
+        self.assertIs(c_noop._queue, queue1)
+        self.assertIs(c_noop._thread, thread1)
+
+        # 2. close() joins retired slow-upload threads left behind by disable -> re-enable.
+        entered = threading.Event()
+        release = threading.Event()
+
+        def _slow_transport(url: str, body: bytes, headers: dict[str, str], timeout_s: float) -> int:
+            msg = json.loads(gzip.decompress(body).decode('utf-8'))['message']
+            if msg['StarSystem'] == 'SlowSys':
+                entered.set()
+                release.wait(timeout=5.0)
+            return 200
+
+        contrib = EddnContributor(enabled=True, transport=_slow_transport)
+        contrib.on_journal_event({'timestamp': '2026-12-26T08:00:00Z', 'event': 'Fileheader', 'gameversion': '4.4.2.1'})
+        contrib.on_journal_event({'timestamp': '2026-12-26T08:00:01Z', 'event': 'LoadGame', 'GameMode': 'Solo'})
+        old_thread = contrib._thread
+        self.assertIsNotNone(old_thread)
+        self.assertTrue(contrib.on_journal_event({
+            'timestamp': '2026-12-26T08:00:02Z',
+            'event': 'FSDJump',
+            'StarSystem': 'SlowSys',
+            'StarPos': [0.0, 0.0, 0.0],
+            'SystemAddress': 1,
+        }))
+        self.assertTrue(entered.wait(timeout=2.0))
+        contrib.set_enabled(False)
+        contrib.set_enabled(True)
+        new_thread = contrib._thread
+        self.assertIsNot(new_thread, old_thread)
+        # Release old thread slightly after close() starts and confirm close() joins BOTH threads.
+        timer = threading.Timer(0.05, release.set)
+        timer.start()
+        try:
+            contrib.close(timeout_s=2.0)
+        finally:
+            timer.cancel()
+            release.set()
+        self.assertFalse(old_thread.is_alive())
+        self.assertFalse(new_thread.is_alive())
+
     def test_product_worker_apply_settings_toggles_eddn_live(self) -> None:
         uploads, transport = self._make_recording_transport()
         w = ProductWorker.__new__(ProductWorker)

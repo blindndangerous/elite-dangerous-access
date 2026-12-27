@@ -372,15 +372,20 @@ class RadarCompassMixin:
             scoop_on = bool(flags.get('cargo_scoop', False))
             hardpoints_on = bool(flags.get('hardpoints', False))
             in_danger_on = bool(flags.get('in_danger', False))
-            # In normal-space combat (e.g. RES / Nav Beacon / pirate ambush near a station),
-            # a locked combat ship (or remaining unlocked hostile while hardpoints stay deployed)
-            # takes priority over a background route/station compass.
+            mining_eligible = bool(
+                getattr(self, '_mining_sonar_enabled', False)
+                and getattr(self, '_mining_sonar_in_ring', False)
+            )
+            # In normal-space combat (e.g. RES / Nav Beacon / pirate ambush near a station or ring),
+            # a locked combat ship (or remaining unlocked hostile while hardpoints stay deployed
+            # or while ring mining with collector-limpet cargo hatch open) takes priority over a
+            # background route/station compass.
             if not (scoop_on and getattr(snapshot, 'source', None) == 'cargo_scoop'):
                 if target_is_ship and (hardpoints_on or target_is_hostile or in_danger_on):
                     live_rad = self._build_radar_target_compass_snapshot(None, from_callback=from_callback)
                     if live_rad is not None:
                         return live_rad
-                elif hardpoints_on and has_h and not scoop_on:
+                elif (hardpoints_on or mining_eligible) and has_h and (not scoop_on or mining_eligible):
                     live_contact = self._build_radar_contact_compass_snapshot(from_callback=from_callback)
                     if live_contact is not None:
                         return live_contact
@@ -639,7 +644,10 @@ class RadarCompassMixin:
         self._orbital_samples.put(snapshot)
 
     def _on_docking_sample(self, snapshot) -> None:
-        docking_granted = bool(getattr(self, '_docking_granted_active', False))
+        docking_granted = (
+            bool(getattr(self, '_docking_granted_active', False))
+            and not bool(getattr(self, '_docking_computer_active', False))
+        )
         effective_snap = snapshot if docking_granted else None
         if self.docking_beacon is not None:
             self.docking_beacon.update_pad(effective_snap)
@@ -652,6 +660,8 @@ class RadarCompassMixin:
         self._combat_survival_samples.put((combat_snap, survival_snap))
 
     def _on_collision_sample(self, snapshot) -> None:
+        if getattr(self, 'stop', None) is not None and self.stop.is_set():
+            return
         self._latest_collision_snap = snapshot
         self._latest_collision_snap_mono = time.monotonic() if snapshot is not None else 0.0
         feed_pose = getattr(self, '_feed_mining_sonar_pose', None)
@@ -660,6 +670,8 @@ class RadarCompassMixin:
         self._collision_samples.put(snapshot)
 
     def _on_radar_sample(self, snapshot) -> None:
+        if getattr(self, 'stop', None) is not None and self.stop.is_set():
+            return
         if self.post_jump_avoidance is not None:
             self.post_jump_avoidance.update_radar(snapshot)
         now_m = time.monotonic()

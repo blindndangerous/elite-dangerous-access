@@ -3762,6 +3762,219 @@ class CollectorResolutionTests(unittest.TestCase):
             stop.set()
             self.assertTrue(prov.stop().complete)
 
+    def test_outfitting_intra_return_with_companion_texts_does_not_raise_ko_and_en(self):
+        snap = UIFocusSnapshot(
+            screen_kind='station_service',
+            root_class='Outfitting3App',
+            screen_label='Outfitting',
+            section_name='Hardpoints',
+            section_label='Hardpoints',
+            popup_label=None,
+            control_name='confirmBtn',
+            control_class='core.components::Button',
+            texts=('Confirm',),
+            companion_texts=('2 / 8 (+2)', '12,000 Cr'),
+            focus_locked=True,
+        )
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                prov = UIProvider(
+                    Path('C:/synthetic'),
+                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                    _reader_factory=lambda _proj: _FakeReader([]),
+                )
+                prov._context = CONTEXT
+                prov._host_stop = threading.Event()
+                prov._gui_focus = 5
+                prov._prev_announced = None
+                prov._outfitting_header_announced = True
+                self.assertTrue(prov._publish(snap, time.monotonic_ns(), None))
+                self.assertIsNotNone(prov._pending)
+                self.assertIn('Confirm', prov._pending.text)
+                self.assertIn('2 / 8 (+2)', prov._pending.text)
+
+    def test_companion_stepper_tick_publishes_when_focused_index_drops_to_none_ko_and_en(self):
+        base = dict(
+            screen_kind='station_service',
+            root_class='StationContactApp',
+            screen_label='Station Facilities',
+            section_name='AdvancedMaintenanceLayout',
+            section_label='Advanced Maintenance',
+            popup_label=None,
+            control_name='confirmBtn',
+            control_class='core.components::Button',
+            texts=('Cancel',),
+            focus_locked=True,
+        )
+        s0 = UIFocusSnapshot(**base, focused_index=0, companion_texts=('0 / 16', '0 Cr'))
+        s1 = UIFocusSnapshot(**base, focused_index=None, companion_texts=('1 / 16 (+1)', '101 Cr'))
+        s_unlock = UIFocusSnapshot(
+            **{**base, 'focus_locked': False},
+            focused_index=0,
+            companion_texts=('0 / 16', '0 Cr'),
+            description='Updated description',
+        )
+        self.assertFalse(UIProvider._is_transient_index_drop(s0, s1))
+        self.assertFalse(UIProvider._is_description_only_refresh(s0, s_unlock))
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                prov = UIProvider(
+                    Path('C:/synthetic'),
+                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                    _reader_factory=lambda _proj: _FakeReader([]),
+                )
+                prov._context = CONTEXT
+                prov._host_stop = threading.Event()
+                prov._gui_focus = 5
+                self.assertTrue(prov._publish(s0, time.monotonic_ns(), None))
+                m0 = prov._pending
+                self.assertIsNotNone(m0)
+                prov.message_started(m0)
+                prov.message_finished(m0, {'outcome': 'completed'}, True)
+                self.assertTrue(prov._publish(s1, time.monotonic_ns(), None))
+                m1 = prov._pending
+                self.assertIsNotNone(m1)
+                self.assertIn('1 / 16 (+1)', m1.text)
+                self.assertIn('101 Cr', m1.text)
+
+    def test_current_reader_lines_survives_left_alt_clear_after_same_sig_hydration_and_respects_absence_ko_and_en(self):
+        base = dict(
+            screen_kind='station_service',
+            root_class='MarketApp',
+            screen_label='Commodities Market',
+            section_name='BuyList',
+            section_label='Buy',
+            popup_label=None,
+            control_name='row0',
+            control_class='MarketItem',
+            texts=('Gold', '45,000 Cr'),
+            focused_index=0,
+        )
+        s_read1 = UIFocusSnapshot(**base, reader_lines=())
+        s_read2 = UIFocusSnapshot(**base, reader_lines=('Gold', 'Supply: 1,200', 'Galactic Average: 48,000 Cr'))
+        self.assertEqual(s_read1.signature, s_read2.signature)
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                prov = UIProvider(
+                    Path('C:/synthetic'),
+                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                    _reader_factory=lambda _proj: _FakeReader([]),
+                )
+                prov._context = CONTEXT
+                prov._host_stop = threading.Event()
+                prov._gui_focus = 5
+                # Read 1 publishes row with empty deferred reader_lines.
+                self.assertTrue(prov._publish(s_read1, time.monotonic_ns(), None))
+                m0 = prov._pending
+                self.assertIsNotNone(m0)
+                prov.message_started(m0)
+                prov.message_finished(m0, {'outcome': 'completed'}, True)
+                self.assertIsNone(prov.current_reader_lines())
+
+                # Read 2 has identical signature with hydrated reader_lines -> no duplicate speech, updates _prev_announced.
+                self.assertFalse(prov._publish(s_read2, time.monotonic_ns(), None))
+                self.assertEqual(prov.current_reader_lines(), s_read2.reader_lines)
+
+                # Left Alt keydown triggers _clear_live_locked(keep_history=True) -> hydrated lines survive!
+                prov._clear_live_locked(keep_history=True)
+                self.assertIsNone(prov._current_snapshot)
+                self.assertEqual(prov.current_reader_lines(), s_read2.reader_lines)
+
+                # Dashboard pause suppresses reader_lines.
+                prov._paused_for_dashboard = True
+                self.assertIsNone(prov.current_reader_lines())
+                prov._paused_for_dashboard = False
+
+                # Confirmed cockpit UI absence suppresses stale reader_lines after panel close.
+                prov._gui_focus = None
+                prov._cockpit_ui_absent_confirmed = True
+                self.assertIsNone(prov.current_reader_lines())
+
+    def test_cockpit_monitor_sleep_wakes_on_keypress_and_set_gui_focus_ko_en(self):
+        from elite_access.input_observation import InputEpochGate
+
+        pause_snap = UIFocusSnapshot(
+            screen_kind='pause_menu', root_class='PauseMenuApp',
+            screen_label='Pause Menu', section_name=None,
+            section_label=None, popup_label=None,
+            control_name='resumeBtn', control_class='Button',
+            texts=('Resume',), focused_index=0, gui_focus=None,
+        )
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                state = {'menu_open': False, 'radar_polls': 0}
+                radar_done = threading.Event()
+
+                class _CockpitReader:
+                    def read_focus(self, _ctx, *, gui_focus=None, should_abort=None):
+                        if state['menu_open']:
+                            return pause_snap, time.monotonic_ns()
+                        return None
+
+                    def read_radar_snapshot(self, _ctx):
+                        state['radar_polls'] += 1
+                        radar_done.set()
+                        return None
+
+                    def read_collision_spatial(self, _ctx):
+                        return None
+
+                    def close(self):
+                        return CLOSED
+
+                owned = object()
+                gate = InputEpochGate(CONTEXT, owned)
+                gate.bind()
+                gate.foreground(True, neutral=True)
+                prov = UIProvider(
+                    Path('C:/synthetic'),
+                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                    _reader_factory=lambda _proj: _CockpitReader(),
+                )
+                prov.IDLE_POLL_SECONDS = 2.0
+                prov.bind_input_gate(gate)
+                prov.set_radar_monitoring(True, callback=lambda _s: None, interval_s=0.40)
+                prov.set_collision_monitoring(True, callback=lambda _s: None, interval_s=0.40)
+                stop = threading.Event()
+                prov.start(CONTEXT, owned_handle=owned, stop=stop)
+                try:
+                    self.assertTrue(radar_done.wait(1.5))
+                    time.sleep(0.03)
+                    # Press Escape to open Pause Menu while radar/collision are mid-sleep (400ms).
+                    state['menu_open'] = True
+                    t0 = time.monotonic()
+                    gate.event(0x1B, True)
+                    gate.event(0x1B, False)
+                    self.assertTrue(prov.publication_ready.wait(0.25))
+                    elapsed = time.monotonic() - t0
+                    self.assertLess(elapsed, 0.25, f'Expected fast keypress wake, took {elapsed:.3f}s')
+                    msgs = prov.poll_messages(verified_only=True)
+                    self.assertEqual(len(msgs), 1)
+                    self.assertIn('Resume', msgs[0].text)
+                finally:
+                    stop.set()
+                    self.assertTrue(prov.stop().complete)
+
+                # set_gui_focus with fresh native status still wakes waiters when value differs.
+                prov2 = UIProvider(
+                    Path('C:/synthetic'),
+                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                    _reader_factory=lambda _proj: _FakeReader([]),
+                )
+                gate2 = InputEpochGate(CONTEXT, object())
+                woken = [0]
+                orig_wake = gate2.wake_waiters
+                gate2.wake_waiters = lambda: (woken.__setitem__(0, woken[0] + 1), orig_wake())
+                prov2.bind_input_gate(gate2)
+                prov2._last_native_status = object()
+                prov2._last_native_status_ns = time.monotonic_ns()
+                prov2._gui_focus = None
+                prov2._wake.clear()
+                prov2.set_gui_focus(2)
+                self.assertIsNone(prov2._gui_focus)
+                self.assertTrue(prov2._wake.is_set())
+                self.assertGreaterEqual(woken[0], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

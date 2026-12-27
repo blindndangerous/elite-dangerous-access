@@ -224,21 +224,22 @@ def format_ui_focus(obs: UIFocusSnapshot, *,
     # (e.g. Cancel/Confirm) and only companion_texts updated, speak only the updated values.
     cur_comp = tuple(getattr(obs, 'companion_texts', ()) or ())
     prev_comp = tuple(getattr(prev_obs, 'companion_texts', ()) or ()) if prev_obs is not None else ()
+    prev_has_control = prev_obs is not None and hasattr(prev_obs, 'control_name') and hasattr(prev_obs, 'control_class')
     if (
         not full
         and cur_comp
-        and prev_obs is not None
+        and prev_has_control
         and cur_comp != prev_comp
         and same_root
         and same_section
         and same_popup
-        and prev_obs.control_name == obs.control_name
-        and prev_obs.control_class == obs.control_class
-        and prev_obs.texts == obs.texts
-        and prev_obs.enabled == obs.enabled
-        and prev_obs.focused_index == obs.focused_index
-        and prev_obs.toggled == obs.toggled
-        and prev_obs.expanded == obs.expanded
+        and getattr(prev_obs, 'control_name', None) == obs.control_name
+        and getattr(prev_obs, 'control_class', None) == obs.control_class
+        and getattr(prev_obs, 'texts', None) == obs.texts
+        and getattr(prev_obs, 'enabled', None) == obs.enabled
+        and getattr(prev_obs, 'focused_index', None) == obs.focused_index
+        and getattr(prev_obs, 'toggled', None) == obs.toggled
+        and getattr(prev_obs, 'expanded', None) == obs.expanded
     ):
         prev_comp_keys = {''.join(t.split()).casefold() for t in prev_comp}
         delta_comp = [t for t in cur_comp if ''.join(t.split()).casefold() not in prev_comp_keys]
@@ -251,7 +252,7 @@ def format_ui_focus(obs: UIFocusSnapshot, *,
         and prev_obs is not None
         and obs.root_class == 'MapUIApp'
         and obs.control_name == 'map_selection'
-        and prev_obs.control_name != 'map_selection'
+        and getattr(prev_obs, 'control_name', None) != 'map_selection'
     ):
         parts.append(_pick('3D 지도', '3D map'))
 

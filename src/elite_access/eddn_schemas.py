@@ -165,13 +165,32 @@ def sanitize_journal_message(
             cleaned_factions.append(fac_clean)
         msg['Factions'] = cleaned_factions
 
-    # Inject required system context if omitted by Docked / Scan / SAASignalsFound
-    if not (isinstance(msg.get('StarSystem'), str) and msg['StarSystem'].strip()):
+    # Inject required system context if omitted by Docked / Scan / SAASignalsFound.
+    # Never mix cached coordinates or addresses from another system when the event
+    # identifies a different (or unverified) StarSystem or SystemAddress.
+    raw_sys = msg.get('StarSystem')
+    has_msg_sys = isinstance(raw_sys, str) and bool(raw_sys.strip())
+    raw_addr = msg.get('SystemAddress')
+    has_msg_addr = isinstance(raw_addr, int) and not isinstance(raw_addr, bool)
+    has_msg_pos = is_finite_star_pos(msg.get('StarPos'))
+    if not (has_msg_sys and has_msg_pos and has_msg_addr):
+        if has_msg_sys:
+            if not (isinstance(star_system, str) and star_system.strip()):
+                return None
+            if raw_sys.strip().casefold() != star_system.strip().casefold():
+                return None
+        if has_msg_addr:
+            if isinstance(system_address, bool) or not isinstance(system_address, int):
+                return None
+            if raw_addr != system_address:
+                return None
+
+    if not has_msg_sys:
         if isinstance(star_system, str) and star_system.strip():
             msg['StarSystem'] = star_system.strip()
         else:
             return None
-    if not is_finite_star_pos(msg.get('StarPos')):
+    if not has_msg_pos:
         if is_finite_star_pos(star_pos):
             assert star_pos is not None
             msg['StarPos'] = [float(c) for c in star_pos]
@@ -180,8 +199,7 @@ def sanitize_journal_message(
     else:
         msg['StarPos'] = [float(c) for c in msg['StarPos']]
 
-    sys_addr = msg.get('SystemAddress')
-    if isinstance(sys_addr, bool) or not isinstance(sys_addr, int):
+    if not has_msg_addr:
         if isinstance(system_address, int) and not isinstance(system_address, bool):
             msg['SystemAddress'] = system_address
         else:

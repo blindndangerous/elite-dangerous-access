@@ -166,17 +166,10 @@ def check_hygiene_report(
     for status, rel in changed:
         if status == 'D' or not _is_prod_python(rel):
             continue
-        file_path = repo_root / rel
-        if head == 'HEAD' and file_path.is_file():
-            cur_lines = _count_lines(file_path.read_text(encoding='utf-8', errors='replace'))
-        else:
-            git_lines = _git_line_count(repo_root, head, rel)
-            if git_lines is not None:
-                cur_lines = git_lines
-            elif file_path.is_file():
-                cur_lines = _count_lines(file_path.read_text(encoding='utf-8', errors='replace'))
-            else:
-                continue
+        git_lines = _git_line_count(repo_root, head, rel)
+        if git_lines is None:
+            continue
+        cur_lines = git_lines
         if cur_lines <= MAX_PROD_MODULE_LINES:
             continue
         base_lines = _git_line_count(repo_root, merge_base, rel)
@@ -195,8 +188,6 @@ def check_hygiene_report(
 
     # 2. Bilingual English/Korean documentation pair sync (advisory — maintainer handles Korean sync).
     def _exists_at_head(rel: str) -> bool:
-        if head == 'HEAD':
-            return (repo_root / rel).is_file()
         return _git_line_count(repo_root, head, rel) is not None
 
     for en_doc, ko_doc in BILINGUAL_DOC_PAIRS:

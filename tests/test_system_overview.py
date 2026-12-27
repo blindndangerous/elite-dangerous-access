@@ -355,6 +355,78 @@ class SystemOverviewTests(unittest.TestCase):
         self.assertEqual(len(host.delivered), 1)
         self.assertEqual(host.delivered[0][0], '왼쪽으로 45도')
 
+    def test_verbose_repeat_never_emits_raw_dollar_tokens_ko_en(self) -> None:
+        # Issue #266: raw Frontier $ tokens in SystemSecurity / SystemEconomy must not enter StateCatalog
+        raw_fields = extract_system_overview_fields({
+            'StarClass': 'M',
+            'SystemSecurity': '$GAlaxy_None;',
+            'SystemEconomy': '$economy_Agri;',
+            'Population': 0,
+        })
+        self.assertNotIn('location.system_security', raw_fields)
+        self.assertNotIn('location.system_economy', raw_fields)
+
+        known_sec_fields = extract_system_overview_fields({
+            'SystemSecurity': '$SYSTEM_SECURITY_medium;',
+            'SystemEconomy': '$economy_None;',
+        })
+        self.assertEqual(known_sec_fields.get('location.system_security'), 'Medium Security')
+        self.assertNotIn('location.system_economy', known_sec_fields)
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                eng = AccessibilityEngine(now=lambda: self.now)
+                ctrl = AssistiveController(eng, verbosity='verbose', ship_feedback=True)
+                obs = Observation('build', 'sess', 1, self.now.isoformat(), 'journal', 'FSDJump', {
+                    'event': 'FSDJump',
+                    'timestamp': self.now.isoformat(),
+                    'StarSystem': 'Col 285 Sector XY-Z',
+                    'StarClass': 'M',
+                    'SystemSecurity': '$GAlaxy_None;',
+                    'SystemEconomy': '$economy_Agri;',
+                    'Population': 0,
+                })
+                ctrl.consume(obs)
+                repeat_msgs = ctrl.handle_command('repeat')
+                self.assertTrue(repeat_msgs)
+                combined = ' '.join(m.text for m in repeat_msgs)
+                self.assertNotIn('$', combined)
+                self.assertNotIn('GAlaxy_None', combined)
+                self.assertNotIn('economy_Agri', combined)
+
+    def test_dashboard_location_detail_promotes_startjump_star_class_ko_en(self) -> None:
+        # Issue #265: StartJump (with StarClass) -> live FSDJump (without StarClass) -> dashboard shows star class
+        self._emit('LoadGame', {'GameMode': 'Solo', 'FuelCapacity': 8.0})
+        self.now += timedelta(seconds=1)
+        self._emit('StartJump', {'JumpType': 'Hyperspace', 'StarSystem': 'Sol', 'StarClass': 'G'})
+        self.now += timedelta(seconds=5)
+        self._emit('FSDJump', {
+            'StarSystem': 'Sol',
+            'FuelLevel': 6.0,
+            'SystemSecurity_Localised': 'High Security',
+            'SystemAllegiance': 'Federation',
+            'Population': 22000000000,
+        })
+        dash = ShipDashboard(self.engine)
+        with use_language('ko'):
+            loc_ko = next(i for i in dash._build_category_items('summary') if i.id == 'sum.location')
+            self.assertIsNotNone(loc_ko.detail_text)
+            self.assertIn('G형 연료 보충 가능', loc_ko.detail_text)
+        with use_language('en'):
+            loc_en = next(i for i in dash._build_category_items('summary') if i.id == 'sum.location')
+            self.assertIsNotNone(loc_en.detail_text)
+            self.assertIn('Class G scoopable', loc_en.detail_text)
+
+        # Mismatched system must NOT inherit previous pending StartJump star class
+        self.now += timedelta(seconds=1)
+        self._emit('StartJump', {'JumpType': 'Hyperspace', 'StarSystem': 'Alpha', 'StarClass': 'O'})
+        self.now += timedelta(seconds=5)
+        self._emit('FSDJump', {'StarSystem': 'Beta', 'FuelLevel': 5.0, 'Population': 0})
+        with use_language('en'):
+            loc_beta = next(i for i in dash._build_category_items('summary') if i.id == 'sum.location')
+            self.assertIsNotNone(loc_beta.detail_text)
+            self.assertNotIn('Class O', loc_beta.detail_text)
+
 
 if __name__ == '__main__':
     unittest.main()

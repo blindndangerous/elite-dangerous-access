@@ -1530,6 +1530,148 @@ class ShipStateHubEnhancedBeaconTests(unittest.TestCase):
         self.assertEqual(len(h_nav.delivered), 1)
         self.assertIn('330', h_nav.delivered[0].text)
 
+    def test_normal_obstacle_detour_updates_and_clears_without_radar_while_sc_star_pauses_ko_en(self):
+        import queue
+        import threading
+        from unittest.mock import patch
+        from elite_access.runtime import ProductWorker
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                fake_now = [100.0]
+                dest_cmp = CompassSnapshot(
+                    active=True, in_front=True, prev_dir=1, vector=(0.0, 1.0, 0.0),
+                    azimuth_deg=0.0, elevation_deg=0.0, off_axis_deg=0.0, aligned=True,
+                    validated=True, source='compass',
+                )
+                obstacle_col = CollisionSpatialSnapshot(
+                    impact_state=2,
+                    proximity_state=1,
+                    impact_local_ruf=(0.0, 0.0, 35.0),
+                    escape_local_ruf=(1.0, 0.0, 0.0),
+                    impact_distance_m=35.0,
+                    ship_position=(0.0, 0.0, 0.0),
+                    ship_right=(1.0, 0.0, 0.0),
+                    ship_up=(0.0, 1.0, 0.0),
+                    ship_forward=(0.0, 0.0, 1.0),
+                )
+                clear_col = CollisionSpatialSnapshot(
+                    impact_state=0,
+                    proximity_state=0,
+                    impact_local_ruf=None,
+                    escape_local_ruf=None,
+                    impact_distance_m=None,
+                    ship_position=(0.0, 0.0, 0.0),
+                    ship_right=(1.0, 0.0, 0.0),
+                    ship_up=(0.0, 1.0, 0.0),
+                    ship_forward=(0.0, 0.0, 1.0),
+                )
+
+                rt = object.__new__(ProductWorker)
+                rt.stop = threading.Event()
+                rt.engine = SimpleNamespace()
+                rt.provider = None
+                rt.controller = None
+                rt.dashboard_gate = None
+                rt.input_observer = None
+                rt.post_jump_avoidance = None
+                rt.star_avoidance = None
+                rt.ship_computer_monitor = None
+                rt.collider_soundscape = None
+                rt.enhanced_router = EnhancedBeaconRouter()
+                rt.turn_countdown = TurnCountdownMonitor()
+                rt._enhanced_lock = threading.RLock()
+                rt._enhanced_speech_queue = queue.SimpleQueue()
+                rt._owner_thread_id = threading.get_ident()
+                rt._proximity_audio_enabled = False
+                rt._latest_radar_snap = None
+                rt._latest_radar_snap_mono = 0.0
+                rt._last_scanner_picture = None
+                rt._latest_collision_snap = obstacle_col
+                rt._latest_collision_snap_mono = fake_now[0]
+                rt._latest_hud_speed_text = '120'
+                rt._latest_enhanced_solution = None
+                rt._latest_raw_compass_snap = dest_cmp
+                rt._last_sc_impact_mono = -1e9
+                rt._last_fsd_jump_arrival_mono = -1e9
+                rt._escape_align_active = False
+                rt._star_blocks_forward_path = False
+                rt._cached_enhanced_ctx = {
+                    'in_game': True, 'docked': False, 'supercruise': False, 'glide': False,
+                    'overheating': False, 'scooping': False, 'interdicted': False,
+                    'docking_computer': False, 'supercruise_assist': False,
+                    'gui_focus': 0, 'dash_open': False, 'is_fg': True,
+                    'body_name': None, 'dest_name': None, 'near_planet': False,
+                    'approach_bid': None, 'dest_bid': None,
+                    'verbosity': 'normal', 'post_jump_active': False,
+                }
+                rt.state = {}
+                beacon_snaps = []
+                rt.spatial_beacon = SimpleNamespace(
+                    enabled=True,
+                    set_duck_scale=lambda _s: None,
+                    update_compass=lambda snap, suppress_lock_chime=False: beacon_snaps.append((snap, suppress_lock_chime)),
+                )
+                rt.compass_align = None
+
+                with patch('elite_access.runtime.enhanced_beacon_sync.time.monotonic', side_effect=lambda: fake_now[0]), \
+                     patch('elite_access.enhanced_beacon.router.time.monotonic', side_effect=lambda: fake_now[0]):
+                    # Tick 1: enters normal-space obstacle detour with rad_snap=None
+                    sol1 = rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    self.assertIsNotNone(sol1)
+                    self.assertTrue(sol1.detour_active)
+                    self.assertEqual(rt.enhanced_router.detour_kind, 'normal_obstacle')
+                    self.assertNotEqual(sol1.guided_snapshot.source, 'no_scanner')
+
+                    # Tick 2: still rad_snap=None, live col_snap continues guiding (does NOT pause)
+                    fake_now[0] += 0.2
+                    rt._latest_collision_snap_mono = fake_now[0]
+                    sol2 = rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    self.assertIsNotNone(sol2)
+                    self.assertTrue(sol2.detour_active)
+                    self.assertTrue(sol2.guided_snapshot.active)
+                    self.assertNotEqual(sol2.guided_snapshot.source, 'no_scanner')
+
+                    # If collision sensor itself drops out during normal_obstacle detour, beacon pauses safely
+                    rt._latest_collision_snap = None
+                    sol_col_lost = rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    self.assertIsNotNone(sol_col_lost)
+                    self.assertEqual(sol_col_lost.guided_snapshot.source, 'no_scanner')
+                    self.assertTrue(rt.enhanced_router.leading_around)
+
+                    # Collision sensor returns clear -> detour clears cleanly without radar!
+                    rt._latest_collision_snap = clear_col
+                    fake_now[0] += 0.2
+                    rt._latest_collision_snap_mono = fake_now[0]
+                    rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    fake_now[0] += 1.6
+                    rt._latest_collision_snap_mono = fake_now[0]
+                    sol_clear = rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    self.assertIsNotNone(sol_clear)
+                    self.assertFalse(sol_clear.detour_active)
+                    self.assertTrue(sol_clear.path_just_cleared)
+                    self.assertIsNone(rt.enhanced_router.detour_kind)
+
+                    # Supercruise star detour still pauses when radar scanner drops out
+                    rt._cached_enhanced_ctx['supercruise'] = True
+                    star_rad = SimpleNamespace(
+                        visible=True,
+                        spheres=(_sphere(0.0, 0.0, 0.55, 0.45, is_hazard=True),),
+                        primary_body=_sphere(0.0, 0.0, 0.55, 0.45, is_hazard=True),
+                    )
+                    rt._latest_radar_snap = star_rad
+                    rt._latest_radar_snap_mono = fake_now[0]
+                    sol_sc = rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    self.assertIsNotNone(sol_sc)
+                    self.assertTrue(sol_sc.detour_active)
+                    self.assertEqual(rt.enhanced_router.detour_kind, 'hazard_star')
+
+                    fake_now[0] += 3.0  # Exceeds SCANNER_PICTURE_S
+                    rt._latest_radar_snap = None
+                    sol_sc_blind = rt._evaluate_enhanced_beacon(compass_snap=dest_cmp, enqueue_speech=True, from_callback=True)
+                    self.assertIsNotNone(sol_sc_blind)
+                    self.assertEqual(sol_sc_blind.guided_snapshot.source, 'no_scanner')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -345,6 +345,7 @@ class StarDetourAndAudioRegressionTests(unittest.TestCase):
         rt._sync_latest_radar_from_provider = lambda max_age_s=2.5: None
         rt.combat_audio = None
         rt.compass_align = None
+        rt._is_in_game_cockpit = lambda: True
         self.assertTrue(rt._activate_seamless_beacon())
         self.assertIsNotNone(rt._latest_enhanced_solution)
         self.assertTrue(rt._latest_enhanced_solution.detour_active)

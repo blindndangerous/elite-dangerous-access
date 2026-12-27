@@ -585,7 +585,10 @@ class PollingMixin:
                                 error=err_text[:240],
                             )
                         retry_epoch = self._input_epoch_seen
-                    self._wait_slice(retry_epoch, retry_delay)
+                    if reason in ('ui_build_unsupported', 'ui_access_denied'):
+                        self._wait_backoff(retry_delay)
+                    else:
+                        self._wait_slice(retry_epoch, retry_delay)
         except _ProviderStopped:
             pass
         except Exception as error:

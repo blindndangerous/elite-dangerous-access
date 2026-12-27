@@ -360,21 +360,21 @@ class TacticalMonitorsMixin:
     def _poll_docking_monitor(self) -> None:
         if self.engine is None or self._docking_samples.empty():
             return
-
         _val = self._read_valid_state
-
+        prev_pad_live = self._docking_pad_live
+        if bool(getattr(self, '_docking_computer_active', False)):
+            self._drain_queue(self._docking_samples)
+            self.docking_monitor.reset()
+            self._docking_pad_live = False
+            if prev_pad_live:
+                self._sync_dashboard_context()
+            return
         docked_now = _val('vehicle.docked') is True
         landing_gear_now = _val('controls.landing_gear') is True
-        hud_snap = (
-            self.provider.latest_hud_snapshot(max_age_s=2.5)
-            if isinstance(self.provider, UIProvider)
-            else None
-        )
+        hud_snap = self.provider.latest_hud_snapshot(max_age_s=2.5) if isinstance(self.provider, UIProvider) else None
         verbosity = getattr(self.controller, 'verbosity', 'normal') if self.controller is not None else 'normal'
 
         all_alerts: list[tuple[str, int, str]] = []
-        pad_active_changed = False
-        prev_pad_live = self._docking_pad_live
         while not self.stop.is_set() and not self._docking_samples.empty():
             try:
                 snap = self._docking_samples.get_nowait()
@@ -394,19 +394,22 @@ class TacticalMonitorsMixin:
             if res.alerts:
                 all_alerts.extend(res.alerts)
         if self._docking_pad_live != prev_pad_live:
-            pad_active_changed = True
-        if pad_active_changed:
             self._sync_dashboard_context()
-        if all_alerts:
-            msgs = [
-                self.engine.make_message(text, prio, f'{key}:{time.monotonic_ns()}', scope='status')
-                for text, prio, key in all_alerts
-            ]
+        gui_focus = _val('navigation.gui_focus')
+        dash_open = bool(self.dashboard_gate is not None and self.dashboard_gate.is_open)
+        in_game_fn = getattr(self, '_is_in_game_cockpit', None)
+        fg_fn = getattr(self, '_is_game_foreground', None)
+        can_deliver = (
+            gui_focus in (None, 0) and not dash_open
+            and (not callable(in_game_fn) or bool(in_game_fn()))
+            and (not callable(fg_fn) or bool(fg_fn()))
+        )
+        if all_alerts and can_deliver:
+            msgs = [self.engine.make_message(text, prio, f'{key}:{time.monotonic_ns()}', scope='status') for text, prio, key in all_alerts]
             self.deliver(msgs)
             self.record('system', 'docking_pad_alert', {
                 'alerts': [{'text': t0, 'priority': p0, 'key': k0} for t0, p0, k0 in all_alerts],
-                'pad_number': self._docking_pad_number,
-                'pad_active': self._docking_pad_live,
+                'pad_number': self._docking_pad_number, 'pad_active': self._docking_pad_live,
             })
 
     def _poll_combat_survival_monitor(self) -> None:

@@ -376,8 +376,16 @@ class MonitorPollingMixin:
                     waits.append(collision_monitor_iv - (now_m - loop_state.last_collision_monitor_poll))
                 if radar_monitor and heavy_3d_monitors_allowed:
                     waits.append(radar_monitor_iv - (now_m - loop_state.last_radar_monitor_poll))
-                wait_s = max(0.02, min(waits) if waits else 0.14)
-                self._wake.wait(wait_s)
+                if self._last_native_status is not None and fg_orb_wait:
+                    waits.append(0.03 - (now_m - loop_state.last_native_status_poll))
+                if can_focus:
+                    waits.append(self.IDLE_POLL_SECONDS - (now_m - loop_state.last_focus_poll))
+                wait_s = max(0.005, min(waits) if waits else 0.14)
+                if can_focus:
+                    self._wait_slice(input_epoch, wait_s)
+                else:
+                    self._wait_unobservable(wait_s)
+                    self._backoff_if_gate_terminal(0.05)
                 return True
             loop_state.last_focus_poll = now_m
             loop_state.last_focus_epoch = input_epoch
