@@ -13,7 +13,9 @@ from elite_access.assistive_controls import AssistiveController
 from elite_access.dashboard import ShipDashboard
 from elite_access.i18n import current_language, use_language
 from elite_access.protocol import Observation
+from elite_access.runtime.assists import AssistsMixin
 from elite_access.runtime.enhanced_beacon_sync import EnhancedBeaconSyncMixin, POST_JUMP_SPEECH_QUIET_S
+from elite_access.runtime.poll_loop import PollLoopMixin
 from elite_access.ship_feedback import ShipOperationFeedback
 from elite_access.system_overview import extract_system_overview_fields, format_system_overview
 
@@ -426,6 +428,282 @@ class SystemOverviewTests(unittest.TestCase):
             loc_beta = next(i for i in dash._build_category_items('summary') if i.id == 'sum.location')
             self.assertIsNotNone(loc_beta.detail_text)
             self.assertNotIn('Class O', loc_beta.detail_text)
+
+    def test_low_criminal_security_localized_in_ko_and_preserved_in_en(self) -> None:
+        for payload in (
+            {'StarClass': 'T', 'SystemSecurity': '$GALAXY_MAP_SECURITY_low_criminal;', 'Population': 100},
+            {
+                'StarClass': 'T',
+                'SystemSecurity': '$GALAXY_MAP_SECURITY_low_criminal;',
+                'SystemSecurity_Localised': 'Low Criminal',
+                'Population': 100,
+            },
+            {'StarClass': 'T', 'SystemSecurity_Localised': 'Low Criminal', 'Population': 100},
+        ):
+            with self.subTest(payload=payload):
+                with use_language('ko'):
+                    self.assertIn('낮은 보안 범죄 구역', format_system_overview(payload))
+                with use_language('en'):
+                    self.assertIn('Low Criminal', format_system_overview(payload))
+                fields = extract_system_overview_fields(payload)
+                self.assertEqual(fields.get('location.system_security'), 'Low Criminal')
+
+    def _make_defer_host(self):
+        class _DeferHost(AssistsMixin, PollLoopMixin):
+            def __init__(self) -> None:
+                self.stop = threading.Event()
+                self._post_jump_complete_queue: queue.SimpleQueue = queue.SimpleQueue()
+                self._post_jump_abort_queue: queue.SimpleQueue = queue.SimpleQueue()
+                self._post_jump_avoidance_enabled = True
+                self.post_jump_avoidance = SimpleNamespace(active=False, reset=lambda: None)
+                self._pending_fsd_jump_arrival = ('K', 'mandalay')
+                self._deferred_post_jump_overview = None
+                self.controller = SimpleNamespace(verbosity='normal')
+                self.provider = None
+                self._in_game = True
+                self._awaiting_cockpit_location = False
+                self._ship_destroyed = False
+                self._frontend_blocked = False
+                self.delivered: list[list] = []
+                self.records: list[tuple[str, str, dict]] = []
+                self.made_messages: list[tuple[str, int, str, str, float]] = []
+                self.engine = SimpleNamespace(
+                    session_active=True,
+                    _official_stream_ended=False,
+                    make_message=self._make_msg,
+                )
+                # Minimal stubs for _reset_session_runtime_state
+                noop = SimpleNamespace(reset=lambda: None)
+                self.ship_computer_monitor = noop
+                self.flight_monitor = noop
+                self.attitude_monitor = noop
+                self.planetary_monitor = noop
+                self.docking_monitor = noop
+                self.combat_survival_monitor = noop
+                self.combat_tactical_monitor = None
+                self.spatial_beacon = None
+                self.combat_audio = None
+                self.obstacle_advisor = noop
+                self.star_avoidance = noop
+                self.compass_align = None
+                self._whisper_gate = noop
+                self.horizon_beacon = None
+                self.docking_beacon = None
+                self.proximity_beacon = None
+                self.dashboard_gate = None
+                self._ship_computer_samples = queue.SimpleQueue()
+                self._orbital_samples = queue.SimpleQueue()
+                self._docking_samples = queue.SimpleQueue()
+                self._combat_survival_samples = queue.SimpleQueue()
+                self._collision_samples = queue.SimpleQueue()
+                self._radar_samples = queue.SimpleQueue()
+                self._escape_aligned_queue = queue.SimpleQueue()
+                self._escape_align_active = False
+                self._escape_probe_active = False
+
+            def _make_msg(self, text: str, prio: int, key: str, scope: str = 'status'):
+                ts = time.monotonic()
+                self.made_messages.append((text, prio, key, scope, ts))
+                return SimpleNamespace(text=text, priority=prio, key=key, scope=scope, made_at=ts)
+
+            def _is_in_game_cockpit(self) -> bool:
+                return self._in_game
+
+            def _provider_frontend_blocked(self) -> bool:
+                return self._frontend_blocked
+
+            def _activate_seamless_beacon(self) -> bool:
+                return True
+
+            def _fresh_heat_pct(self):
+                return 82.0
+
+            def _drain_queue(self, q) -> None:
+                while not q.empty():
+                    try:
+                        q.get_nowait()
+                    except Exception:
+                        break
+
+            def deliver(self, msgs) -> None:
+                self.delivered.append(list(msgs))
+
+            def record(self, src: str, kind: str, payload: dict) -> None:
+                self.records.append((src, kind, payload))
+
+        return _DeferHost()
+
+    def test_post_jump_overview_deferred_until_avoidance_completes_ko_en(self) -> None:
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                overview_txt = (
+                    'K형 연료 보충 가능, 보통 보안, 독립, Refinery, 유인 성계'
+                    if lang == 'ko'
+                    else 'Class K scoopable, Medium Security, Independent, Refinery, Inhabited'
+                )
+                msg_jump = SimpleNamespace(key='journal:FSDJump', priority=FOCUS + 2, text='jump')
+                msg_ov = SimpleNamespace(key='ship:fsd_system_overview', priority=FOCUS + 1, text=overview_txt)
+                msg_safety = SimpleNamespace(key='ship:fsd_arrival_safety', priority=FOCUS, text='safety')
+
+                # Enabled: strips only ship:fsd_system_overview and holds across long active maneuver.
+                host = self._make_defer_host()
+                kept = host._maybe_defer_post_jump_overview([msg_jump, msg_ov, msg_safety])
+                self.assertEqual([m.key for m in kept], ['journal:FSDJump', 'ship:fsd_arrival_safety'])
+                self.assertIsNotNone(host._deferred_post_jump_overview)
+
+                host.post_jump_avoidance.active = True
+                host._deferred_post_jump_overview['armed_mono'] = time.monotonic() - 12.0
+                host._poll_post_jump_complete()
+                self.assertEqual(host.delivered, [])
+                self.assertIsNotNone(host._deferred_post_jump_overview)
+                self.assertTrue(host._deferred_post_jump_overview['seen_active'])
+
+                # Completion (seamless_ready): overview (FOCUS+1) precedes turn/ready cue (FOCUS) with fresh lease.
+                t_before = time.monotonic()
+                host.post_jump_avoidance.active = False
+                host._post_jump_complete_queue.put('seamless_ready')
+                host._poll_post_jump_complete()
+                self.assertEqual(len(host.delivered), 1)
+                batch = host.delivered[0]
+                self.assertEqual([m.key for m in batch[:1]], ['ship:fsd_system_overview'])
+                self.assertEqual(batch[0].priority, FOCUS + 1)
+                self.assertEqual(batch[0].text, overview_txt)
+                self.assertGreaterEqual(batch[0].made_at, t_before)
+                self.assertTrue(batch[1].key.startswith('flight:post_jump_avoidance_complete:'))
+                self.assertEqual(batch[1].priority, FOCUS)
+                self.assertIsNone(host._deferred_post_jump_overview)
+
+                # Completion (thermal_warning, prio 82): thermal alert precedes overview.
+                host2 = self._make_defer_host()
+                host2._maybe_defer_post_jump_overview([msg_jump, msg_ov, msg_safety])
+                host2.post_jump_avoidance.active = True
+                host2._poll_post_jump_complete()
+                host2.post_jump_avoidance.active = False
+                host2._post_jump_complete_queue.put('thermal_warning')
+                host2._poll_post_jump_complete()
+                self.assertEqual(len(host2.delivered), 1)
+                tbatch = host2.delivered[0]
+                self.assertTrue(tbatch[0].key.startswith('flight:post_jump_avoidance_complete:'))
+                self.assertEqual(tbatch[0].priority, 82)
+                self.assertEqual(tbatch[1].key, 'ship:fsd_system_overview')
+                self.assertEqual(tbatch[1].priority, FOCUS + 1)
+
+                # Disabled or missing post_jump_avoidance: delivers overview immediately.
+                for pja_obj, enabled in ((SimpleNamespace(active=False), False), (None, True)):
+                    host3 = self._make_defer_host()
+                    host3.post_jump_avoidance = pja_obj
+                    host3._post_jump_avoidance_enabled = enabled
+                    kept3 = host3._maybe_defer_post_jump_overview([msg_jump, msg_ov, msg_safety])
+                    self.assertEqual([m.key for m in kept3], [
+                        'journal:FSDJump', 'ship:fsd_system_overview', 'ship:fsd_arrival_safety',
+                    ])
+                    self.assertIsNone(host3._deferred_post_jump_overview)
+
+    def test_post_jump_overview_abort_fallback_transient_flags_zero_and_reset_symmetry(self) -> None:
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                ov_msg = SimpleNamespace(key='ship:fsd_system_overview', priority=FOCUS + 1, text='Class K scoopable')
+
+                # 1. Transient Flags=0 survives while _pending_fsd_jump_arrival is set and session live.
+                h_trans = self._make_defer_host()
+                h_trans._maybe_defer_post_jump_overview([ov_msg])
+                h_trans._in_game = False
+                h_trans._poll_post_jump_complete()
+                self.assertIsNotNone(h_trans._deferred_post_jump_overview)
+                h_trans._in_game = True
+                h_trans._post_jump_complete_queue.put('seamless_ready')
+                h_trans._poll_post_jump_complete()
+                self.assertEqual(len(h_trans.delivered), 1)
+                self.assertEqual(h_trans.delivered[0][0].key, 'ship:fsd_system_overview')
+
+                # 2. Genuine exit/reset clears deferred overview.
+                for mode in ('ship_destroyed', 'frontend_blocked', 'stream_ended', 'reset_state'):
+                    h_exit = self._make_defer_host()
+                    h_exit._maybe_defer_post_jump_overview([ov_msg])
+                    h_exit._in_game = False
+                    if mode == 'ship_destroyed':
+                        h_exit._ship_destroyed = True
+                        h_exit._poll_post_jump_complete()
+                    elif mode == 'frontend_blocked':
+                        h_exit._frontend_blocked = True
+                        h_exit._poll_post_jump_complete()
+                    elif mode == 'stream_ended':
+                        h_exit.engine._official_stream_ended = True
+                        h_exit._poll_post_jump_complete()
+                    else:
+                        h_exit._reset_session_runtime_state(awaiting_cockpit_location=True, ship_destroyed=False)
+                    self.assertIsNone(h_exit._deferred_post_jump_overview, msg=mode)
+
+                # 3. Aborts: human_override and disabled flush overview; drop reasons discard silently.
+                h_ovr = self._make_defer_host()
+                h_ovr._maybe_defer_post_jump_overview([ov_msg])
+                h_ovr._post_jump_abort_queue.put(('human_override', {}))
+                h_ovr._poll_post_jump_complete()
+                self.assertEqual(len(h_ovr.delivered), 1)
+                self.assertTrue(h_ovr.delivered[0][0].key.startswith('flight:post_jump_avoidance_abort:'))
+                self.assertEqual(h_ovr.delivered[0][1].key, 'ship:fsd_system_overview')
+
+                h_dis = self._make_defer_host()
+                h_dis._maybe_defer_post_jump_overview([ov_msg])
+                h_dis._post_jump_abort_queue.put(('disabled', {}))
+                h_dis._poll_post_jump_complete()
+                self.assertEqual(len(h_dis.delivered), 1)
+                self.assertEqual([m.key for m in h_dis.delivered[0]], ['ship:fsd_system_overview'])
+
+                for drop_reason in ('interdicted', 'docked', 'supercruise_exit', 'not_supercruise'):
+                    h_drop = self._make_defer_host()
+                    h_drop._maybe_defer_post_jump_overview([ov_msg])
+                    h_drop._post_jump_abort_queue.put((drop_reason, {}))
+                    h_drop._poll_post_jump_complete()
+                    self.assertIsNone(h_drop._deferred_post_jump_overview, msg=drop_reason)
+                    if h_drop.delivered:
+                        all_keys = [m.key for b in h_drop.delivered for m in b]
+                        self.assertNotIn('ship:fsd_system_overview', all_keys, msg=drop_reason)
+
+                # 4. Context-ineligible start (not active, no pending arrival, never seen active) flushes now.
+                h_inel = self._make_defer_host()
+                h_inel._pending_fsd_jump_arrival = None
+                h_inel._maybe_defer_post_jump_overview([ov_msg])
+                h_inel._poll_post_jump_complete()
+                self.assertEqual(len(h_inel.delivered), 1)
+                self.assertEqual([m.key for m in h_inel.delivered[0]], ['ship:fsd_system_overview'])
+
+                # 5. Idle grace after seen_active=True -> active=False holds briefly before flushing.
+                h_grace = self._make_defer_host()
+                h_grace._maybe_defer_post_jump_overview([ov_msg])
+                h_grace.post_jump_avoidance.active = True
+                h_grace._poll_post_jump_complete()
+                h_grace.post_jump_avoidance.active = False
+                h_grace._poll_post_jump_complete()
+                self.assertEqual(h_grace.delivered, [])
+                self.assertIsNotNone(h_grace._deferred_post_jump_overview['idle_since_mono'])
+                h_grace._deferred_post_jump_overview['idle_since_mono'] = (
+                    time.monotonic() - (AssistsMixin._POST_JUMP_OVERVIEW_IDLE_GRACE_S + 0.05)
+                )
+                h_grace._poll_post_jump_complete()
+                self.assertEqual(len(h_grace.delivered), 1)
+                self.assertEqual([m.key for m in h_grace.delivered[0]], ['ship:fsd_system_overview'])
+
+                # 6. Fallback timer flushes when pending arrival never activates avoidance.
+                h_fb = self._make_defer_host()
+                h_fb._maybe_defer_post_jump_overview([ov_msg])
+                h_fb._poll_post_jump_complete()
+                self.assertEqual(h_fb.delivered, [])
+                h_fb._deferred_post_jump_overview['armed_mono'] = (
+                    time.monotonic() - (AssistsMixin._POST_JUMP_OVERVIEW_FALLBACK_S + 0.1)
+                )
+                h_fb._poll_post_jump_complete()
+                self.assertEqual(len(h_fb.delivered), 1)
+                self.assertEqual([m.key for m in h_fb.delivered[0]], ['ship:fsd_system_overview'])
+
+                # 7. Switching verbosity to quiet while deferred suppresses release.
+                h_q = self._make_defer_host()
+                h_q._maybe_defer_post_jump_overview([ov_msg])
+                h_q.controller.verbosity = 'quiet'
+                h_q._post_jump_complete_queue.put('seamless_ready')
+                h_q._poll_post_jump_complete()
+                self.assertEqual(len(h_q.delivered), 1)
+                self.assertNotIn('ship:fsd_system_overview', [m.key for m in h_q.delivered[0]])
 
 
 if __name__ == '__main__':

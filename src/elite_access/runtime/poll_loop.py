@@ -94,6 +94,7 @@ class PollLoopMixin:
         self._hyperspace_tunnel_ts_ns = 0
         self._pja_native_trigger_ts_ns = 0
         self._pending_fsd_jump_arrival = None
+        self._deferred_post_jump_overview = None
         self._pending_jump_star_class = None
         self._current_system_star_class = None
         self._near_body_for_escape = False
@@ -421,6 +422,7 @@ class PollLoopMixin:
                         self._hyperspace_tunnel_ts_ns = 0
                         if ev_payload.get('JumpType') == 'Hyperspace':
                             self._hyperspace_jump_in_progress = True
+                            self._deferred_post_jump_overview = None
                             self._current_system_star_class = None
                             self._current_star_body_id = None
                             self._current_star_body_name = None
@@ -450,6 +452,7 @@ class PollLoopMixin:
                             self._pending_jump_star_class = None
                     elif ev_kind == 'SupercruiseExit':
                         self._hyperspace_jump_in_progress = False
+                        self._deferred_post_jump_overview = None
                         self._pending_jump_star_class = None
                         self._last_generic_hud_message = None
                         self._record_star_body_meta(ev_payload, clear_first=False)
@@ -477,6 +480,8 @@ class PollLoopMixin:
                         note_jdep = getattr(self, '_note_journal_prospected_depleted', None)
                         if callable(note_jdep):
                             note_jdep(ev_payload)
+                    elif ev_kind == 'Interdicted':
+                        self._deferred_post_jump_overview = None
                     elif ev_kind == 'ApproachBody':
                         self._near_body_for_escape = True
                         self._star_neighborhood_active = False
@@ -494,6 +499,8 @@ class PollLoopMixin:
                                 self._pending_jump_star_class = None
                             self._docking_computer_active = False
                             self._star_blocks_forward_path = False
+                            if ev_kind in ('FSDJump', 'Docked'):
+                                self._deferred_post_jump_overview = None
                             if ev_kind == 'Docked':
                                 self._ship_destroyed = False
                                 self._star_neighborhood_active = False
@@ -573,6 +580,10 @@ class PollLoopMixin:
                                 self._current_ship_name,
                             )
                 consumed_msgs = self.controller.consume_official(event, item)
+                if source == 'journal' and isinstance(event, dict) and event.get('kind') == 'FSDJump':
+                    defer_fn = getattr(self, '_maybe_defer_post_jump_overview', None)
+                    if callable(defer_fn):
+                        consumed_msgs = defer_fn(consumed_msgs)
                 if getattr(self.engine, 'last_rejection', None) is None and isinstance(event, dict):
                     if source == 'status':
                         official_messages.extend(self._observe_status_fuel(event.get('payload') or {}))

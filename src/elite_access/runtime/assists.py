@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 import time
 
+from ..accessibility import FOCUS
 from ..combat_audio import CombatAudioEngine
 from ..compass_align_assist import CAPTURE_CONE_DEG, CompassAlignAssist
 from ..destination import _read_status_destination
@@ -25,6 +26,12 @@ from ..windows import InputGuard, foreground_pid
 
 class AssistsMixin:
     """Mixin handling ship input dispatch, escape/post-jump assists, and compass angle whispers."""
+
+    _POST_JUMP_OVERVIEW_FALLBACK_S: float = 3.0
+    _POST_JUMP_OVERVIEW_IDLE_GRACE_S: float = 0.15
+    _POST_JUMP_OVERVIEW_ABORT_DROP_REASONS: frozenset[str] = frozenset({
+        'interdicted', 'docked', 'supercruise_exit', 'not_supercruise',
+    })
 
     def _dispatch_ship_action(self, action):
         """Send one explicit user-requested ship control key from verified active bindings."""
@@ -234,6 +241,73 @@ class AssistsMixin:
             return (None, 55)
         return (pick(entry[0], entry[1]), entry[2])
 
+    def _maybe_defer_post_jump_overview(self, messages: list) -> list:
+        """Hold ship:fsd_system_overview until post-jump key injection completes.
+
+        NVDA intercepts Win32 SendInput character keys (e.g. SetSpeedZero / Key_X)
+        globally and cancels queued speech. Deferring the overview until avoidance
+        completes or aborts prevents NVDA from dropping it silently.
+        """
+        if not messages:
+            return messages
+        pja = getattr(self, 'post_jump_avoidance', None)
+        if pja is None or not bool(getattr(self, '_post_jump_avoidance_enabled', False)):
+            return messages
+        kept = []
+        overview_text: str | None = None
+        for msg in messages:
+            if getattr(msg, 'key', None) == 'ship:fsd_system_overview':
+                raw_txt = getattr(msg, 'text', None)
+                if isinstance(raw_txt, str) and raw_txt.strip():
+                    overview_text = raw_txt.strip()
+                continue
+            kept.append(msg)
+        if overview_text is not None:
+            self._deferred_post_jump_overview = {
+                'text': overview_text,
+                'armed_mono': time.monotonic(),
+                'seen_active': bool(getattr(pja, 'active', False)),
+                'idle_since_mono': None,
+            }
+        return kept
+
+    def _take_deferred_post_jump_overview_message(self):
+        """Pop deferred system overview and rebuild with a fresh SpeechMessage lease."""
+        deferred = getattr(self, '_deferred_post_jump_overview', None)
+        self._deferred_post_jump_overview = None
+        if not isinstance(deferred, dict) or self.engine is None:
+            return None
+        ctrl = getattr(self, 'controller', None)
+        if ctrl is not None and getattr(ctrl, 'verbosity', 'normal') == 'quiet':
+            return None
+        raw_txt = deferred.get('text')
+        if not isinstance(raw_txt, str) or not raw_txt.strip():
+            return None
+        return self.engine.make_message(
+            raw_txt.strip(),
+            FOCUS + 1,
+            'ship:fsd_system_overview',
+            scope='journal_event',
+        )
+
+    def _can_retain_deferred_post_jump_overview_while_not_in_game(self) -> bool:
+        """Preserve deferred overview only across transient witchspace Flags=0 gaps."""
+        engine = getattr(self, 'engine', None)
+        if (
+            engine is None
+            or getattr(engine, '_official_stream_ended', False)
+            or not getattr(engine, 'session_active', True)
+        ):
+            return False
+        if getattr(self, '_awaiting_cockpit_location', False) or getattr(self, '_ship_destroyed', False):
+            return False
+        blocked_fn = getattr(self, '_provider_frontend_blocked', None)
+        if callable(blocked_fn) and blocked_fn():
+            return False
+        pja = getattr(self, 'post_jump_avoidance', None)
+        pja_active = bool(pja is not None and getattr(pja, 'active', False))
+        return pja_active or getattr(self, '_pending_fsd_jump_arrival', None) is not None
+
     def _poll_post_jump_complete(self) -> None:
         if self.engine is None:
             return
@@ -245,6 +319,9 @@ class AssistsMixin:
                         q.get_nowait()
                     except Exception:
                         break
+            if (getattr(self, '_deferred_post_jump_overview', None) is not None
+                    and not self._can_retain_deferred_post_jump_overview_while_not_in_game()):
+                self._deferred_post_jump_overview = None
             return
         while not self.stop.is_set() and not self._post_jump_complete_queue.empty():
             try:
@@ -300,9 +377,15 @@ class AssistsMixin:
                     )
             else:
                 text = pick('안전 구역 정지 완료', 'Clear of star, stopped safely')
-            self.deliver([self.engine.make_message(
+            complete_msg = self.engine.make_message(
                 text, prio, f'flight:post_jump_avoidance_complete:{time.monotonic_ns()}', scope='status',
-            )])
+            )
+            overview_msg = self._take_deferred_post_jump_overview_message()
+            if overview_msg is not None:
+                batch = [complete_msg, overview_msg] if prio >= 80 else [overview_msg, complete_msg]
+            else:
+                batch = [complete_msg]
+            self.deliver(batch)
             self.record('system', 'post_jump_avoidance_completed', {'outcome': outcome, 'text': text})
         while not self.stop.is_set() and not self._post_jump_abort_queue.empty():
             try:
@@ -315,10 +398,49 @@ class AssistsMixin:
                 **info,
                 'text': text,
             })
+            if reason in self._POST_JUMP_OVERVIEW_ABORT_DROP_REASONS:
+                self._deferred_post_jump_overview = None
+                overview_msg = None
+            else:
+                overview_msg = self._take_deferred_post_jump_overview_message()
+            batch = []
             if text:
-                self.deliver([self.engine.make_message(
+                batch.append(self.engine.make_message(
                     text, prio, f'flight:post_jump_avoidance_abort:{time.monotonic_ns()}', scope='status',
-                )])
+                ))
+            if overview_msg is not None:
+                batch.append(overview_msg)
+            if batch:
+                self.deliver(batch)
+        deferred = getattr(self, '_deferred_post_jump_overview', None)
+        if isinstance(deferred, dict) and not self.stop.is_set():
+            pja = getattr(self, 'post_jump_avoidance', None)
+            pja_active = bool(pja is not None and getattr(pja, 'active', False))
+            now_m = time.monotonic()
+            if pja_active:
+                deferred['seen_active'] = True
+                deferred['idle_since_mono'] = None
+            else:
+                pja_enabled = bool(getattr(self, '_post_jump_avoidance_enabled', False)) and pja is not None
+                pending_arr = getattr(self, '_pending_fsd_jump_arrival', None) is not None
+                seen_active = bool(deferred.get('seen_active', False))
+                should_flush = False
+                if not pja_enabled:
+                    should_flush = True
+                elif seen_active:
+                    idle_since = deferred.get('idle_since_mono')
+                    if idle_since is None:
+                        deferred['idle_since_mono'] = now_m
+                    elif (now_m - float(idle_since)) >= self._POST_JUMP_OVERVIEW_IDLE_GRACE_S:
+                        should_flush = True
+                elif not pending_arr:
+                    should_flush = True
+                elif (now_m - float(deferred.get('armed_mono', now_m))) >= self._POST_JUMP_OVERVIEW_FALLBACK_S:
+                    should_flush = True
+                if should_flush:
+                    overview_msg = self._take_deferred_post_jump_overview_message()
+                    if overview_msg is not None:
+                        self.deliver([overview_msg])
 
     def _poll_compass_angle_whisper(self) -> None:
         """Deliver real-time TurnCountdownMonitor cues (and legacy pause whisper fallback)."""
