@@ -405,6 +405,253 @@ class ReviewCursorTests(unittest.TestCase):
         router.sync(None)
         self.assertEqual(router.move('vertical', 1).text, 'new')
 
+    def test_router_primary_surface_overrides_fallback_tiers_and_replaces_cleanly(self) -> None:
+        from elite_access.review_cursor import build_default_review_router
+
+        provider = UIProvider('.', host_check=lambda *a, **k: True)
+        router = build_default_review_router(lambda: provider)
+        self.assertEqual(
+            [s.name for s in router.surfaces],
+            ['details_popup', 'reader_lines', 'generic_text'],
+        )
+        self.assertEqual([s.name for s in router._surfaces], ['details_popup'])
+        self.assertEqual([s.name for s in router._fallback_surfaces], ['reader_lines', 'generic_text'])
+
+        table_state: dict[str, GridTable | None] = {
+            'table': GridTable(
+                key='heatsink_1',
+                row_headers=('Mass', 'Power Draw'),
+                col_headers=('Equipped', 'Selected'),
+                rows=(('1.3 t', '1.3 t'), ('0.20 MW', '0.25 MW')),
+            ),
+        }
+        grid = GridReviewSurface('outfitting_specs', lambda _ctx: table_state['table'])
+        router.register(grid)
+
+        # Even with both reader_lines and description populated, primary 2D grid wins.
+        snap = UIFocusSnapshot(
+            screen_kind='station_menu',
+            root_class='Outfitting3App',
+            screen_label='Outfitting',
+            section_name='Shop',
+            section_label='Modules',
+            popup_label=None,
+            control_name='item0',
+            control_class='ShopItem',
+            texts=('Heatsink Launcher', '3,500 Cr'),
+            description='Specs: Mass 1.3 t, Power Draw 0.20 MW. Allows cooling.',
+            reader_lines=('Structured line one', 'Structured line two'),
+        )
+        provider._current_snapshot = provider._prev_announced = snap
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=True))
+        self.assertEqual(router.active_surface_name, 'outfitting_specs')
+        self.assertEqual(router.move('vertical', 1).text, 'Mass, Equipped: 1.3 t')
+
+        # When the grid yields None, router falls back cleanly to reader_lines and resets the grid.
+        table_state['table'] = None
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.active_surface_name, 'reader_lines')
+        self.assertEqual(router.move('vertical', 1).text, 'Structured line one')
+
+        # Without reader_lines, router falls back to generic_text.
+        provider._current_snapshot = provider._prev_announced = UIFocusSnapshot(
+            screen_kind='station_menu',
+            root_class='Outfitting3App',
+            screen_label='Outfitting',
+            section_name='Shop',
+            section_label='Modules',
+            popup_label=None,
+            control_name='item0',
+            control_class='ShopItem',
+            texts=('Heatsink Launcher',),
+            description='Specs: Mass 1.3 t. Allows cooling.',
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.active_surface_name, 'generic_text')
+        self.assertEqual(router.move('vertical', 1).text, 'Specs: Mass 1.3 t.')
+
+        # Promoting a fallback surface name to primary leaves no duplicate entry.
+        router.register(TextLineReviewSurface('generic_text', lambda _ctx: 'Override.'))
+        self.assertEqual([s.name for s in router.surfaces].count('generic_text'), 1)
+        self.assertIn('generic_text', [s.name for s in router._surfaces])
+        self.assertNotIn('generic_text', [s.name for s in router._fallback_surfaces])
+
+    def test_generic_text_fallback_reads_descriptions_and_multiline_texts_across_screens(self) -> None:
+        from elite_access.review_cursor import build_default_review_router
+
+        provider = UIProvider('.', host_check=lambda *a, **k: True)
+        router = build_default_review_router(lambda: provider)
+
+        # Outfitting ShopItem with description activates generic_text (vertical only, no button label prefix).
+        provider._current_snapshot = provider._prev_announced = UIFocusSnapshot(
+            screen_kind='station_menu',
+            root_class='Outfitting3App',
+            screen_label='Outfitting',
+            section_name=None,
+            section_label=None,
+            popup_label=None,
+            control_name='item0',
+            control_class='ShopItem',
+            texts=('Heatsink Launcher', '3,500 Cr'),
+            description='Specs: Mass 1.3 t, Power Draw 0.20 MW. Allows cooling.',
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.active_surface_name, 'generic_text')
+        self.assertEqual(router.move('vertical', 1).text, 'Specs: Mass 1.3 t, Power Draw 0.20 MW.')
+        self.assertEqual(router.move('vertical', 1).text, 'Allows cooling.')
+        self.assertIsNone(router.move('horizontal', 1))
+
+        # Moving between sibling buttons sharing a dialog description preserves reading position.
+        shared_desc = 'First fact. Second fact. Third fact.'
+        provider._current_snapshot = UIFocusSnapshot(
+            screen_kind='dialog',
+            root_class='DialogBoxApp',
+            screen_label='Dialog',
+            section_name=None,
+            section_label=None,
+            popup_label='Confirm',
+            control_name='confirm',
+            control_class='Button',
+            texts=('Confirm',),
+            description=shared_desc,
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.move('vertical', 1).text, 'First fact.')
+        provider._current_snapshot = UIFocusSnapshot(
+            screen_kind='dialog',
+            root_class='DialogBoxApp',
+            screen_label='Dialog',
+            section_name=None,
+            section_label=None,
+            popup_label='Confirm',
+            control_name='cancel',
+            control_class='Button',
+            texts=('Cancel',),
+            description=shared_desc,
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.move('vertical', 1).text, 'Second fact.')
+
+        # generic_ui multi-field card without description deduplicates and reads lines.
+        provider._current_snapshot = UIFocusSnapshot(
+            screen_kind='generic_ui',
+            root_class='PowerplayPledgeApp',
+            screen_label='Powerplay',
+            section_name=None,
+            section_label=None,
+            popup_label=None,
+            control_name='card0',
+            control_class='CardButton',
+            texts=('Aisling Duval', 'aisling duval', 'Rank 1', 'Merits: 100'),
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.active_surface_name, 'generic_text')
+        self.assertEqual(router.move('vertical', 1).text, 'Aisling Duval')
+        self.assertEqual(router.move('vertical', 1).text, 'Rank 1')
+        self.assertEqual(router.move('vertical', 1).text, 'Merits: 100')
+
+        # Plain 1-line, duplicate-label, editing, text-input, wait, unlabelled, and map_canvas/top_search stay inactive.
+        inactive_snaps = (
+            UIFocusSnapshot('station_menu', 'StationMenuApp', 'Station', None, None, None, 'c', 'Button', ('Continue',)),
+            UIFocusSnapshot('station_menu', 'StationMenuApp', 'Station', None, None, None, 'a', 'Button', ('Apply', 'apply')),
+            UIFocusSnapshot('dialog', 'DialogBoxApp', 'Dialog', None, None, None, 't', 'TextInput', ('Title', 'Line 2'), description='Body.', is_editing=True),
+            UIFocusSnapshot('dialog', 'DialogBoxApp', 'Dialog', None, None, None, 't', 'TextInput', ('Title', 'Line 2'), description='Body.', is_text_input=True),
+            UIFocusSnapshot('station_menu', 'StationMenuApp', 'Station', None, None, None, 'w', 'Spinner', ('Loading', 'Wait'), description='Stand by.', is_wait_state=True),
+            UIFocusSnapshot('generic_ui', 'UnknownApp', 'Unknown', None, None, None, 'u', 'Button', ('Button',), description='Body.', unlabelled=True),
+            UIFocusSnapshot('map_ui', 'MapUIApp', 'Galaxy Map', None, None, None, 'map', 'MapUIApp', ('Sol', 'Class G'), description='Details.', map_focus_meta={'zone': 'map_canvas'}),
+            UIFocusSnapshot('map_ui', 'MapUIApp', 'Galaxy Map', None, None, None, 'search', 'TextField', ('Search', 'Sol'), description='Hint.', map_focus_meta={'zone': 'top_search'}),
+        )
+        for bad in inactive_snaps:
+            with self.subTest(bad=bad):
+                provider._current_snapshot = provider._prev_announced = bad
+                self.assertEqual(router.sync(None), ReviewAxes())
+                self.assertIsNone(router.active_surface_name)
+
+    def test_structured_reader_lines_splits_generic_ui_prose_but_preserves_fire_groups_verbatim(self) -> None:
+        from elite_access.review_cursor import build_default_review_router
+
+        provider = UIProvider('.', host_check=lambda *a, **k: True)
+        router = build_default_review_router(lambda: provider)
+
+        # Fire Groups abbreviations must stay intact without sentence splitting.
+        provider._current_snapshot = provider._prev_announced = UIFocusSnapshot(
+            screen_kind='cockpit_panel',
+            root_class='CockpitInternalPanelApp',
+            screen_label='Internal Panel',
+            section_name='FireGroups',
+            section_label='Fire Groups',
+            popup_label=None,
+            control_name='fg0',
+            control_class='FireGroupRow',
+            texts=('Pulse Laser',),
+            reader_lines=('Not assigned: Comp. Scanner, D-Scanner', 'Group A, primary: Pulse Laser'),
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.active_surface_name, 'reader_lines')
+        self.assertEqual(router.move('vertical', 1).text, 'Not assigned: Comp. Scanner, D-Scanner')
+        self.assertEqual(router.move('vertical', 1).text, 'Group A, primary: Pulse Laser')
+
+        # generic_ui long prose in reader_lines splits sentences and appends only unseen description sentences.
+        long_prose = 'First sentence about this faction pledge rule. Second sentence explaining weekly merits bonus.'
+        provider._current_snapshot = provider._prev_announced = UIFocusSnapshot(
+            screen_kind='generic_ui',
+            root_class='PowerplayPledgeApp',
+            screen_label='Powerplay',
+            section_name=None,
+            section_label=None,
+            popup_label=None,
+            control_name='row0',
+            control_class='ListItem',
+            texts=('Overview',),
+            description='Second sentence explaining weekly merits bonus. Unique extra note.',
+            reader_lines=('Short header', long_prose),
+        )
+        self.assertEqual(router.sync(None), ReviewAxes(vertical=True, horizontal=False))
+        self.assertEqual(router.active_surface_name, 'reader_lines')
+        lines = [router.move('vertical', 1).text for _ in range(4)]
+        self.assertEqual(
+            lines,
+            [
+                'Short header',
+                'First sentence about this faction pledge rule.',
+                'Second sentence explaining weekly merits bonus.',
+                'Unique extra note.',
+            ],
+        )
+        # Clamped at end (no duplicate copy of second sentence).
+        self.assertEqual(router.move('vertical', 1).text, 'Unique extra note.')
+
+    def test_provider_current_reader_lines_clears_on_confirmed_absence(self) -> None:
+        provider = UIProvider('.', host_check=lambda *a, **k: True)
+        snap = UIFocusSnapshot(
+            screen_kind='cockpit_panel',
+            root_class='CockpitInternalPanelApp',
+            screen_label='Internal Panel',
+            section_name='FireGroups',
+            section_label='Fire Groups',
+            popup_label=None,
+            control_name='fg0',
+            control_class='FireGroupRow',
+            texts=('Pulse Laser',),
+            reader_lines=('Group A, primary: Pulse Laser',),
+        )
+        provider._current_snapshot = provider._prev_announced = snap
+        self.assertEqual(provider.current_reader_lines(), snap.reader_lines)
+
+        # Transient key press preserves reader_lines.
+        provider._clear_live_locked(keep_history=True)
+        self.assertEqual(provider.current_reader_lines(), snap.reader_lines)
+
+        # Confirmed cockpit UI absence clears reader_lines immediately.
+        provider._gui_focus = None
+        provider._cockpit_ui_absent_confirmed = True
+        self.assertIsNone(provider.current_reader_lines())
+
+        # Dashboard open also suspends reader_lines.
+        provider._cockpit_ui_absent_confirmed = False
+        provider._paused_for_dashboard = True
+        self.assertIsNone(provider.current_reader_lines())
+
 
 if __name__ == '__main__':
     unittest.main()

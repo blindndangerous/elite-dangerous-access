@@ -1,10 +1,18 @@
 """Shared 4-way ``Left Alt + Arrow`` review cursor for non-focusable UI surfaces.
 
-Keeps PR #65's ``LineReader`` intact for 1D text reading while allowing any
-screen (Details pop-ups, Outfitting/Market spec comparison grids, or custom 3D
-views) to plug into ``DashboardKeyGate`` and ``HotkeysMixin`` without modifying
-them. Unused axes return ``False`` so those arrows continue passing untouched
-to Elite Dangerous.
+Keeps PR #65's ``LineReader`` intact for 1D text reading while routing
+non-focusable surfaces through a 3-tier priority model without modifying
+``DashboardKeyGate`` or ``HotkeysMixin``:
+
+1. Primary registered surfaces (External Panel ``details_popup``, Galaxy Map
+   ``map_panel_text`` / ``galaxy_map_3d``, and specialized 2D comparison grids).
+2. Structured ``reader_lines`` fallback (Mission Board, Commodities Market,
+   Fire Groups, and ``generic_ui`` companion panes).
+3. Universal ``generic_text`` fallback for any active snapshot with a
+   ``description``, ``companion_texts``, or multi-line ``texts``.
+
+Unused axes return ``False`` so those arrows continue passing untouched to
+Elite Dangerous.
 """
 from __future__ import annotations
 
@@ -12,7 +20,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from .line_reader import LineReader
+from .line_reader import LineReader, split_lines
 
 ReviewAxis = Literal['vertical', 'horizontal']
 
@@ -62,7 +70,7 @@ class TextLineReviewSurface:
     def __init__(
         self,
         name: str,
-        text_getter: Callable[[Any], str | None],
+        text_getter: Callable[[Any], str | tuple[str, ...] | None],
         *,
         repeat: bool = False,
     ) -> None:
@@ -273,18 +281,31 @@ class GridReviewSurface:
 
 
 class ReviewCursorRouter:
-    """Routes ``Left Alt + Arrow`` steps to the highest-priority active surface."""
+    """Routes ``Left Alt + Arrow`` steps to the highest-priority active surface.
 
-    def __init__(self, surfaces: Iterable[ReviewSurface] = ()) -> None:
+    Primary surfaces always take precedence over ``fallback_surfaces``, so
+    screen-specific adapters (e.g. Galaxy Map or 2D Outfitting/Market grids)
+    registered with ``register(...)`` cleanly override generic 1D fallbacks.
+    """
+
+    def __init__(
+        self,
+        surfaces: Iterable[ReviewSurface] = (),
+        *,
+        fallback_surfaces: Iterable[ReviewSurface] = (),
+    ) -> None:
         self._surfaces: list[ReviewSurface] = []
+        self._fallback_surfaces: list[ReviewSurface] = []
         self._active_surface: ReviewSurface | None = None
         self._axes = ReviewAxes()
         for surface in surfaces:
-            self.register(surface)
+            self.register(surface, fallback=False)
+        for surface in fallback_surfaces:
+            self.register(surface, fallback=True)
 
     @property
     def surfaces(self) -> tuple[ReviewSurface, ...]:
-        return tuple(self._surfaces)
+        return tuple(self._surfaces) + tuple(self._fallback_surfaces)
 
     @property
     def active_surface_name(self) -> str | None:
@@ -294,23 +315,31 @@ class ReviewCursorRouter:
     def axes(self) -> ReviewAxes:
         return self._axes
 
-    def register(self, surface: ReviewSurface, *, priority: int | None = None) -> None:
+    def register(
+        self,
+        surface: ReviewSurface,
+        *,
+        priority: int | None = None,
+        fallback: bool = False,
+    ) -> None:
         """Register *surface*, replacing any existing surface with the same name."""
         if self._active_surface is not None and self._active_surface.name == surface.name:
             self._active_surface.reset()
             self._active_surface = None
             self._axes = ReviewAxes()
         self._surfaces = [s for s in self._surfaces if s.name != surface.name]
+        self._fallback_surfaces = [s for s in self._fallback_surfaces if s.name != surface.name]
+        target = self._fallback_surfaces if fallback else self._surfaces
         if priority is None:
-            self._surfaces.append(surface)
+            target.append(surface)
         else:
-            idx = max(0, min(priority, len(self._surfaces)))
-            self._surfaces.insert(idx, surface)
+            idx = max(0, min(priority, len(target)))
+            target.insert(idx, surface)
 
     def sync(self, context: Any) -> ReviewAxes:
         chosen: ReviewSurface | None = None
         chosen_axes = ReviewAxes()
-        for surface in self._surfaces:
+        for surface in (*self._surfaces, *self._fallback_surfaces):
             axes = surface.sync(context)
             if axes.any_active:
                 chosen = surface
@@ -338,23 +367,160 @@ class ReviewCursorRouter:
         return ReviewMoveResult(text=text, surface=active.name, axis=axis, step=step)
 
     def reset(self) -> None:
-        for surface in self._surfaces:
+        for surface in (*self._surfaces, *self._fallback_surfaces):
             surface.reset()
         self._active_surface = None
         self._axes = ReviewAxes()
 
 
-def build_default_review_router(provider_getter: Callable[[], Any]) -> ReviewCursorRouter:
-    """Create the default router with the PR #65 Details pop-up line reader."""
+def _norm_review_key(line: str) -> str:
+    return ' '.join(line.split()).casefold()
 
-    def _details_text(_ctx: Any) -> str | tuple[str, ...] | None:
+
+def _append_split_lines(raw_items: Iterable[Any], out: list[str], seen: set[str]) -> None:
+    for item in raw_items:
+        if not isinstance(item, str):
+            continue
+        for part in split_lines(item):
+            cleaned = part.strip()
+            if not cleaned:
+                continue
+            key = _norm_review_key(cleaned)
+            if key and key not in seen:
+                seen.add(key)
+                out.append(cleaned)
+
+
+def extract_snapshot_review_lines(snap: Any) -> tuple[str, ...] | None:
+    """Extract universal 1D review lines from an active ``UIFocusSnapshot``."""
+    if snap is None:
+        return None
+    if (
+        getattr(snap, 'is_editing', False)
+        or getattr(snap, 'is_text_input', False)
+        or getattr(snap, 'is_wait_state', False)
+        or getattr(snap, 'unlabelled', False)
+    ):
+        return None
+    if getattr(snap, 'root_class', None) == 'MapUIApp':
+        meta = getattr(snap, 'map_focus_meta', None)
+        zone = meta.get('zone') if isinstance(meta, dict) else None
+        if zone in ('map_canvas', 'top_search'):
+            return None
+
+    raw_comp = getattr(snap, 'companion_texts', ())
+    comp_items = raw_comp if isinstance(raw_comp, (tuple, list)) else ()
+    raw_desc = getattr(snap, 'description', None)
+
+    comp_lines: list[str] = []
+    seen: set[str] = set()
+    _append_split_lines(comp_items, comp_lines, seen)
+
+    desc_lines: list[str] = []
+    if isinstance(raw_desc, str) and raw_desc.strip():
+        _append_split_lines((raw_desc,), desc_lines, seen)
+
+    # Keep button labels out when a shared description exists so moving across sibling
+    # buttons preserves the player's reading position.
+    if desc_lines:
+        return tuple(comp_lines + desc_lines)
+
+    raw_texts = getattr(snap, 'texts', ())
+    text_items = raw_texts if isinstance(raw_texts, (tuple, list)) else ()
+    lines: list[str] = []
+    seen_all: set[str] = set()
+    _append_split_lines(text_items, lines, seen_all)
+    _append_split_lines(comp_items, lines, seen_all)
+    if comp_lines or len(lines) >= 2:
+        return tuple(lines)
+    return None
+
+
+def _extract_structured_reader_lines(provider: Any) -> str | tuple[str, ...] | None:
+    """Return structured ``snap.reader_lines``, splitting prose only on ``generic_ui``."""
+    if provider is None:
+        return None
+    snap_getter = getattr(provider, 'current_review_snapshot', None)
+    if not callable(snap_getter):
+        getter = getattr(provider, 'current_reader_lines', None)
+        return getter() if callable(getter) else None
+
+    snap = snap_getter()
+    if snap is None or getattr(snap, 'is_editing', False) or getattr(snap, 'is_text_input', False):
+        return None
+    raw_rl = getattr(snap, 'reader_lines', None)
+    if not raw_rl:
+        return None
+
+    if isinstance(raw_rl, str):
+        base_items = [raw_rl.strip()] if raw_rl.strip() else []
+    elif isinstance(raw_rl, (tuple, list)):
+        base_items = [s.strip() for s in raw_rl if isinstance(s, str) and s.strip()]
+    else:
+        base_items = []
+    if not base_items:
+        return None
+
+    out: list[str] = []
+    seen: set[str] = set()
+    norm_lines: list[str] = []
+    is_generic_ui = getattr(snap, 'screen_kind', None) == 'generic_ui'
+    for item in base_items:
+        parts = split_lines(item) if (is_generic_ui and ('\n' in item or len(item) >= 60)) else (item,)
+        for part in parts:
+            cleaned = part.strip()
+            if not cleaned:
+                continue
+            pk = _norm_review_key(cleaned)
+            if pk and pk not in seen:
+                seen.add(pk)
+                norm_lines.append(pk)
+                out.append(cleaned)
+
+    raw_desc = getattr(snap, 'description', None)
+    if isinstance(raw_desc, str) and raw_desc.strip():
+        for part in split_lines(raw_desc):
+            cleaned = part.strip()
+            if not cleaned:
+                continue
+            pk = _norm_review_key(cleaned)
+            if pk and pk not in seen and not any(pk in existing for existing in norm_lines):
+                seen.add(pk)
+                norm_lines.append(pk)
+                out.append(cleaned)
+
+    return tuple(out) or None
+
+
+def build_default_review_router(provider_getter: Callable[[], Any]) -> ReviewCursorRouter:
+    """Create the default 3-tier router: primary pop-ups, ``reader_lines``, and ``generic_text``."""
+
+    def _details_popup_text(_ctx: Any) -> str | tuple[str, ...] | None:
         provider = provider_getter()
         if provider is None:
             return None
-        getter = getattr(provider, 'current_reader_lines', None) or getattr(provider, 'current_details_text', None)
+        getter = getattr(provider, 'current_details_text', None)
         return getter() if callable(getter) else None
 
-    return ReviewCursorRouter((TextLineReviewSurface('details_popup', _details_text),))
+    def _reader_lines_text(_ctx: Any) -> str | tuple[str, ...] | None:
+        return _extract_structured_reader_lines(provider_getter())
+
+    def _generic_snapshot_text(_ctx: Any) -> str | tuple[str, ...] | None:
+        provider = provider_getter()
+        if provider is None:
+            return None
+        snap_getter = getattr(provider, 'current_review_snapshot', None)
+        if not callable(snap_getter):
+            return None
+        return extract_snapshot_review_lines(snap_getter())
+
+    return ReviewCursorRouter(
+        (TextLineReviewSurface('details_popup', _details_popup_text),),
+        fallback_surfaces=(
+            TextLineReviewSurface('reader_lines', _reader_lines_text),
+            TextLineReviewSurface('generic_text', _generic_snapshot_text),
+        ),
+    )
 
 
 REVIEW_HOTKEY_MAP: dict[str, tuple[ReviewAxis, int]] = {
