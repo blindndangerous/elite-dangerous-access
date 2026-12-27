@@ -346,13 +346,15 @@ KEYBOARD_PRESET_SPECS: tuple[PresetBindingSpec, ...] = (
         context='general',
         label_en='FSS Zoom Out (replaces Mouse 2)',
     ),
+    # Elite Dangerous FSS pitch buttons act opposite to their tag names:
+    # Decrease tilts the camera UP and Increase tilts the camera DOWN.
     PresetBindingSpec(
-        'ExplorationFSSCameraPitchIncreaseButton', 'Key_I', 'FSS 카메라 위로', 'I',
+        'ExplorationFSSCameraPitchDecreaseButton', 'Key_I', 'FSS 카메라 위로', 'I',
         context='general',
         label_en='FSS Camera Look Up',
     ),
     PresetBindingSpec(
-        'ExplorationFSSCameraPitchDecreaseButton', 'Key_K', 'FSS 카메라 아래로', 'K',
+        'ExplorationFSSCameraPitchIncreaseButton', 'Key_K', 'FSS 카메라 아래로', 'K',
         context='general',
         label_en='FSS Camera Look Down',
     ),
