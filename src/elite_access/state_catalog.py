@@ -570,8 +570,16 @@ class StateCatalog:
                 'navigation.remaining_jumps': rem if type(rem) is int and rem >= 0 else None,
             }
         elif event in {'FSDJump', 'CarrierJump'}:
-            from .system_overview import extract_system_overview_fields
+            from .system_overview import extract_system_overview_fields, resolve_arrival_star_class
             journal_context = 'ship'
+            p_sys = self._values.get('navigation.next_jump_system', {}).get('journal')
+            p_cls = self._values.get('navigation.next_jump_star_class', {}).get('journal')
+            pending_jump = (
+                (p_sys.value.strip(), p_cls.value.strip())
+                if (p_sys and p_cls and not p_sys.invalidated and not p_cls.invalidated
+                    and isinstance(p_sys.value, str) and isinstance(p_cls.value, str))
+                else None
+            )
             spos_raw = data.get('StarPos')
             updates = {'location.system': _text(data.get('StarSystem')),
                        'location.station': None, 'vehicle.docked': None,
@@ -580,6 +588,10 @@ class StateCatalog:
                        'location.system_population': None,
                        'navigation.next_jump_system': None, 'navigation.next_jump_star_class': None}
             updates.update(extract_system_overview_fields(data))
+            if updates.get('location.star_class') is None:
+                promoted = resolve_arrival_star_class(data, pending_jump)
+                if promoted:
+                    updates['location.star_class'] = promoted
             if is_finite_star_pos(spos_raw):
                 updates['location.star_pos'] = (float(spos_raw[0]), float(spos_raw[1]), float(spos_raw[2]))
         elif event == 'StartJump' and data.get('JumpType') == 'Hyperspace':

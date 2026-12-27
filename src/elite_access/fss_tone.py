@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from typing import Any
 
@@ -27,11 +28,16 @@ def synth_pip() -> bytes:
 
 class TunerTone:
     def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._closed = False
         self._sy: Any = None
+        self._ctx: Any = None
+        self._buffer: Any = None
+        self._source: Any = None
         self._playing: list[tuple[float, Any]] = []
         self.error: str | None = None
 
-    def _open(self) -> None:
+    def _open_locked(self) -> None:
         self._sy, self._ctx = acquire_synthizer_context()
         self._buffer = self._source = None
         try:
@@ -39,42 +45,56 @@ class TunerTone:
             self._source = self._sy.ScalarPannedSource(self._ctx, panning_scalar=0.0)
             self._source.gain.value = PIP_GAIN
         except Exception:
-            self.close()
+            self._close_locked(mark_closed=False)
             raise
 
     def play(self, tuner: float) -> None:
-        if self.error is not None:
-            return
-        try:
-            if self._sy is None:
-                self._open()
-            self._release(time.monotonic())
-            pip = self._sy.BufferGenerator(self._ctx)
-            self._playing.append((time.monotonic() + PIP_SECONDS * 2 + 0.15, pip))
-            pip.buffer.value = self._buffer
-            pip.pitch_bend.value = pitch_bend(tuner)
-            self._source.add_generator(pip)
-        except Exception as error:
-            self.error = type(error).__name__
+        with self._lock:
+            if self._closed or self.error is not None:
+                return
+            try:
+                if self._sy is None:
+                    self._open_locked()
+                self._release_locked(time.monotonic())
+                pip = self._sy.BufferGenerator(self._ctx)
+                self._playing.append((time.monotonic() + PIP_SECONDS * 2 + 0.15, pip))
+                pip.buffer.value = self._buffer
+                pip.pitch_bend.value = pitch_bend(tuner)
+                self._source.add_generator(pip)
+            except Exception as error:
+                self.error = type(error).__name__
 
-    def _release(self, now: float) -> None:
+    def _release_locked(self, now: float) -> None:
         while self._playing and now >= self._playing[0][0]:
             _until, pip = self._playing.pop(0)
             try:
-                self._source.remove_generator(pip)
+                if self._source is not None:
+                    self._source.remove_generator(pip)
             except Exception:
                 pass
-            pip.dec_ref()
+            try:
+                pip.dec_ref()
+            except Exception:
+                pass
 
-    def close(self) -> None:
+    def _close_locked(self, *, mark_closed: bool) -> None:
+        if mark_closed:
+            self._closed = True
         if self._sy is None:
             return
-        self._release(math.inf)
+        self._release_locked(math.inf)
         for obj in (self._source, self._buffer):
             if obj is not None:
                 try:
                     obj.dec_ref()
                 except Exception:
                     pass
+        self._source = None
+        self._buffer = None
+        self._ctx = None
         self._sy = None
         release_synthizer_context()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked(mark_closed=True)

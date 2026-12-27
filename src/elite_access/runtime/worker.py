@@ -228,6 +228,7 @@ class ProductWorker(
         self._ship_computer_samples: queue.SimpleQueue = queue.SimpleQueue()
         self._orbital_samples: queue.SimpleQueue = queue.SimpleQueue()
         self._fss_speech: queue.SimpleQueue = queue.SimpleQueue()
+        self._fss_lock = threading.RLock()
         self._docking_samples: queue.SimpleQueue = queue.SimpleQueue()
         self._combat_survival_samples: queue.SimpleQueue = queue.SimpleQueue()
         self._collision_samples: queue.SimpleQueue = queue.SimpleQueue()

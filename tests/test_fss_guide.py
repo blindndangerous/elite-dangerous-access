@@ -770,5 +770,147 @@ class OutOfViewTests(unittest.TestCase):
                 self.assertEqual(run(1.0, 3.0), [wide])
 
 
+class FssThreadSafetyTests(unittest.TestCase):
+    """Issue #263: thread-safe TunerTone close guard and FssSyncMixin callback/reset serialization."""
+
+    def test_tuner_tone_play_after_close_never_reacquires_synthizer(self):
+        from elite_access import fss_tone
+
+        acquires = [0]
+        releases = [0]
+
+        class _FakeProp:
+            def __init__(self):
+                self.value = None
+
+        class _FakeObj:
+            def __init__(self):
+                self.gain = _FakeProp()
+                self.buffer = _FakeProp()
+                self.pitch_bend = _FakeProp()
+                self.refs = 1
+
+            def add_generator(self, _g):
+                pass
+
+            def remove_generator(self, _g):
+                pass
+
+            def dec_ref(self):
+                self.refs -= 1
+
+        fake_sy = SimpleNamespace(
+            Buffer=SimpleNamespace(from_encoded_data=lambda _b: _FakeObj()),
+            ScalarPannedSource=lambda _ctx, panning_scalar=0.0: _FakeObj(),
+            BufferGenerator=lambda _ctx: _FakeObj(),
+        )
+
+        def _acq():
+            acquires[0] += 1
+            return fake_sy, object()
+
+        def _rel():
+            releases[0] += 1
+
+        with mock.patch.object(fss_tone, 'acquire_synthizer_context', _acq), \
+                mock.patch.object(fss_tone, 'release_synthizer_context', _rel):
+            tone = fss_tone.TunerTone()
+            tone.play(0.5)
+            self.assertEqual(acquires[0], 1)
+            tone.close()
+            self.assertEqual(releases[0], 1)
+            # Playing again after close must be a strict no-op and never re-acquire Synthizer
+            tone.play(0.8)
+            self.assertEqual(acquires[0], 1)
+            self.assertEqual(releases[0], 1)
+
+            # Closing before ever playing must also block subsequent play()
+            tone2 = fss_tone.TunerTone()
+            tone2.close()
+            tone2.play(0.3)
+            self.assertEqual(acquires[0], 1)
+
+    def test_concurrent_on_fss_sample_with_sync_exit_and_close_raises_no_race_errors(self):
+        from elite_access.ui import UIProvider
+
+        class _FakeBeacon:
+            def set_enabled(self, _v):
+                pass
+
+            def update_context(self, **_kw):
+                pass
+
+            def update_compass(self, _c):
+                pass
+
+            def close(self):
+                pass
+
+        class _FakeTone:
+            def play(self, _v):
+                pass
+
+            def close(self):
+                pass
+
+        class _StubProvider(UIProvider):
+            def __init__(self):
+                self.calls: list[tuple[bool, object]] = []
+
+            def set_fss_monitoring(self, enabled: bool, *, callback=None) -> None:
+                self.calls.append((enabled, callback))
+
+        class _Host(fss_sync.FssSyncMixin):
+            def __init__(self):
+                self.provider = _StubProvider()
+                self._fss_speech = queue.SimpleQueue()
+                self._fss_lock = threading.RLock()
+                self.engine = None
+                self.controller = None
+
+            def _drain_queue(self, q):
+                while q is not None and not q.empty():
+                    try:
+                        q.get_nowait()
+                    except Exception:
+                        break
+
+            def record(self, *_a):
+                pass
+
+        host = _Host()
+        host._fss_guide = FssGuide(beacon=_FakeBeacon(), tone=_FakeTone())
+        host._fss_active = True
+        errors: list[Exception] = []
+        stop_ev = threading.Event()
+        sample = snap(view(10.0, 0.0), {1: view(20.0, 0.0).forward}, 0.47)
+
+        def _reader_loop():
+            for _ in range(120):
+                if stop_ev.is_set():
+                    break
+                try:
+                    host._on_fss_sample(sample, None)
+                except Exception as exc:
+                    errors.append(exc)
+
+        t = threading.Thread(target=_reader_loop)
+        t.start()
+        for idx in range(60):
+            gf = 0 if (idx % 2 == 0) else 9
+            try:
+                host._sync_fss(gui_focus=gf, in_game=True, dash_open=False, foreground=True)
+            except Exception as exc:
+                errors.append(exc)
+        host._close_fss()
+        stop_ev.set()
+        t.join(timeout=2.0)
+
+        self.assertEqual(errors, [])
+        self.assertIsNone(host._fss_guide)
+        self.assertFalse(host._fss_active)
+        self.assertTrue(any(en is False and cb is None for en, cb in host.provider.calls))
+
+
 if __name__ == '__main__':
     unittest.main()

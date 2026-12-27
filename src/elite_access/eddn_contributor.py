@@ -171,6 +171,7 @@ class EddnContributor:
         self._dedup_set: set[str] = set()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._retired_threads: list[threading.Thread] = []
         self._in_flight = 0
         self._idle_cond = threading.Condition(self._lock)
         self._closed = False
@@ -207,6 +208,10 @@ class EddnContributor:
             if self._closed:
                 self._enabled = False
                 return False
+            if new_val == self._enabled and (
+                not new_val or (self._thread is not None and self._thread.is_alive())
+            ):
+                return new_val
             self._enabled = new_val
             if new_val:
                 seed_dir = (
@@ -505,6 +510,7 @@ class EddnContributor:
         old_queue = self._queue
         thread = self._thread
         self._thread = None
+        self._retired_threads = [t for t in self._retired_threads if t.is_alive()]
         self._drain_queue_locked(old_queue)
         old_stop.set()
         try:
@@ -512,6 +518,8 @@ class EddnContributor:
         except queue.Full:
             pass
         if rotate:
+            if thread is not None and thread.is_alive():
+                self._retired_threads.append(thread)
             self._stop = threading.Event()
             self._queue = queue.Queue(maxsize=_MAX_QUEUE_SIZE)
         return thread
@@ -636,5 +644,16 @@ class EddnContributor:
             self._closed = True
             self._enabled = False
             thread = self._stop_current_thread_locked(rotate=False)
-        if thread is not None and thread.is_alive() and threading.current_thread() is not thread:
-            thread.join(timeout=timeout_s)
+            threads = [t for t in self._retired_threads if t.is_alive()]
+            self._retired_threads.clear()
+            if thread is not None and thread.is_alive():
+                threads.append(thread)
+        cur = threading.current_thread()
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        for t in threads:
+            if t is cur or not t.is_alive():
+                continue
+            rem = deadline - time.monotonic()
+            if rem <= 0.0:
+                break
+            t.join(timeout=rem)
