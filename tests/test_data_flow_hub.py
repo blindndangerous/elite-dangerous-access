@@ -2403,6 +2403,7 @@ class NativeMiningDataReaderTests(unittest.TestCase):
             (RefineryView(installed=True, capacity=6), ResourceIgnoreListView(ignored_resources=('gold',))),
             (None, None),
             (None, None),
+            (None, None),
         ]
 
         class _StubMining:
@@ -2421,6 +2422,8 @@ class NativeMiningDataReaderTests(unittest.TestCase):
         hub.mining_reader = _StubMining()
         hub._etds_subsystems = ('dummy',)
         game = {'pid': 1, 'creation': 1, 'build_id': 'acfbf3b2e497bb93390756dbb8c8e763982a22b14e790574a0f249bb1cbb18fd'}
+        ship_a = SimpleNamespace(ship_entity_addr=0x210000A0000)
+        ship_b = SimpleNamespace(ship_entity_addr=0x210000B0000)
 
         # 1. Unobserved first poll -> refinery & ignore_list stay None (not fabricated)
         snap1 = hub.read_snapshot(_MinSess(), game, status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=0, flags2=0))
@@ -2429,20 +2432,35 @@ class NativeMiningDataReaderTests(unittest.TestCase):
         self.assertIsNone(snap1.refinery)
         self.assertIsNone(snap1.ignore_list)
 
-        # 2. Observed in main ship -> populated
-        snap2 = hub.read_snapshot(_MinSess(), game, status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=(1 << 24), flags2=0))
+        # 2. Observed in main ship A -> populated
+        snap2 = hub.read_snapshot(
+            _MinSess(), game, ship_snapshot=ship_a,
+            status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=(1 << 24), flags2=0),
+        )
         assert snap2 is not None
         self.assertIsNotNone(snap2.refinery)
         self.assertTrue(snap2.refinery.installed)
         self.assertEqual(snap2.ignore_list.ignored_resources, ('gold',))
 
-        # 3. Transient single miss while still in main ship -> retains previous observed value
-        snap3 = hub.read_snapshot(_MinSess(), game, status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=(1 << 24), flags2=0))
+        # 3. Transient single miss while still in same ship A -> retains previous observed value
+        snap3 = hub.read_snapshot(
+            _MinSess(), game, ship_snapshot=ship_a,
+            status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=(1 << 24), flags2=0),
+        )
         assert snap3 is not None
         self.assertIsNotNone(snap3.refinery)
         self.assertEqual(snap3.ignore_list.ignored_resources, ('gold',))
 
-        # 4. Disembarked / out of main ship (flags=0) -> clears stale ship mining state to None
+        # 4. Ship swap (ship A -> ship B, still InMainShip) with transient refinery miss -> clears stale refinery
+        snap_swap = hub.read_snapshot(
+            _MinSess(), game, ship_snapshot=ship_b,
+            status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=(1 << 24), flags2=0),
+        )
+        assert snap_swap is not None
+        self.assertIsNone(snap_swap.refinery)
+        self.assertEqual(snap_swap.ignore_list.ignored_resources, ('gold',))
+
+        # 5. Disembarked / out of main ship (flags=0) -> clears stale ship mining state to None
         snap4 = hub.read_snapshot(_MinSess(), game, status_snapshot=SimpleNamespace(is_transient_zero_frame=False, flags=0, flags2=0))
         assert snap4 is not None
         self.assertIsNone(snap4.refinery)

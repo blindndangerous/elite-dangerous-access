@@ -769,6 +769,8 @@ class TestMiningMonitorCore(unittest.TestCase):
         self.assertIn('Alt + K', _SHORTCUT_HELP_EN)
 
     def test_runtime_ship_computer_depletion_dedup_and_cached_ship_snap_replay_guard(self):
+        import time
+
         i18n.set_language('ko')
         host = _FakeMiningHost()
         r1 = _make_rock((8, 1), fwd_m=200.0, is_prospected=False)
@@ -794,22 +796,93 @@ class TestMiningMonitorCore(unittest.TestCase):
         self.assertEqual(len(host.delivered), 1)
         self.assertIn('소행성 고갈', host.delivered[0].text)
 
-        # Cached ShipStateSnapshot carrying old new_log_entries must NOT falsely deplete r2
+        # Cached ShipStateSnapshot carrying old new_log_entries with advancing time.monotonic()
+        # captured_mono (20 Hz ShipStateHub merges) must NEVER cascade depletion onto nearby r2!
         r2p = _make_rock((9, 1), fwd_m=260.0, is_prospected=True, content_level='High', materials=(AsteroidMaterialView(1, 'Platinum', 40.0),))
         cached_sc = ShipComputerView(new_log_entries=('Asteroid is depleted',), log_last_index=42)
+        base_mono = time.monotonic()
         host._uni_snap = _make_uni((r1p, r2p), gen=3)
-        host._ship_snap = _make_ship(prospected_ids=((8, 1), (9, 1)), ship_computer=cached_sc, captured_mono=12.0)
+        host._ship_snap = _make_ship(prospected_ids=((8, 1), (9, 1)), ship_computer=cached_sc, captured_mono=base_mono)
         host._poll_mining_monitor()
-        # First observation with log_last_index=42 would consume once if active; simulate stale replay:
-        host._reset_mining_monitor_state()
-        host._uni_snap = _make_uni((r2,), gen=4)
-        host._ship_snap = _make_ship(captured_mono=0.0, ship_computer=cached_sc)
-        host._poll_mining_monitor()  # observes key (0.0, 42, ('Asteroid is depleted',))
-        host._uni_snap = _make_uni((r2p,), gen=5)
-        host._ship_snap = _make_ship(prospected_ids=((9, 1),), captured_mono=0.0, ship_computer=cached_sc)
-        host._poll_mining_monitor()
+        self.assertIn((8, 1), host._mining_depleted_ids())
         self.assertNotIn((9, 1), host._mining_depleted_ids())
         self.assertEqual(host._active_mining_hold_id(), (9, 1))
+
+        # Simulate 20 Hz ShipStateHub merges advancing captured_mono while copying log_last_index=42 forward
+        # AND co-occurring ShipComputer handoff + HUD 0% signals across two nearby prospected rocks.
+        from pathlib import Path
+        from elite_access.ui import UIProvider
+
+        class _HudProv(UIProvider):
+            def __init__(self) -> None:
+                super().__init__(Path('C:/synthetic'), host_check=lambda *_a, **_kw: None)
+                self._hud_snap = None
+
+            def drain_universe_events(self):
+                return []
+
+            def latest_radar_snapshot(self, max_age_s: float = 2.5):
+                return None
+
+            def latest_hud_snapshot(self, max_age_s: float = 2.5):
+                return self._hud_snap
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang):
+                i18n.set_language(lang)
+                now_t = [time.monotonic()]
+                h2 = _FakeMiningHost()
+                h2.provider = _HudProv()
+                h2.mining_monitor = MiningMonitor(clock=lambda: now_t[0])
+                a1 = _make_rock((10, 1), fwd_m=190.0, is_prospected=False)
+                a2 = _make_rock((11, 1), fwd_m=260.0, is_prospected=False)
+                h2._uni_snap = _make_uni((a1, a2), gen=1)
+                h2._ship_snap = _make_ship(captured_mono=now_t[0])
+                h2._df_snap = _make_df()
+                h2._poll_mining_monitor()
+
+                # Prospect both nearby rocks (<650 m): active hold is on a2 (most recently prospected).
+                a1p = _make_rock((10, 1), fwd_m=190.0, is_prospected=True, content_level='High', materials=(AsteroidMaterialView(1, 'Platinum', 35.0),))
+                a2p = _make_rock((11, 1), fwd_m=260.0, is_prospected=True, content_level='High', materials=(AsteroidMaterialView(2, 'Osmium', 25.0),))
+                now_t[0] += 0.5
+                h2._uni_snap = _make_uni((a1p, a2p), gen=2)
+                h2._ship_snap = _make_ship(prospected_ids=((10, 1), (11, 1)), captured_mono=now_t[0])
+                h2._poll_mining_monitor()
+                self.assertEqual(h2._active_mining_hold_id(), (11, 1))
+
+                # Seed HUD remaining > 0 so HUD 0% edge can fire on depletion.
+                h2.provider._hud_snap = SimpleNamespace(target_name='Minerals Remaining 15.00%')
+                now_t[0] += 0.2
+                h2._ship_snap = _make_ship(prospected_ids=((10, 1), (11, 1)), captured_mono=now_t[0])
+                h2._poll_mining_monitor()
+                h2.delivered.clear()
+
+                # Deplete ONLY a2: rock.is_depleted=True + ShipStateHub ship_computer + HUD 0% all fire!
+                a2_dep = _make_rock(
+                    (11, 1), fwd_m=260.0, is_prospected=True, is_depleted=True,
+                    content_level='High', materials=(AsteroidMaterialView(2, 'Osmium', 25.0),),
+                )
+                sc_dep = ShipComputerView(new_log_entries=('Asteroid Depleted',), log_last_index=99)
+                now_t[0] += 0.1
+                h2._uni_snap = _make_uni((a1p, a2_dep), gen=3)
+                h2._ship_snap = _make_ship(prospected_ids=((10, 1), (11, 1)), ship_computer=sc_dep, captured_mono=now_t[0])
+                h2.provider._hud_snap = SimpleNamespace(target_name='Minerals Remaining 0.00%')
+                h2._poll_mining_monitor()
+
+                # Same-tick ShipComputerMonitor handoff arrives right after _poll_mining_monitor()
+                self.assertTrue(h2._consume_ship_computer_mining_depletion(['Asteroid Depleted']))
+
+                # Subsequent 20 Hz ShipStateHub merges advance captured_mono with same log_last_index=99
+                for _ in range(5):
+                    now_t[0] += 0.05
+                    h2._ship_snap = _make_ship(prospected_ids=((10, 1), (11, 1)), ship_computer=sc_dep, captured_mono=now_t[0])
+                    h2._poll_mining_monitor()
+
+                # ONLY a2 is depleted; nearby healthy prospected rock a1 MUST stay undepleted!
+                self.assertEqual(h2._mining_depleted_ids(), frozenset({(11, 1)}))
+                self.assertEqual(h2.mining_monitor.depleted_count(), 1)
+                self.assertNotIn((10, 1), h2._mining_depleted_ids())
+                self.assertEqual(len(h2.delivered), 1)
 
     def test_pr249_followup_scoop_suppression_prefers_live_provider_ring_state(self):
         host = _FakeMiningHost()
@@ -881,6 +954,203 @@ class TestMiningMonitorCore(unittest.TestCase):
                 host._handle_mining_sonar_hotkey()
                 self.assertIn(exp_n, host.delivered[-1].text)
                 sonar.close()
+
+    def test_reprospected_and_already_depleted_prospector_edge_cases_ko_en(self):
+        for lang, exp_already_dep, exp_prosp in (
+            ('ko', '이미 고갈된 소행성', '탐사 완료'),
+            ('en', 'Already depleted asteroid', 'Prospected'),
+        ):
+            with self.subTest(lang=lang):
+                i18n.set_language(lang)
+                now_t = [500.0]
+
+                # 1. Visited rock stays excluded from MiningSonar after prospector limpet expires,
+                #    AND re-attaching a fresh prospector on a seeded/visited non-depleted rock
+                #    re-announces and re-engages active_mining_hold instead of staying silent.
+                host = _FakeMiningHost()
+                host.mining_monitor = MiningMonitor(clock=lambda: now_t[0])
+                host._mining_sonar_enabled = True
+                r_seeded = _make_rock(
+                    (12, 1), fwd_m=191.0, is_prospected=True,
+                    content_level='High',
+                    materials=(AsteroidMaterialView(1, 'Coltan', 27.6), AsteroidMaterialView(2, 'Lepidolite', 17.1)),
+                )
+                r_other = _make_rock((13, 1), fwd_m=420.0, is_prospected=False)
+                host._uni_snap = _make_uni((r_seeded, r_other), gen=1)
+                host._ship_snap = _make_ship(prospected_ids=((12, 1),), captured_mono=now_t[0])
+                host._df_snap = _make_df()
+                host._poll_mining_monitor()
+                self.assertEqual(host.delivered, [])  # silently seeded
+
+                # Prospector on (12, 1) expires/gets replaced -> drops out of prospected_ids,
+                # yet visited_ids keeps (12, 1) excluded from MiningSonar!
+                now_t[0] += 1.0
+                r_unprosp = _make_rock((12, 1), fwd_m=191.0, is_prospected=False)
+                host._uni_snap = _make_uni((r_unprosp, r_other), gen=2)
+                host._ship_snap = _make_ship(prospected_ids=(), captured_mono=now_t[0])
+                host._poll_mining_monitor()
+                self.assertIn((12, 1), host._mining_sonar_excluded_ids())
+
+                # Player manually re-prospects non-depleted (12, 1) -> announces & engages hold!
+                now_t[0] += 1.0
+                host._uni_snap = _make_uni((r_seeded, r_other), gen=3)
+                host._ship_snap = _make_ship(prospected_ids=((12, 1),), captured_mono=now_t[0])
+                host._poll_mining_monitor()
+                self.assertEqual(host._active_mining_hold_id(), (12, 1))
+                self.assertEqual(len(host.delivered), 1)
+                self.assertIn(exp_prosp, host.delivered[0].text)
+
+                # 2. Journal ProspectedAsteroid with Remaining: 0.0 (already-depleted rock from earlier session)
+                #    arrives BEFORE memory refresh -> never holds aim, marks depleted, announces clearly!
+                host2 = _FakeMiningHost()
+                host2.mining_monitor = MiningMonitor(clock=lambda: now_t[0])
+                host2._mining_sonar_enabled = True
+                now_t[0] += 10.0
+                host2._uni_snap = _make_uni((r_unprosp, r_other), gen=1)
+                host2._ship_snap = _make_ship(prospected_ids=(), captured_mono=now_t[0])
+                host2._df_snap = _make_df()
+                host2._poll_mining_monitor()  # seed empty ring
+
+                now_t[0] += 1.0
+                j_payload = {
+                    'event': 'ProspectedAsteroid',
+                    'Content_Localised': 'Material Content: High',
+                    'Materials': [
+                        {'Name': 'Coltan', 'Proportion': 27.6},
+                        {'Name': 'Lepidolite', 'Proportion': 17.1},
+                    ],
+                    'Remaining': 0.0,
+                }
+                self.assertTrue(host2._note_journal_prospected_depleted(j_payload))
+                self.assertEqual(host2.delivered, [])  # waits for memory to show prospected rock
+
+                now_t[0] += 0.5
+                host2._uni_snap = _make_uni((r_seeded, r_other), gen=2)
+                host2._ship_snap = _make_ship(prospected_ids=((12, 1),), captured_mono=now_t[0])
+                host2._poll_mining_monitor()
+                self.assertIsNone(host2._active_mining_hold_id())
+                self.assertIn((12, 1), host2._mining_depleted_ids())
+                self.assertNotIn((13, 1), host2._mining_depleted_ids())
+                self.assertEqual(len(host2.delivered), 1)
+                self.assertIn(exp_already_dep, host2.delivered[0].text)
+
+                # 3. Journal ProspectedAsteroid Remaining: 0.0 arrives AFTER memory refresh -> releases hold!
+                host3 = _FakeMiningHost()
+                host3.mining_monitor = MiningMonitor(clock=lambda: now_t[0])
+                host3._mining_sonar_enabled = True
+                now_t[0] += 10.0
+                host3._uni_snap = _make_uni((r_unprosp, r_other), gen=1)
+                host3._ship_snap = _make_ship(prospected_ids=(), captured_mono=now_t[0])
+                host3._df_snap = _make_df()
+                host3._poll_mining_monitor()
+
+                now_t[0] += 1.0
+                host3._uni_snap = _make_uni((r_seeded, r_other), gen=2)
+                host3._ship_snap = _make_ship(prospected_ids=((12, 1),), captured_mono=now_t[0])
+                host3._poll_mining_monitor()
+                self.assertEqual(host3._active_mining_hold_id(), (12, 1))
+                host3.delivered.clear()
+
+                now_t[0] += 0.5
+                self.assertTrue(host3._note_journal_prospected_depleted(j_payload))
+                self.assertIsNone(host3._active_mining_hold_id())
+                self.assertIn((12, 1), host3._mining_depleted_ids())
+                self.assertEqual(len(host3.delivered), 1)
+                self.assertIn(exp_already_dep, host3.delivered[0].text)
+
+    def test_code_qa_round1_fixes_localized_journal_keys_long_laser_hold_and_transient_mining_none(self):
+        for lang, exp_already_dep, exp_prosp in (
+            ('ko', '이미 고갈된 소행성', '탐사 완료'),
+            ('en', 'Already depleted asteroid', 'Prospected'),
+        ):
+            with self.subTest(lang=lang):
+                i18n.set_language(lang)
+                now_t = [800.0]
+
+                # 1. Canonical Journal Name beats localized Name_Localised (e.g., LTD / Void Opals / non-EN)
+                host = _FakeMiningHost()
+                host.mining_monitor = MiningMonitor(clock=lambda: now_t[0])
+                host._mining_sonar_enabled = True
+                r_ltd_u = _make_rock((30, 1), fwd_m=220.0, is_prospected=False)
+                host._uni_snap = _make_uni((r_ltd_u,), gen=1)
+                host._ship_snap = _make_ship(prospected_ids=(), captured_mono=now_t[0])
+                host._df_snap = _make_df()
+                host._poll_mining_monitor()
+
+                now_t[0] += 1.0
+                j_ltd = {
+                    'event': 'ProspectedAsteroid',
+                    'Materials': [
+                        {'Name': 'LowTemperatureDiamond', 'Name_Localised': 'Low Temperature Diamonds', 'Proportion': 22.0},
+                        {'Name': 'Opal', 'Name_Localised': 'Void Opals', 'Proportion': 15.0},
+                    ],
+                    'Remaining': 0.0,
+                }
+                self.assertTrue(host._note_journal_prospected_depleted(j_ltd))
+
+                now_t[0] += 0.5
+                r_ltd_p = _make_rock(
+                    (30, 1), fwd_m=220.0, is_prospected=True, content_level='High',
+                    materials=(
+                        AsteroidMaterialView(1, 'lowtemperaturediamond', 22.0),
+                        AsteroidMaterialView(2, 'opal', 15.0),
+                    ),
+                )
+                host._uni_snap = _make_uni((r_ltd_p,), gen=2)
+                host._ship_snap = _make_ship(prospected_ids=((30, 1),), captured_mono=now_t[0])
+                host._poll_mining_monitor()
+                self.assertIsNone(host._active_mining_hold_id())
+                self.assertIn((30, 1), host._mining_depleted_ids())
+                self.assertEqual(len(host.delivered), 1)
+                self.assertIn(exp_already_dep, host.delivered[0].text)
+
+                # 2. Long-range 2000 m Mining Lance holds aim on a rock at 1100 m (> 600 m)
+                #    AND transient ship_snap=None does NOT reset _prev_prospected_set to re-announce!
+                host_lr = _FakeMiningHost()
+                host_lr.mining_monitor = MiningMonitor(clock=lambda: now_t[0])
+                host_lr._mining_sonar_enabled = True
+                host_lr.engine.loadout_modules = lambda: [
+                    {'Slot': 'SmallHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Small_Advanced', 'On': True},
+                ]
+                now_t[0] += 10.0
+                r_far_u = _make_rock((40, 1), fwd_m=1140.0, radius_m=40.0, is_prospected=False)  # surf=1100 m
+                host_lr._uni_snap = _make_uni((r_far_u,), gen=1)
+                host_lr._ship_snap = _make_ship(prospected_ids=(), captured_mono=now_t[0])
+                host_lr._df_snap = _make_df()
+                host_lr._poll_mining_monitor()
+
+                now_t[0] += 1.0
+                r_far_p = _make_rock(
+                    (40, 1), fwd_m=1140.0, radius_m=40.0, is_prospected=True, content_level='High',
+                    materials=(AsteroidMaterialView(1, 'Platinum', 35.0),),
+                )
+                host_lr._uni_snap = _make_uni((r_far_p,), gen=2)
+                host_lr._ship_snap = _make_ship(prospected_ids=((40, 1),), captured_mono=now_t[0])
+                host_lr._poll_mining_monitor()
+                self.assertEqual(host_lr._active_mining_hold_id(), (40, 1))
+                self.assertEqual(len(host_lr.delivered), 1)
+                self.assertIn(exp_prosp, host_lr.delivered[0].text)
+                host_lr.delivered.clear()
+
+                # Transient ship_snap=None tick -> recovery MUST NOT re-announce (40, 1)
+                now_t[0] += 0.5
+                host_lr._ship_snap = None
+                host_lr._poll_mining_monitor()
+                now_t[0] += 0.5
+                host_lr._ship_snap = _make_ship(prospected_ids=((40, 1),), captured_mono=now_t[0])
+                host_lr._poll_mining_monitor()
+                self.assertEqual(host_lr._active_mining_hold_id(), (40, 1))
+                self.assertEqual(host_lr.delivered, [])
+
+                # Departing beyond 2100 m (2000 m + 100 m) releases long-range hold cleanly
+                now_t[0] += 1.0
+                r_beyond = _make_rock(
+                    (40, 1), fwd_m=2250.0, radius_m=40.0, is_prospected=True, content_level='High',
+                    materials=(AsteroidMaterialView(1, 'Platinum', 35.0),),
+                )
+                host_lr._uni_snap = _make_uni((r_beyond,), gen=3)
+                host_lr._poll_mining_monitor()
+                self.assertIsNone(host_lr._active_mining_hold_id())
 
 
 if __name__ == '__main__':

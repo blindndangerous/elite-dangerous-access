@@ -2,7 +2,7 @@
 
 > **Language / 언어:** English (default) | [한국어 (KNOWN-ISSUES-kr.md)](KNOWN-ISSUES-kr.md)  
 > **Related Docs:** [README](../README.md) | [Roadmap](ROADMAP.md) | [Player Tutorial](../tutorial.md)  
-> **Last Updated:** 2026-12-17 (KST)
+> **Last Updated:** 2026-12-27 (KST)
 
 This page lists what is not supported yet, what happens right after an Elite Dangerous game update, and practical workarounds while playing.
 
@@ -20,7 +20,7 @@ This page lists what is not supported yet, what happens right after an Elite Dan
    - Manual docking guidance (`Left Alt + L`) helps line up with your **landing pad** once docking is granted (both inside stations and on exterior outposts or surface pads), but does not yet guide flying through an enclosed station's exterior mail slot.
    - **What to do:** Keep an **Advanced Docking Computer** and **Supercruise Assist** equipped for enclosed station runs.
 4. **Gameplay Activities Still on the Roadmap:**
-   - **Surface mapping (`DSS`)**, **SRV surface driving**, **asteroid mining & refining**, **GalNet news**, and **Powerplay 2.0** screens are planned on the [Roadmap](ROADMAP.md) and are not playable yet. For the `FSS`, the mod guides you from the discovery scan to every signal; see "Finding Every Body in a System" in the [Player Tutorial](../tutorial.md). Tuning and aiming guidance works only on game build 4.5.0.2. On other builds you still hear the discovery scan's counts, each identified body and its signals. So far it has been used with the keyboard in two systems, to find asteroid clusters, icy bodies and signal sources, so other body types are less tested. Small bodies can be missing from the scanner's list until you zoom in near them; the mod says how many are missing. There is no guidance for the `DSS` yet.
+   - **Surface mapping (`DSS`)**, **SRV surface driving**, **deep-core, subsurface & abrasion mining**, **GalNet news**, and **Powerplay 2.0** screens are planned on the [Roadmap](ROADMAP.md) and are not playable yet. **Laser mining & refining** in planetary rings and asteroid belts (`Left Alt + U`, `Left Alt + N`, `Left Alt + K`) are playable on game build 4.5.0.2 (other builds fall back to Journal/status announcements). For the `FSS`, the mod guides you from the discovery scan to every signal; see "Finding Every Body in a System" in the [Player Tutorial](../tutorial.md). Tuning and aiming guidance works only on game build 4.5.0.2. On other builds you still hear the discovery scan's counts, each identified body and its signals. So far it has been used with the keyboard in two systems, to find asteroid clusters, icy bodies and signal sources, so other body types are less tested. Small bodies can be missing from the scanner's list until you zoom in near them; the mod says how many are missing. There is no guidance for the `DSS` yet.
 5. **Space Combat Refinement In Progress:**
    - Manual audio aiming is playable and verified in single-target combat, while large multi-ship live-galaxy engagements, subsystem targeting workflows, and rarer tactical edge cases are still being refined.
 6. **Open-Terrain Planetary Landings:**

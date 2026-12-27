@@ -1,15 +1,12 @@
 """3D HRTF audio asteroid guidance sonar for Laser Mining (reusing planetary flight cues).
 
 Reuses the planetary surface flight audio vocabulary on the shared Synthizer WASAPI context:
-- Primary unprospected asteroid aiming on ``Source3D`` (``PannerStrategy.HRTF``):
-  330 Hz soft pure sine wave (``synth_soft_sine_tone``) with near-center angle enhancement,
-  elevation pitch bend (above -> higher, below -> lower), and rear-hemisphere pulse
-  (``REAR_PULSE_PERIOD_S`` / ``REAR_PITCH_SCALE``). Entering the forward aim cone
-  (``<= 11.0 deg``, exit hysteresis ``> 15.0 deg``) plays ``synth_level_chime`` once and
-  fades the 330 Hz guide tone to silence; entering optimal laser-mining surface range
-  (``180..450 m``, exit ``< 150 m`` or ``> 500 m``) plays ``synth_terrain_ready_chime`` once.
-- Up to 3 nearby forward-cone unprospected rocks (``<= 2500 m``): low-gain 3D HRTF periodic
-  pings (``synth_proximity_caution_tick``, 1.10..2.40 s cadence).
+- Primary unprospected asteroid aiming on ``Source3D`` (``PannerStrategy.HRTF``): 330 Hz soft
+  sine wave with near-center angle enhancement, elevation pitch bend, and rear-hemisphere pulse.
+  Entering the forward aim cone (``<= 11.0 deg``, exit ``> 15.0 deg``) plays ``synth_level_chime``
+  and fades the tone; entering optimal laser-mining range (computed from equipped mining laser
+  range and asteroid bounding-sphere radius) plays ``synth_terrain_ready_chime`` once.
+- Up to 3 nearby forward-cone unprospected rocks (``<= 2500 m``): low-gain 3D HRTF pings.
 """
 from __future__ import annotations
 
@@ -28,9 +25,11 @@ from .horizon_beacon import (
     synth_terrain_ready_chime,
 )
 from .mining_sonar_math import (
+    ACTIVE_MINING_HOLD_MAX_RANGE_M,
     AIM_CHIME_GAIN,
     AIM_CONE_ENTER_DEG,
     AIM_CONE_EXIT_DEG,
+    DEFAULT_MINING_LASER_RANGE_M,
     MAX_SECONDARY_RANGE_M,
     MAX_SECONDARY_ROCKS,
     MAX_SONAR_RANGE_M,
@@ -53,10 +52,12 @@ from .mining_sonar_math import (
     ProjectedAsteroid,
     compute_asteroid_aim_pan,
     compute_asteroid_aim_pitch,
+    compute_optimal_mining_bounds_m,
     compute_secondary_ping_params,
     is_aimed_at_asteroid,
     is_in_optimal_mining_range,
     project_ring_asteroids,
+    resolve_mining_laser_range_m,
     select_sonar_targets,
 )
 from .proximity_beacon import synth_proximity_caution_tick
@@ -72,38 +73,17 @@ from .spatial_beacon import (
 _UNSET = object()
 
 __all__ = [
-    'AIM_CHIME_GAIN',
-    'AIM_CONE_ENTER_DEG',
-    'AIM_CONE_EXIT_DEG',
-    'MAX_SECONDARY_RANGE_M',
-    'MAX_SECONDARY_ROCKS',
-    'MAX_SONAR_RANGE_M',
-    'MiningSonarEngine',
-    'MiningSonarSelection',
-    'OPTIMAL_RANGE_MAX_ENTER_M',
-    'OPTIMAL_RANGE_MAX_EXIT_M',
-    'OPTIMAL_RANGE_MIN_ENTER_M',
-    'OPTIMAL_RANGE_MIN_EXIT_M',
-    'PRIMARY_TONE_MAX_GAIN',
-    'ProjectedAsteroid',
-    'RANGE_CHIME_COOLDOWN_S',
-    'RANGE_CHIME_GAIN',
-    'SECONDARY_CONE_DEG',
-    'SECONDARY_PING_MAX_GAIN',
-    'SECONDARY_PING_MAX_PERIOD_S',
-    'SECONDARY_PING_MIN_GAIN',
-    'SECONDARY_PING_MIN_PERIOD_S',
-    'STALE_TIMEOUT_NS',
-    'STICKY_SWITCH_MARGIN_M',
-    'STICKY_SWITCH_RATIO',
-    'SynthizerMiningSonarBackend',
-    'compute_asteroid_aim_pan',
-    'compute_asteroid_aim_pitch',
-    'compute_secondary_ping_params',
-    'is_aimed_at_asteroid',
-    'is_in_optimal_mining_range',
-    'project_ring_asteroids',
-    'select_sonar_targets',
+    'AIM_CHIME_GAIN', 'AIM_CONE_ENTER_DEG', 'AIM_CONE_EXIT_DEG', 'DEFAULT_MINING_LASER_RANGE_M',
+    'MAX_SECONDARY_RANGE_M', 'MAX_SECONDARY_ROCKS', 'MAX_SONAR_RANGE_M', 'MiningSonarEngine',
+    'MiningSonarSelection', 'OPTIMAL_RANGE_MAX_ENTER_M', 'OPTIMAL_RANGE_MAX_EXIT_M',
+    'OPTIMAL_RANGE_MIN_ENTER_M', 'OPTIMAL_RANGE_MIN_EXIT_M', 'PRIMARY_TONE_MAX_GAIN',
+    'ProjectedAsteroid', 'RANGE_CHIME_COOLDOWN_S', 'RANGE_CHIME_GAIN', 'SECONDARY_CONE_DEG',
+    'SECONDARY_PING_MAX_GAIN', 'SECONDARY_PING_MAX_PERIOD_S', 'SECONDARY_PING_MIN_GAIN',
+    'SECONDARY_PING_MIN_PERIOD_S', 'STALE_TIMEOUT_NS', 'STICKY_SWITCH_MARGIN_M',
+    'STICKY_SWITCH_RATIO', 'SynthizerMiningSonarBackend', 'compute_asteroid_aim_pan',
+    'compute_asteroid_aim_pitch', 'compute_optimal_mining_bounds_m', 'compute_secondary_ping_params',
+    'is_aimed_at_asteroid', 'is_in_optimal_mining_range', 'project_ring_asteroids',
+    'resolve_mining_laser_range_m', 'select_sonar_targets',
 ]
 
 
@@ -295,6 +275,7 @@ class MiningSonarEngine:
         self._gui_focus: int | None = 0
         self._dashboard_open = False
         self._foreground = True
+        self._laser_range_m: float = DEFAULT_MINING_LASER_RANGE_M
 
         self._asteroids: tuple[RingAsteroidView, ...] = ()
         self._ref_frame: ReferenceFrame | None = None
@@ -412,6 +393,7 @@ class MiningSonarEngine:
             ref_frame=self._ref_frame,
             excluded_persist_ids=self._excluded_ids,
             active_mining_persist_id=self._active_mining_id,
+            hold_max_range_m=max(ACTIVE_MINING_HOLD_MAX_RANGE_M, self._laser_range_m + 100.0),
         )
         sel = select_sonar_targets(projected, sticky_persist_id=self._sticky_primary_id)
         prev_pid = self._sticky_primary_id
@@ -438,7 +420,12 @@ class MiningSonarEngine:
                 self._pending_aim_chime = True
             self._has_been_off_axis = False
 
-        now_range = is_in_optimal_mining_range(primary.surface_m, was_in_range=self._in_optimal_range)
+        now_range = is_in_optimal_mining_range(
+            primary.surface_m,
+            was_in_range=self._in_optimal_range,
+            radius_m=primary.radius_m,
+            laser_range_m=self._laser_range_m,
+        )
         if now_range and not self._in_optimal_range:
             self._in_optimal_range = True
             if self._context_allows_locked() and (now_mono - self._last_range_chime_mono) >= RANGE_CHIME_COOLDOWN_S:
@@ -504,9 +491,11 @@ class MiningSonarEngine:
         gui_focus: Any = _UNSET,
         dashboard_open: bool | None = None,
         foreground: bool | None = None,
+        laser_range_m: float | None = None,
     ) -> None:
         with self._cond:
             prev_ring = self._in_ring
+            laser_changed = False
             if in_ring is not None:
                 self._in_ring = bool(in_ring)
             if arbiter_allows is not None:
@@ -529,6 +518,17 @@ class MiningSonarEngine:
                 self._dashboard_open = bool(dashboard_open)
             if foreground is not None:
                 self._foreground = bool(foreground)
+            if (
+                laser_range_m is not None
+                and not isinstance(laser_range_m, bool)
+                and isinstance(laser_range_m, (int, float))
+                and math.isfinite(float(laser_range_m))
+                and float(laser_range_m) >= 200.0
+            ):
+                new_lr = float(laser_range_m)
+                if abs(new_lr - self._laser_range_m) >= 1.0:
+                    self._laser_range_m = new_lr
+                    laser_changed = True
 
             if (prev_ring and not self._in_ring) or self._docked or self._landed or self._supercruise:
                 self._asteroids = ()
@@ -538,6 +538,8 @@ class MiningSonarEngine:
             elif not self._context_allows_locked():
                 self._pending_aim_chime = False
                 self._pending_range_chime = False
+            elif laser_changed and self._in_ring and self._asteroids:
+                self._recompute_selection_locked(now_mono=self._clock())
             self._cond.notify_all()
 
     def update_asteroids(
@@ -764,6 +766,7 @@ class MiningSonarEngine:
                 'primary_in_front': bool(p.in_front) if p is not None else None,
                 'is_aimed': self._is_aimed,
                 'in_optimal_range': self._in_optimal_range,
+                'laser_range_m': round(self._laser_range_m, 1),
                 'active_mining_hold': bool(p is not None and p.is_active_mining),
                 'secondary_count': len(self._selection.secondary),
                 'aim_chime_count': self._aim_chime_count,

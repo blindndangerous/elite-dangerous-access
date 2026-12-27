@@ -15,7 +15,12 @@ from ..enhanced_beacon import (
     ship_angular_speed_deg_s,
 )
 from ..i18n import pick
-from ..scoop_target_filter import ScoopTargetFilter, fresh_scoop_reference, is_scoop_reading
+from ..scoop_target_filter import (
+    ScoopTargetFilter,
+    filter_collector_limpet_collision,
+    fresh_scoop_reference,
+    is_scoop_reading,
+)
 from ..ui import UIProvider
 
 SCANNER_PICTURE_S = 2.5
@@ -313,7 +318,7 @@ class EnhancedBeaconSyncMixin:
                 return cached
             return {
                 'in_game': False, 'fsd_jump': False, 'docked': False, 'supercruise': False,
-                'glide': False, 'overheating': False, 'scooping': False, 'interdicted': False,
+                'glide': False, 'overheating': False, 'scooping': False, 'cargo_scoop': False, 'interdicted': False,
                 'docking_computer': False, 'supercruise_assist': False, 'gui_focus': 0,
                 'dash_open': False, 'is_fg': True, 'system_name': None, 'body_name': None,
                 'dest_name': None, 'near_planet': False, 'approach_bid': None, 'dest_bid': None,
@@ -367,6 +372,7 @@ class EnhancedBeaconSyncMixin:
             'glide': glide_now,
             'overheating': overheating_now,
             'scooping': scooping_now,
+            'cargo_scoop': _val('controls.cargo_scoop') is True,
             'interdicted': interdicted_now,
             'docking_computer': bool(getattr(self, '_docking_computer_active', False)),
             'supercruise_assist': sca_now,
@@ -559,6 +565,13 @@ class EnhancedBeaconSyncMixin:
                     scoop_filter = self._scoop_filter_beacon = ScoopTargetFilter()
                 if scoop_filter is not None:
                     col_snap = scoop_filter.apply(col_snap, scoop_ref, now_m)
+                if col_snap is not None and getattr(col_snap, 'proximity_state', 0):
+                    uni_fn = getattr(self, '_latest_universe_snapshot', None)
+                    col_snap = filter_collector_limpet_collision(
+                        col_snap, scoop_open=bool(ctx.get('cargo_scoop')), ship_snap=ship_snap,
+                        universe_snap=(uni_fn() if callable(uni_fn) else None),
+                        fallback_speed_text=spd_txt, now_mono=now_m,
+                    )
             active_detour_kind = getattr(router, 'detour_kind', None)
             is_normal_obstacle_detour = (not supercruise_now and active_detour_kind == 'normal_obstacle')
             sensor_missing = (col_snap is None) if is_normal_obstacle_detour else (rad_snap is None)

@@ -747,6 +747,7 @@ class ShipTelemetryReaderMixin:
             _entity_matches=_entity_matches,
             read_slab_size=self._read_slab_size,
             comp_slot_cache=self._comp_slot_cache,
+            specs=specs,
         )
 
         active_components: tuple[str, ...] = ()

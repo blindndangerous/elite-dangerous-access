@@ -473,6 +473,10 @@ class PollLoopMixin:
                         reset_enh = getattr(self, '_reset_enhanced_beacon_state', None)
                         if callable(reset_enh):
                             reset_enh(clear_seamless=emergency_star_drop, keep_jump_arrival=False)
+                    elif ev_kind == 'ProspectedAsteroid':
+                        note_jdep = getattr(self, '_note_journal_prospected_depleted', None)
+                        if callable(note_jdep):
+                            note_jdep(ev_payload)
                     elif ev_kind == 'ApproachBody':
                         self._near_body_for_escape = True
                         self._star_neighborhood_active = False

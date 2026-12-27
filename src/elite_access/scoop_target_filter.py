@@ -11,7 +11,7 @@ import math
 import re
 from typing import Any
 
-from .flight_monitor import parse_normal_space_distance_km
+from .flight_monitor import parse_normal_space_distance_km, parse_normal_space_speed_ms
 
 # Proximity readings carry no position. On recorded passes they began 25 to 113 m from the canister.
 PROXIMITY_ONLY_MAX_M = 120.0
@@ -29,7 +29,17 @@ REFERENCE_MAX_AGE_S = 1.5
 # The cockpit's alarm can come or go a little before the sensor's reading does.
 ALARM_AHEAD_OF_SENSOR_S = 1.0
 _ALARM_TEXT = re.compile(r'(?:prox(?:imity)?|impact|warning|alert|danger|[\s:!.\-])+', re.IGNORECASE)
+_PROX_ONLY_TEXT = re.compile(r'(?:prox(?:imity)?|warning|alert|danger|[\s:>!.\-])+', re.IGNORECASE)
 _ALARM_TEXT_FIELDS = ('alarm_text', 'flight_alarm_text', 'generic_message', 'middle_notification', 'right_notification')
+# Collector limpets delivering to the cargo hatch or trailing underneath the hull in formation
+# trip proximity-only alarms while hovering or cruising safely between asteroids.
+COLLECTOR_LIMPET_HOVER_MAX_SPEED_MPS = 15.0
+COLLECTOR_LIMPET_MAX_SPEED_MPS = COLLECTOR_LIMPET_HOVER_MAX_SPEED_MPS
+COLLECTOR_LIMPET_CRUISE_MAX_SPEED_MPS = 160.0
+COLLECTOR_LIMPET_HOVER_MIN_SURFACE_M = 10.0
+COLLECTOR_LIMPET_CRUISE_MIN_SURFACE_M = 60.0
+COLLECTOR_LIMPET_MIN_ASTEROID_SURFACE_M = COLLECTOR_LIMPET_CRUISE_MIN_SURFACE_M
+COLLECTOR_CONTEXT_MAX_AGE_S = 6.0
 
 
 def fresh_scoop_reference(stored: tuple[Any, float] | None, now: float) -> Any:
@@ -172,3 +182,202 @@ class ScoopAlarmFilter:
         if len(other_logged) != len(logged):
             changes['new_log_entries'] = other_logged
         return dataclasses.replace(alarms, **changes)
+
+
+def _is_proximity_only_alarm(text: Any) -> bool:
+    """Whether a cockpit text is purely a proximity warning (never impact or status logs)."""
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped or re.search('impact', stripped, re.IGNORECASE):
+        return False
+    return bool(re.search(r'\bprox(?:imity)?\b', stripped, re.IGNORECASE) and _PROX_ONLY_TEXT.fullmatch(stripped))
+
+
+def _has_impact_alarm(alarms: Any) -> bool:
+    """Whether a ship computer snapshot carries any IMPACT warning in fields or logs."""
+    for field in _ALARM_TEXT_FIELDS:
+        val = getattr(alarms, field, None)
+        if isinstance(val, str) and 'impact' in val.casefold():
+            return True
+    for entry in getattr(alarms, 'new_log_entries', None) or ():
+        if isinstance(entry, str) and 'impact' in entry.casefold():
+            return True
+    return False
+
+
+def _finite_speed_mps(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    val = float(value)
+    return abs(val) if math.isfinite(val) else None
+
+
+def _extract_collector_context(
+    ship_snap: Any,
+    universe_snap: Any,
+    *,
+    fallback_speed_text: str | None = None,
+    now_mono: float | None = None,
+) -> tuple[int, float | None, bool | None, float | None]:
+    """Return ``(active_collectors, speed_mps, in_planetary_ring, nearest_surface_m)``."""
+    active_collectors = 0
+    ship_speed: float | None = None
+    if ship_snap is not None:
+        ship_ts = float(getattr(ship_snap, 'captured_mono', 0.0) or 0.0)
+        ship_fresh = now_mono is None or ship_ts <= 0.0 or (now_mono - ship_ts) <= COLLECTOR_CONTEXT_MAX_AGE_S
+        if ship_fresh:
+            mining = getattr(ship_snap, 'mining', None)
+            raw_active = getattr(mining, 'active_collectors', 0) if mining is not None else 0
+            if isinstance(raw_active, int) and not isinstance(raw_active, bool):
+                active_collectors = max(0, raw_active)
+            # Prefer EngineSystem local speed over ShipPhysicsView orbital-frame velocity when available
+            # (when parked in a belt cluster, engine.speed_m_s is 0.0 while physics can report belt orbital speed).
+            engine = getattr(ship_snap, 'engine', None)
+            eng_speed = _finite_speed_mps(getattr(engine, 'speed_m_s', None)) if engine is not None else None
+            ship_speed = eng_speed if eng_speed is not None else _finite_speed_mps(getattr(ship_snap, 'best_speed_m_s', None))
+
+    hud_speed: float | None = None
+    if isinstance(fallback_speed_text, str) and fallback_speed_text.strip():
+        hud_speed = _finite_speed_mps(parse_normal_space_speed_ms(fallback_speed_text.replace(',', '').strip()))
+    if ship_speed is not None and hud_speed is not None:
+        # Use the higher of native physics and live HUD speed so sudden acceleration never stays suppressed.
+        speed_mps: float | None = max(ship_speed, hud_speed)
+    else:
+        speed_mps = ship_speed if ship_speed is not None else hud_speed
+
+    in_ring: bool | None = None
+    nearest_surface_m: float | None = None
+    if universe_snap is not None:
+        uni_ts = float(
+            getattr(universe_snap, 'local_captured_mono', 0.0)
+            or getattr(universe_snap, 'captured_mono', 0.0)
+            or 0.0
+        )
+        uni_fresh = now_mono is None or uni_ts <= 0.0 or (now_mono - uni_ts) <= COLLECTOR_CONTEXT_MAX_AGE_S
+        loc = getattr(universe_snap, 'local', None) if uni_fresh else None
+        if loc is not None:
+            in_ring = bool(getattr(loc, 'in_planetary_ring', False))
+            raw_surf = getattr(loc, 'nearest_surface_m', None)
+            if not isinstance(raw_surf, bool) and isinstance(raw_surf, (int, float)) and math.isfinite(float(raw_surf)):
+                nearest_surface_m = float(raw_surf)
+
+    return active_collectors, speed_mps, in_ring, nearest_surface_m
+
+
+def is_collector_limpet_proximity(
+    collision_snap: Any,
+    *,
+    scoop_open: bool,
+    active_collectors: int,
+    speed_mps: float | None,
+    in_planetary_ring: bool | None,
+    nearest_asteroid_surface_m: float | None,
+) -> bool:
+    """Whether a proximity-only reading is explained by active collector limpets near the hull."""
+    if collision_snap is None or not _is_proximity_only(collision_snap):
+        return False
+    if isinstance(active_collectors, bool) or not isinstance(active_collectors, int) or active_collectors <= 0:
+        return False
+    spd = _finite_speed_mps(speed_mps)
+    if spd is None:
+        return False
+    if in_planetary_ring is None:
+        return False
+    if in_planetary_ring:
+        if (
+            isinstance(nearest_asteroid_surface_m, bool)
+            or not isinstance(nearest_asteroid_surface_m, (int, float))
+            or not math.isfinite(float(nearest_asteroid_surface_m))
+        ):
+            return False
+        surf_m = float(nearest_asteroid_surface_m)
+        if spd <= COLLECTOR_LIMPET_HOVER_MAX_SPEED_MPS:
+            return surf_m >= COLLECTOR_LIMPET_HOVER_MIN_SURFACE_M
+        if spd <= COLLECTOR_LIMPET_CRUISE_MAX_SPEED_MPS:
+            return surf_m >= COLLECTOR_LIMPET_CRUISE_MIN_SURFACE_M
+        return False
+    return bool(scoop_open and spd <= COLLECTOR_LIMPET_HOVER_MAX_SPEED_MPS)
+
+
+def filter_collector_limpet_collision(
+    collision_snap: Any,
+    *,
+    scoop_open: bool,
+    ship_snap: Any,
+    universe_snap: Any,
+    fallback_speed_text: str | None = None,
+    now_mono: float | None = None,
+) -> Any:
+    """Clear proximity_state caused by collector limpet deliveries while hovering safely."""
+    if not dataclasses.is_dataclass(collision_snap) or not getattr(collision_snap, 'proximity_state', 0):
+        return collision_snap
+    active_collectors, speed_mps, in_ring, nearest_surface_m = _extract_collector_context(
+        ship_snap,
+        universe_snap,
+        fallback_speed_text=fallback_speed_text,
+        now_mono=now_mono,
+    )
+    if not is_collector_limpet_proximity(
+        collision_snap,
+        scoop_open=scoop_open,
+        active_collectors=active_collectors,
+        speed_mps=speed_mps,
+        in_planetary_ring=in_ring,
+        nearest_asteroid_surface_m=nearest_surface_m,
+    ):
+        return collision_snap
+    return dataclasses.replace(collision_snap, proximity_state=0)
+
+
+def has_proximity_only_alarm(alarms: Any) -> bool:
+    """Fast O(1) check whether a ship computer snapshot carries any pure proximity alert."""
+    if not dataclasses.is_dataclass(alarms) or _has_impact_alarm(alarms):
+        return False
+    if getattr(alarms, 'proximity_alarm_state', 0):
+        return True
+    if any(_is_proximity_only_alarm(getattr(alarms, f, None)) for f in _ALARM_TEXT_FIELDS):
+        return True
+    return any(_is_proximity_only_alarm(e) for e in (getattr(alarms, 'new_log_entries', None) or ()))
+
+
+def filter_collector_limpet_alarms(
+    alarms: Any,
+    collision_snap: Any,
+    *,
+    scoop_open: bool,
+    ship_snap: Any,
+    universe_snap: Any,
+    fallback_speed_text: str | None = None,
+    now_mono: float | None = None,
+) -> Any:
+    """Suppress pure cockpit proximity alerts caused by collector limpets while preserving IMPACT and logs."""
+    if not dataclasses.is_dataclass(alarms) or _has_impact_alarm(alarms):
+        return alarms
+    texts = [f for f in _ALARM_TEXT_FIELDS if _is_proximity_only_alarm(getattr(alarms, f, None))]
+    logged = getattr(alarms, 'new_log_entries', None) or ()
+    other_logged = tuple(e for e in logged if not _is_proximity_only_alarm(e))
+    has_prox_state = bool(getattr(alarms, 'proximity_alarm_state', 0))
+    if not (texts or has_prox_state or len(other_logged) != len(logged)):
+        return alarms
+    active_collectors, speed_mps, in_ring, nearest_surface_m = _extract_collector_context(
+        ship_snap,
+        universe_snap,
+        fallback_speed_text=fallback_speed_text,
+        now_mono=now_mono,
+    )
+    if not is_collector_limpet_proximity(
+        collision_snap,
+        scoop_open=scoop_open,
+        active_collectors=active_collectors,
+        speed_mps=speed_mps,
+        in_planetary_ring=in_ring,
+        nearest_asteroid_surface_m=nearest_surface_m,
+    ):
+        return alarms
+    changes: dict[str, Any] = dict.fromkeys(texts)
+    if has_prox_state:
+        changes['proximity_alarm_state'] = 0
+    if len(other_logged) != len(logged):
+        changes['new_log_entries'] = other_logged
+    return dataclasses.replace(alarms, **changes)

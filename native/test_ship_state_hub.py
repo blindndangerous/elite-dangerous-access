@@ -1645,6 +1645,49 @@ class TestShipStateHub(unittest.TestCase):
                 self.assertAlmostEqual(snap.heat.heat_percent, exp_pct, places=1)
                 self.assertEqual(snap.heat.overheating, exp_overheat)
 
+    def test_ship_mining_component_in_secondary_pool_bucket_40_resolved_and_cached(self) -> None:
+        build_4502 = 'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae'
+        sess = _SyntheticShipSession(build_id=build_4502)
+        specs = {sp.name: sp for sp in KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD[build_4502]}
+        smc_sp = specs['ShipMiningComponent']
+
+        # Bucket +0x30 holds an unrelated/full slab without player's ShipMiningComponent;
+        # bucket +0x40 holds the partial slab with player's ShipMiningComponent and 1 prospected ID.
+        slab_full = 0x21000100000
+        slab_partial = 0x21000200000
+        pid_arr_va = 0x21000300000
+        sess.put_module(smc_sp.pool_rva + smc_sp.slab_offset, struct.pack('<Q', slab_full))
+        sess.put_module(smc_sp.pool_rva + smc_sp.slab_offset + 0x10, struct.pack('<Q', slab_partial))
+
+        full_buf = bytearray(0x2000)
+        struct.pack_into('<Q', full_buf, 0x00, slab_full)
+        struct.pack_into('<Q', full_buf, 0x48, 0x2000)
+        sess.put_heap(slab_full, full_buf)
+
+        part_buf = bytearray(0x2000)
+        struct.pack_into('<Q', part_buf, 0x00, slab_partial)
+        struct.pack_into('<Q', part_buf, 0x48, 0x2000)
+        off = 0x80
+        struct.pack_into('<Q', part_buf, off, MOD_BASE + smc_sp.vtable_rva)
+        struct.pack_into('<Q', part_buf, off + 0x38, SHIP_ENTITY)
+        struct.pack_into('<Q', part_buf, off + 0x410, 2)
+        struct.pack_into('<Q', part_buf, off + 0x420, 1)
+        struct.pack_into('<Q', part_buf, off + 0x428, pid_arr_va)
+        sess.put_heap(slab_partial, part_buf)
+        sess.put_heap(pid_arr_va, struct.pack('<QII', 0x8885C9C30, 0x11, 0))
+
+        hub = ShipStateHub()
+        hub._player_ship_entity = SHIP_ENTITY
+        s1 = hub.read_snapshot(sess, sess.game, include_status=False, include_telemetry=True)
+        assert s1 is not None and s1.mining is not None
+        self.assertEqual(s1.mining.prospected_ids, ((0x8885C9C30, 0x11),))
+        self.assertEqual(hub._comp_slot_cache.get('ShipMiningComponent'), (slab_partial, off))
+
+        # Second tick hits O(1) cache in secondary bucket cleanly
+        s2 = hub.read_snapshot(sess, sess.game, include_status=False, include_telemetry=True)
+        assert s2 is not None and s2.mining is not None
+        self.assertEqual(s2.mining.prospected_ids, ((0x8885C9C30, 0x11),))
+
 
 if __name__ == '__main__':
     unittest.main()

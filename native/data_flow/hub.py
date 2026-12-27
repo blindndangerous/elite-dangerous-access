@@ -99,6 +99,7 @@ class DataFlowHub:
         self._prev_hull_bucket: int | None = None
         self._events: deque[DataFlowEvent] = deque(maxlen=128)
         self._zero_frame_drops: int = 0
+        self._last_ship_entity_addr: int = 0
 
     def invalidate(self) -> None:
         self.datastore.invalidate()
@@ -120,6 +121,7 @@ class DataFlowHub:
         self._prev_hull_bucket = None
         self._events.clear()
         self._zero_frame_drops = 0
+        self._last_ship_entity_addr = 0
 
     def _ensure_identity(self, session, game: dict[str, Any] | None) -> tuple[bool, str]:
         if session is None or getattr(session, 'closed', False) or getattr(session, 'connection_failed', False):
@@ -611,10 +613,20 @@ class DataFlowHub:
         )
 
         in_main_ship = bool(eff_status is not None and (getattr(eff_status, 'flags', 0) & (1 << 24)))
+        cur_ship_ent = ship_ent_addr if isinstance(ship_ent_addr, int) and ship_ent_addr > 0 else 0
+        ship_swapped = bool(
+            cur_ship_ent != 0
+            and self._last_ship_entity_addr != 0
+            and cur_ship_ent != self._last_ship_entity_addr
+        )
+        if cur_ship_ent != 0:
+            self._last_ship_entity_addr = cur_ship_ent
+        elif not in_main_ship:
+            self._last_ship_entity_addr = 0
         refinery = (
             native_refinery
             if native_refinery is not None
-            else (prev.refinery if (prev is not None and in_main_ship) else None)
+            else (prev.refinery if (prev is not None and in_main_ship and not ship_swapped) else None)
         )
         ignore_list = (
             native_ignore_list

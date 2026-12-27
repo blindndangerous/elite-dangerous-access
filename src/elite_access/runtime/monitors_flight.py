@@ -11,7 +11,13 @@ from ..horizon_beacon import HorizonAudioBeacon
 from ..i18n import pick
 from ..post_jump_avoidance import parse_heat_percent
 from ..proximity_beacon import ProximityAudioBeacon
-from ..scoop_target_filter import REFERENCE_MAX_AGE_S, ScoopAlarmFilter, fresh_scoop_reference
+from ..scoop_target_filter import (
+    REFERENCE_MAX_AGE_S,
+    ScoopAlarmFilter,
+    filter_collector_limpet_alarms,
+    fresh_scoop_reference,
+    has_proximity_only_alarm,
+)
 from ..ui import UIProvider
 from ..ui.fss_polling import FSS_GUI_FOCUS
 
@@ -31,6 +37,34 @@ class FlightMonitorsMixin:
             getattr(self, '_latest_collision_snap', None) if fresh else None,
             fresh_scoop_reference(getattr(self, '_latest_scoop_reference', None), now),
             now,
+        )
+
+    def _without_collector_limpet_alarms(self, snap, *, scoop_open: bool):
+        """Suppress pure proximity chatter from active collector limpets near the hull."""
+        if not has_proximity_only_alarm(snap):
+            return snap
+        now = time.monotonic()
+        col_snap = getattr(self, '_latest_collision_snap', None)
+        col_mono = float(getattr(self, '_latest_collision_snap_mono', 0.0) or 0.0)
+        if col_snap is not None and col_mono > 0.0 and (now - col_mono) > 2.5:
+            col_snap = None
+        get_ship = getattr(self, '_latest_ship_state_snapshot', None)
+        ship_snap = get_ship() if callable(get_ship) else None
+        if col_snap is None and ship_snap is not None:
+            ship_col = getattr(ship_snap, 'collision', None)
+            ship_mono = float(getattr(ship_snap, 'captured_mono', 0.0) or 0.0)
+            if ship_col is not None and (ship_mono <= 0.0 or (now - ship_mono) <= 2.5):
+                col_snap = ship_col
+        get_uni = getattr(self, '_latest_universe_snapshot', None)
+        uni_snap = get_uni() if callable(get_uni) else None
+        return filter_collector_limpet_alarms(
+            snap,
+            col_snap,
+            scoop_open=scoop_open,
+            ship_snap=ship_snap,
+            universe_snap=uni_snap,
+            fallback_speed_text=getattr(self, '_latest_hud_speed_text', None),
+            now_mono=now,
         )
 
     def _apply_ship_messages(self, snap) -> None:
@@ -103,6 +137,8 @@ class FlightMonitorsMixin:
                 snap = settle.apply(snap, time.monotonic())
             if scoop_open:
                 snap = self._without_canister_alarms(snap)
+            if not supercruise_now and not suppress_flight_alarms:
+                snap = self._without_collector_limpet_alarms(snap, scoop_open=scoop_open)
             self._last_generic_hud_message = getattr(snap, 'generic_message', None)
             p_state = getattr(snap, 'proximity_alarm_state', None)
             latest_prox_level = int(p_state) if isinstance(p_state, int) and p_state > 0 else 0
