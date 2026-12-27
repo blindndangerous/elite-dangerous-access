@@ -10,6 +10,7 @@ from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
 from native.scaleform.focus_format import _clean_text_token
 from native.scaleform.labels import _short_class_name
+from native.scaleform_constants import VT as _SF_VT
 from native.scaleform.models import UIReadAborted, UISessionCache
 
 
@@ -385,8 +386,8 @@ def _read_references_fast(
     return results
 
 
-_CONTAINER_VTABLE_RVA = 0x04e9d4c8
-_MOVIECLIP_BRIDGE_VTABLE_RVA = 0x04ea15c0
+_CONTAINER_VTABLE_RVA = _SF_VT['container']
+_MOVIECLIP_BRIDGE_VTABLE_RVA = _SF_VT['movieclip_bridge']
 _AS3_DISPLAY_INSTANCE_VTABLES = (0x04ec3fe0, 0x04ec3e78)
 
 

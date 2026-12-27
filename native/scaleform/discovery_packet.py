@@ -41,7 +41,8 @@ class DiscoveryPacket(HelpPacket):
     def class_name(self, item):
         t, s = item['traits'], item['as3']
         if t not in self.classes:
-            self.classes[t] = qualified_class_name(self.io.read, build_id=BUILD_ID, module_base=self.base,
+            _bid = getattr(getattr(self.io, 'session', None), 'build_id', None) or BUILD_ID
+            self.classes[t] = qualified_class_name(self.io.read, build_id=_bid, module_base=self.base,
                                                    traits=t, traits_owner_slot=s + 0x28)
         return self.classes[t]['qualified_name']
 
@@ -68,7 +69,8 @@ class DiscoveryPacket(HelpPacket):
             read_many_fn = _abortable_read_many
         else:
             read_many_fn = read_many if callable(read_many) else None
-        catalog = catalog_slots(io.read, build_id=BUILD_ID, instance=s,
+        _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
+        catalog = catalog_slots(io.read, build_id=_bid, instance=s,
             instance_owner_slot=item['owner_slot'], traits=traits, max_depth=depth,
             max_slots=1024, read_values=False, read_many=read_many_fn,
             **self._catalog_options(traits))

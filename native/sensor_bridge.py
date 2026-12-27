@@ -32,7 +32,7 @@ from typing import Any
 
 from elite_access.native_client import NativeReadError
 from native.packet_session import PacketAnchorChanged
-from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
+from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD, resolve_sensor_recipe_for_build
 from native.sensor_transforms import (
     _MAX_COMPONENT_SLOT,
     _MAX_LOCKED_ISOLATED_RETRIES,
@@ -289,7 +289,7 @@ def read_sensor_snapshot(
     """
     if session is None or not build_id or not _is_plausible_user_ptr(radar_obj_addr):
         return None
-    recipe = KNOWN_SENSOR_RECIPES_BY_BUILD.get(build_id)
+    recipe = resolve_sensor_recipe_for_build(build_id)
     if not recipe:
         return None
     if getattr(session, 'closed', False) or getattr(session, 'connection_failed', False):

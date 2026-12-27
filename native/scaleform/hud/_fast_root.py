@@ -19,8 +19,7 @@ from native.scaleform.memory import (
 )
 from native.scaleform.models import UIReadAborted, UISessionCache
 from native.scaleform.resources import _read_resource_chain_fast
-from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
-from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
+from native.scaleform_constants import BUILD_ID, BUTTON_GROUP_VTABLE_RVA, resolve_scaleform_profile
 
 
 def _batch_fields(
@@ -195,7 +194,9 @@ def validate_hud_roots_fast(
         return None
 
     try:
-        hdr = io.module_read(_SCHEDULER_REGISTRY_RVA + 0x30, 16)
+        _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
+        _reg_rva = (resolve_scaleform_profile(_bid) or resolve_scaleform_profile(BUILD_ID)).registry_rva
+        hdr = io.module_read(_reg_rva + 0x30, 16)
         g_count, g_array = struct.unpack('<2Q', hdr)
         if g_count != fast['group_count'] or g_array != fast['group_array']:
             cache.hud_roots_fast.pop(hud_key, None)

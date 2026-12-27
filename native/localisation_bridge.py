@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import struct
+
+from native.profile_resolvers import resolve_localisation_profile, snapshot_baseline
 from typing import Any
 
 from elite_access.native_client import NativeReadError
@@ -89,6 +91,7 @@ KNOWN_LOCALISATION_PROFILES_BY_BUILD: dict[str, LocalisationBuildProfile] = {
         ovl_slot1_rva=0x6F73F0,
     ),
 }
+_LOCALISATION_BASELINE = snapshot_baseline(KNOWN_LOCALISATION_PROFILES_BY_BUILD)
 
 
 @dataclass(frozen=True)
@@ -247,7 +250,12 @@ class NativeLocalisationBridge:
         build_id = getattr(session, 'build_id', None) or game.get('build_id')
         if not isinstance(build_id, str):
             return None
-        profile = KNOWN_LOCALISATION_PROFILES_BY_BUILD.get(build_id)
+        profile = resolve_localisation_profile(
+            build_id,
+            cls=LocalisationBuildProfile,
+            legacy_map=KNOWN_LOCALISATION_PROFILES_BY_BUILD,
+            baseline_map=_LOCALISATION_BASELINE,
+        )
         if profile is None:
             return None
         return build_id, profile

@@ -27,6 +27,8 @@ from __future__ import annotations
 import logging
 import math
 import struct
+
+from native.profile_resolvers import resolve_pool_specs, resolve_route_sentinel_offset, snapshot_baseline
 from typing import Any
 
 from elite_access.native_client import NativeReadError
@@ -52,6 +54,7 @@ KNOWN_ROUTE_POOLS_BY_BUILD: dict[str, tuple[CobraComponentPoolSpec, ...]] = {
         CobraComponentPoolSpec('PlayerRouteManager', 0x605BA70, vtable_rva=0x5350588),
     ),
 }
+_ROUTE_POOLS_BASELINE = snapshot_baseline(KNOWN_ROUTE_POOLS_BY_BUILD)
 
 # Verified directly from EliteDangerous64.exe .data StarClass string pointer table (indices 0..48).
 STAR_CLASS_BY_ENUM: tuple[str, ...] = (
@@ -71,13 +74,16 @@ ROUTE_SENTINEL_OFFSET_BY_BUILD: dict[str, int] = {
     'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63': 0x168,
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': 0x180,
 }
+_ROUTE_SENTINEL_BASELINE = snapshot_baseline(ROUTE_SENTINEL_OFFSET_BY_BUILD)
 
 
 def route_sentinel_offset(build_id: str | None) -> int | None:
     """Return the verified Slot-0 sentinel offset on ``PlayerRouteManager`` for ``build_id``."""
-    if not isinstance(build_id, str) or not build_id:
-        return None
-    off = ROUTE_SENTINEL_OFFSET_BY_BUILD.get(build_id)
+    off = resolve_route_sentinel_offset(
+        build_id,
+        legacy_map=ROUTE_SENTINEL_OFFSET_BY_BUILD,
+        baseline_map=_ROUTE_SENTINEL_BASELINE,
+    )
     if type(off) is not int or off < 0:
         return None
     return off
@@ -152,7 +158,11 @@ class NativeRouteReader:
             if sentinel_offsets_by_build is not None
             else ROUTE_SENTINEL_OFFSET_BY_BUILD
         )
-        self.pool_registry = CobraPoolRegistry(self._pools_by_build)
+        self.pool_registry = CobraPoolRegistry(
+            self._pools_by_build,
+            pool_group='route' if pools_by_build is None else None,
+        )
+        self._use_profile_sentinel = sentinel_offsets_by_build is None
         self._cache_key: tuple[int, int, int, int] | None = None
         self._cached_hops: tuple[RouteHop, ...] = ()
         self.last_reject_reason: str | None = None
@@ -167,6 +177,12 @@ class NativeRouteReader:
         self.reject_count = 0
 
     def _sentinel_offset_for(self, build_id: str) -> int | None:
+        if self._use_profile_sentinel:
+            return resolve_route_sentinel_offset(
+                build_id,
+                legacy_map=self._sentinel_offsets_by_build,
+                baseline_map=_ROUTE_SENTINEL_BASELINE,
+            )
         off = self._sentinel_offsets_by_build.get(build_id)
         if type(off) is not int or off < 0:
             return None
@@ -193,7 +209,11 @@ class NativeRouteReader:
         build_id: str,
     ) -> tuple[RouteHop, ...] | None:
         """Read all plotted route hops in an open collector packet."""
-        specs = self._pools_by_build.get(build_id)
+        specs = (
+            resolve_pool_specs(build_id, 'route', legacy_map=self._pools_by_build, baseline_map=_ROUTE_POOLS_BASELINE)
+            if self._pools_by_build is KNOWN_ROUTE_POOLS_BY_BUILD
+            else self._pools_by_build.get(build_id)
+        )
         if not specs:
             return None
         sentinel_off = self._sentinel_offset_for(build_id)

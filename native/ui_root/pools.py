@@ -7,6 +7,7 @@ from typing import Any
 from elite_access.native_client import NativeReadError
 from native.datastore_bridge import _is_plausible_user_ptr, _packet_invalidated, _read_chunked
 from native.packet_session import PacketAnchorChanged
+from native.profile_resolvers import resolve_pool_specs, snapshot_baseline
 from .views import CobraComponentPoolSpec, KNOWN_UI_COMPONENT_POOLS_BY_BUILD
 
 
@@ -22,10 +23,16 @@ class CobraPoolRegistry:
     def __init__(
         self,
         pools_by_build: dict[str, tuple[CobraComponentPoolSpec, ...]] | None = None,
+        *,
+        pool_group: str | None = None,
     ) -> None:
         self._pools_by_build = (
             pools_by_build if pools_by_build is not None else KNOWN_UI_COMPONENT_POOLS_BY_BUILD
         )
+        self._pool_group = pool_group if pool_group is not None else (
+            'ui_component' if pools_by_build is None else None
+        )
+        self._baseline_pools = snapshot_baseline(self._pools_by_build) if self._pool_group else None
         # name -> (slab_addr, offset, entity_matched_flag)
         self._slot_cache: dict[str, tuple[int, int, bool]] = {}
 
@@ -70,7 +77,15 @@ class CobraPoolRegistry:
         mb = getattr(session, 'module_base', None)
         if not isinstance(build_id, str) or not isinstance(mb, int) or mb <= 0:
             return {}
-        specs = self._pools_by_build.get(build_id)
+        if self._pool_group is not None:
+            specs = resolve_pool_specs(
+                build_id,
+                self._pool_group,
+                legacy_map=self._pools_by_build,
+                baseline_map=self._baseline_pools,
+            )
+        else:
+            specs = self._pools_by_build.get(build_id)
         if not specs:
             return {}
         if names is not None:

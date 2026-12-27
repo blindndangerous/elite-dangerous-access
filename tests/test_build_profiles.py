@@ -361,6 +361,79 @@ class BuildProfilesTests(unittest.TestCase):
             self.assertEqual(perm_fallback.game_version, '4.5.0.2')
             self.assertEqual(len(perm_cm.output), 1)
 
+    def test_json_only_new_build_activates_all_resolvers_and_fails_closed_when_tampered(self) -> None:
+        from native import build_profiles, build_support, profile_resolvers as pr
+        from native.data_flow import kinds, route_reader
+        from native.datastore_bridge import DataStoreBuildProfile, KNOWN_DATASTORE_PROFILES_BY_BUILD
+        from native.localisation_bridge import KNOWN_LOCALISATION_PROFILES_BY_BUILD, LocalisationBuildProfile
+        from native.radar_models import radar_visible_offset
+        from native.sensor_recipes import resolve_sensor_recipe_for_build
+        from native.ship_state import constants as ship_consts
+        from native.status_bridge import resolve_status_profile_for_build
+
+        json_only_bid = '2' * 64
+        base_profile = load_build_profile(BUILD_4502)
+        assert base_profile is not None
+        doc = base_profile.to_dict()
+        doc['build_id'] = json_only_bid
+        doc['game_version'] = '9.9.9.9'
+        doc['scalars']['radar_visible_offset'] = '0x2d0'
+        doc['struct_offsets']['radar_visible_offset'] = '0x2d0'
+        doc['struct_offsets']['route_sentinel_offset'] = '0x190'
+        doc['scalars']['mm_if_vt'] = '0x5659999'
+        doc['singletons']['RadarRenderSystem'] = '0x55abfff'
+        doc['content_sha256'] = compute_content_sha256(doc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            pfile = pdir / f'{json_only_bid}.json'
+            pfile.write_text(json.dumps(doc), encoding='utf-8')
+            with patch.object(build_profiles, 'BUNDLED_PROFILES_DIR', pdir):
+                clear_build_profile_cache()
+                try:
+                    self.assertEqual(pr.resolve_singleton_vtables(json_only_bid)['RadarRenderSystem'], 0x55ABFFF)
+                    self.assertEqual(radar_visible_offset(json_only_bid), 0x2D0)
+                    self.assertEqual(route_reader.route_sentinel_offset(json_only_bid), 0x190)
+                    self.assertEqual(ship_consts.resolve_mm_if_vt(json_only_bid), 0x5659999)
+                    self.assertIsNotNone(pr.resolve_collision_warning_pool(json_only_bid))
+                    self.assertIsNotNone(pr.resolve_ship_docking_pool(json_only_bid))
+                    self.assertIsNotNone(resolve_sensor_recipe_for_build(json_only_bid))
+                    self.assertIsNotNone(pr.resolve_datastore_profile(
+                        json_only_bid, cls=DataStoreBuildProfile, legacy_map=KNOWN_DATASTORE_PROFILES_BY_BUILD,
+                    ))
+                    self.assertIsNotNone(pr.resolve_localisation_profile(
+                        json_only_bid, cls=LocalisationBuildProfile, legacy_map=KNOWN_LOCALISATION_PROFILES_BY_BUILD,
+                    ))
+                    self.assertIsNotNone(resolve_status_profile_for_build(json_only_bid))
+                    for grp in ('route', 'mission', 'loadout', 'data_flow', 'ship_component', 'ui_component'):
+                        self.assertTrue(pr.resolve_pool_specs(json_only_bid, grp), grp)
+                    self.assertTrue(kinds.is_native_data_flow_build_supported(json_only_bid))
+                    feats = build_support.supported_features(json_only_bid)
+                    self.assertEqual(
+                        feats,
+                        frozenset({'radar', 'contacts', 'docking', 'collision', 'ship_readouts', 'live_data'}),
+                    )
+                    # Unknown build still fails closed completely
+                    self.assertEqual(build_support.supported_features('0' * 64), frozenset())
+                    self.assertFalse(kinds.is_native_data_flow_build_supported('0' * 64))
+
+                    # Tampering the JSON fails closed across all resolvers
+                    doc['scalars']['radar_visible_offset'] = '0x2e0'
+                    pfile.write_text(json.dumps(doc), encoding='utf-8')
+                    clear_build_profile_cache()
+                    with self.assertLogs('native.build_profiles', level='WARNING'):
+                        self.assertIsNone(radar_visible_offset(json_only_bid))
+                    self.assertEqual(build_support.supported_features(json_only_bid), frozenset())
+                finally:
+                    clear_build_profile_cache()
+
+    def test_patch_dict_override_still_takes_precedence_over_bundled_profile(self) -> None:
+        from native.radar_models import radar_visible_offset
+
+        with patch.dict(RADAR_VISIBLE_OFFSET_BY_BUILD, {BUILD_4502: 0x2A0}):
+            self.assertEqual(radar_visible_offset(BUILD_4502), 0x2A0)
+        self.assertEqual(radar_visible_offset(BUILD_4502), 0x2F0)
+
 
 if __name__ == '__main__':
     unittest.main()

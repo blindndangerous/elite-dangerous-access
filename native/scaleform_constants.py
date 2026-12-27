@@ -1,13 +1,17 @@
-"""Verified build-bound Scaleform AS3 vtable RVAs and structural constants.
+"""Verified build-bound Scaleform AS3 & UI scheduler profiles and constants.
 
-Single runtime source for Scaleform/AS3 constants previously scattered across
-Phase 1 probes. All RVAs are locked strictly to ``BUILD_ID`` in
-``native.as3_catalog``.
+Single runtime source for Scaleform/AS3 and UI scheduler constants across
+supported Elite Dangerous builds. Unknown builds fail closed via
+``resolve_scaleform_profile`` and ``is_scaleform_build_supported``.
 """
 from __future__ import annotations
 
-from native.as3_catalog import BUILD_ID
-from native.ui_scheduler_registry import REGISTRY_RVA
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Mapping
+
+BUILD_ID = 'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae'
+IMAGE_SIZE = 105_758_720
 
 VT = {
     'activity': 0x05615010,
@@ -77,20 +81,123 @@ VECTOR_STORAGE_VTABLE = 0x04eb0638
 INPUT_CALLBACK_INTERFACE_VTABLE = 0x05694cc0
 INPUT_CALLBACK_REGISTRY_VTABLE = 0x056947c8
 
+AS3_TRAITS_VTABLE = 0x04eaa590
+DISPLAY_AS3_VTABLES = (0x04ec3fe0, 0x04ec3e78)
+
+REGISTRY_RVA = 0x05FC60B0
+REGISTRY_LOCKS_REQUEST = (REGISTRY_RVA + 0x60, 8)
+DESCRIPTOR_RVA = 0x0610D070
+DESCRIPTOR_VTABLE_RVA = 0x056BD1C0
+CALLBACK_RVA = 0x047A5850
+COMPONENT_VTABLES = {0: 0x056C1DD0, 8: 0x056C1E00, 0x58: 0x056C1F00}
+
+
+@dataclass(frozen=True, slots=True)
+class ScaleformBuildProfile:
+    """Immutable per-build Scaleform, AS3, and UI scheduler offset table."""
+
+    build_id: str
+    image_size: int
+    vt: Mapping[str, int]
+    focus_domain_vt: Mapping[str, int]
+    vt_class: int
+    vt_global: int
+    vt_global_traits: int
+    vt_class_traits: int
+    resource_vtable_rva: int
+    manager_vtable_rva: int
+    component_vtable_rvas: tuple[tuple[int, int], ...]
+    button_group_vtable_rva: int
+    text_instance_vtable: int
+    text_bridge_vtable: int
+    vector_object_vtable: int
+    vector_storage_vtable: int
+    input_callback_interface_vtable: int
+    input_callback_registry_vtable: int
+    as3_traits_vtable: int
+    display_as3_vtables: tuple[int, ...]
+    registry_rva: int
+    descriptor_rva: int
+    descriptor_vtable_rva: int
+    callback_rva: int
+
+    @property
+    def registry_locks_request(self) -> tuple[int, int]:
+        return (self.registry_rva + 0x60, 8)
+
+    @property
+    def component_vtables(self) -> dict[int, int]:
+        return dict(self.component_vtable_rvas)
+
+
+_PROFILE_4502 = ScaleformBuildProfile(
+    build_id=BUILD_ID,
+    image_size=IMAGE_SIZE,
+    vt=MappingProxyType(dict(VT)),
+    focus_domain_vt=MappingProxyType(dict(FOCUS_DOMAIN_VT)),
+    vt_class=VT_CLASS,
+    vt_global=VT_GLOBAL,
+    vt_global_traits=VT_GLOBAL_TRAITS,
+    vt_class_traits=VT_CLASS_TRAITS,
+    resource_vtable_rva=RESOURCE_VTABLE_RVA,
+    manager_vtable_rva=MANAGER_VTABLE_RVA,
+    component_vtable_rvas=COMPONENT_VTABLE_RVAS,
+    button_group_vtable_rva=BUTTON_GROUP_VTABLE_RVA,
+    text_instance_vtable=TEXT_INSTANCE_VTABLE,
+    text_bridge_vtable=TEXT_BRIDGE_VTABLE,
+    vector_object_vtable=VECTOR_OBJECT_VTABLE,
+    vector_storage_vtable=VECTOR_STORAGE_VTABLE,
+    input_callback_interface_vtable=INPUT_CALLBACK_INTERFACE_VTABLE,
+    input_callback_registry_vtable=INPUT_CALLBACK_REGISTRY_VTABLE,
+    as3_traits_vtable=AS3_TRAITS_VTABLE,
+    display_as3_vtables=DISPLAY_AS3_VTABLES,
+    registry_rva=REGISTRY_RVA,
+    descriptor_rva=DESCRIPTOR_RVA,
+    descriptor_vtable_rva=DESCRIPTOR_VTABLE_RVA,
+    callback_rva=CALLBACK_RVA,
+)
+
+KNOWN_SCALEFORM_PROFILES_BY_BUILD: dict[str, ScaleformBuildProfile] = {
+    BUILD_ID: _PROFILE_4502,
+}
+
+
+def resolve_scaleform_profile(build_id: str | None) -> ScaleformBuildProfile | None:
+    """Return the verified ``ScaleformBuildProfile`` for ``build_id``, failing closed."""
+    if not isinstance(build_id, str) or not build_id:
+        return None
+    return KNOWN_SCALEFORM_PROFILES_BY_BUILD.get(build_id)
+
+
+def is_scaleform_build_supported(build_id: str | None) -> bool:
+    """Return True iff ``build_id`` has a verified Scaleform/UI scheduler profile."""
+    return resolve_scaleform_profile(build_id) is not None
+
+
 __all__ = [
+    'AS3_TRAITS_VTABLE',
     'BUILD_ID',
     'BUTTON_GROUP_VTABLE_RVA',
+    'CALLBACK_RVA',
+    'COMPONENT_VTABLES',
     'COMPONENT_VTABLE_RVAS',
+    'DESCRIPTOR_RVA',
+    'DESCRIPTOR_VTABLE_RVA',
+    'DISPLAY_AS3_VTABLES',
     'FIELD_TYPES',
     'FOCUS_DOMAIN_VT',
     'HEAD_FIELDS',
     'HINT_NAMES',
+    'IMAGE_SIZE',
     'INPUT_CALLBACK_INTERFACE_VTABLE',
     'INPUT_CALLBACK_REGISTRY_VTABLE',
+    'KNOWN_SCALEFORM_PROFILES_BY_BUILD',
     'MANAGER_VTABLE_RVA',
     'MAX_NODES',
+    'REGISTRY_LOCKS_REQUEST',
     'REGISTRY_RVA',
     'RESOURCE_VTABLE_RVA',
+    'ScaleformBuildProfile',
     'TEXT_BRIDGE_VTABLE',
     'TEXT_INSTANCE_VTABLE',
     'VECTOR_OBJECT_VTABLE',
@@ -102,4 +209,6 @@ __all__ = [
     'VT_FILE',
     'VT_GLOBAL',
     'VT_GLOBAL_TRAITS',
+    'is_scaleform_build_supported',
+    'resolve_scaleform_profile',
 ]

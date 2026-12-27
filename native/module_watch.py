@@ -10,7 +10,7 @@ import struct
 import time
 
 from native.packet_session import BatchWatchSession, WatchReads, number
-from native.scaleform_constants import FOCUS_DOMAIN_VT as VT
+from native.scaleform_constants import FOCUS_DOMAIN_VT as VT, resolve_scaleform_profile
 from native.ui_scheduler_registry import BUILD_ID, REGISTRY_LOCKS_REQUEST, _same_unlocked_registry_locks
 from elite_access.native_client import NativeReadError
 
@@ -175,12 +175,13 @@ class ModuleWatchReads(WatchReads):
         """Sample a typed ABCFile namespace header, preserving the first raw value."""
         table, size, owner_slot, owner, span = key
         file = owner_slot - 0x38
+        profile = resolve_scaleform_profile(getattr(self.session, 'build_id', None))
         if (self.phase not in ('current_enabled_contract', 'home_enabled_enrollment') or
-                self.session.build_id != BUILD_ID or type(self.session.packet_id) is not int or
+                profile is None or type(self.session.packet_id) is not int or
                 self.session.packet_id <= 0 or self.session.packet_id != self.module_packet_id or
                 size != 16 or owner != table or span != 16 or
                 self.saved.get((file, 8, file_slot, file, 0x148)) !=
-                    struct.pack('<Q', self.session.module_base + VT['file']) or
+                    struct.pack('<Q', self.session.module_base + profile.focus_domain_vt['file']) or
                 self.saved.get((owner_slot, 8, file_slot, file, 0x148)) != struct.pack('<Q', table)):
             raise ValueError('abc_namespace_count_owner_unverified')
         self._check_namespace_count_scope(key)
@@ -242,6 +243,8 @@ class ModuleWatchReads(WatchReads):
         key = (rva, size)
         if self.phase == 'discovery' and key in self.modules:
             return self.modules[key]
+        profile = resolve_scaleform_profile(getattr(self.session, 'build_id', None))
+        locks_request = profile.registry_locks_request if profile is not None else None
 
         if self._batch_module_queue:
             queued_key, raw = self._batch_module_queue.pop(0)
@@ -262,7 +265,7 @@ class ModuleWatchReads(WatchReads):
                 self.registry_reader_count_changes += 1
             else:
                 self.modules[key] = raw
-            if self.phase == 'registry_collection' and key == REGISTRY_LOCKS_REQUEST:
+            if self.phase == 'registry_collection' and locks_request is not None and key == locks_request:
                 self._registry_locks_collected = True
             return raw
 
@@ -284,14 +287,15 @@ class ModuleWatchReads(WatchReads):
                 self.registry_reader_count_changes += 1
             else:
                 self.modules[key] = raw
-            if self.phase == 'registry_collection' and key == REGISTRY_LOCKS_REQUEST:
+            if self.phase == 'registry_collection' and locks_request is not None and key == locks_request:
                 self._registry_locks_collected = True
             return raw
         return self.call('module', [rva, size], checked)
 
     def _registry_end_locks_match(self, key, previous, current):
-        if (not self._registry_locks_collected or self.phase != 'end_recheck' or self.session.build_id != BUILD_ID or
-                key != REGISTRY_LOCKS_REQUEST or not _same_unlocked_registry_locks(previous, current)):
+        profile = resolve_scaleform_profile(getattr(self.session, 'build_id', None))
+        if (not self._registry_locks_collected or self.phase != 'end_recheck' or profile is None or
+                key != profile.registry_locks_request or not _same_unlocked_registry_locks(previous, current)):
             return False
         rva, size = key
         return not any((start, length) != key and start < rva + size and rva < start + length

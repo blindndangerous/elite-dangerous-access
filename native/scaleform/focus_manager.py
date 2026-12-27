@@ -5,7 +5,7 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import VT
+from native.scaleform_constants import DISPLAY_AS3_VTABLES as _DISPLAY_AS3_VTABLES, VT
 from native.packet_session import number
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
@@ -44,7 +44,7 @@ from native.scaleform.screens.text_input import _is_text_input_control
 from native.scaleform.screens.widgets import _is_outer_layout_wrapper
 
 
-_DISPLAY_AS3_VTABLES = (0x04ec3fe0, 0x04ec3e78)
+
 _NO_FOCUS_MANAGER = object()
 
 

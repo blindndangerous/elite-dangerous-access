@@ -28,6 +28,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import math
 import struct
+
+from native.profile_resolvers import resolve_datastore_profile, snapshot_baseline
 import time
 from typing import Any
 
@@ -125,6 +127,7 @@ KNOWN_DATASTORE_PROFILES_BY_BUILD: dict[str, DataStoreBuildProfile] = {
         vt_list=0x51C3060,
     ),
 }
+_DATASTORE_BASELINE = snapshot_baseline(KNOWN_DATASTORE_PROFILES_BY_BUILD)
 
 
 @dataclass(frozen=True)
@@ -400,7 +403,12 @@ class DataStoreBridge:
         build_id = getattr(session, 'build_id', None) or game.get('build_id')
         if not isinstance(build_id, str):
             return None
-        profile = KNOWN_DATASTORE_PROFILES_BY_BUILD.get(build_id)
+        profile = resolve_datastore_profile(
+            build_id,
+            cls=DataStoreBuildProfile,
+            legacy_map=KNOWN_DATASTORE_PROFILES_BY_BUILD,
+            baseline_map=_DATASTORE_BASELINE,
+        )
         if profile is None:
             return None
         return build_id, profile

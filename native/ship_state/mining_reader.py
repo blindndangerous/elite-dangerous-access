@@ -31,6 +31,7 @@ from .constants import (
     DRONE_MODE_NAMES,
     _CDC_MODULE_MGR_OFF,
     _MM_IF_VT_BY_BUILD,
+    resolve_mm_if_vt,
     _SUB_OFF,
     _rethrow_if_packet_dead,
 )
@@ -86,7 +87,7 @@ def _resolve_player_mm_if(
     comp_slot_cache: dict[str, tuple[int, int]],
 ) -> int:
     """Resolve and vtable-verify the player's ModuleManager interface via CockpitDataComponent + 0xBE8."""
-    expected_mm_vt_rva = _MM_IF_VT_BY_BUILD.get(str(build_id))
+    expected_mm_vt_rva = resolve_mm_if_vt(str(build_id))
     entry = resolved_slabs.get('CockpitDataComponent')
     if expected_mm_vt_rva is None or entry is None:
         return 0

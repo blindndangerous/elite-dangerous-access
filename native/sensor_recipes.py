@@ -108,3 +108,17 @@ KNOWN_SENSOR_RECIPES_BY_BUILD: dict[str, dict[str, int]] = {
         'gunsight_tree_root_offset': 0x390,
     },
 }
+_SENSOR_RECIPES_BASELINE: dict[str, dict[str, int]] = {
+    k: dict(v) for k, v in KNOWN_SENSOR_RECIPES_BY_BUILD.items()
+}
+
+
+def resolve_sensor_recipe_for_build(build_id: str | None):
+    """Resolve verified ``SensorSystem`` recipes for ``build_id`` (BuildProfile-first)."""
+    from native.profile_resolvers import resolve_sensor_recipe  # noqa: PLC0415
+
+    return resolve_sensor_recipe(
+        build_id,
+        legacy_map=KNOWN_SENSOR_RECIPES_BY_BUILD,
+        baseline_map=_SENSOR_RECIPES_BASELINE,
+    )

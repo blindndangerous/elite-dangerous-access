@@ -31,6 +31,7 @@ from native.packet_session import PacketAnchorChanged
 from native.ship_state.constants import (
     _CDC_MODULE_MGR_OFF,
     _MM_IF_VT_BY_BUILD,
+    resolve_mm_if_vt,
     _SLAB_SIZE_HDR_OFFSET,
     _SUB_OFF,
     _read_cobra_ref_string,
@@ -267,7 +268,7 @@ class NativeMiningDataReader:
         mb: int,
         specs_by_name: dict[str, CobraComponentPoolSpec],
     ) -> int:
-        expected_mm_vt_rva = _MM_IF_VT_BY_BUILD.get(build_id)
+        expected_mm_vt_rva = resolve_mm_if_vt(build_id)
         cdc_sp = specs_by_name.get('CockpitDataComponent')
         if expected_mm_vt_rva is None or cdc_sp is None:
             return 0

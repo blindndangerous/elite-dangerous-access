@@ -58,6 +58,7 @@ from .constants import (
     _HEAT_MGR_PTR_OFF,
     _HEAT_MGR_SUBSPANS,
     _HEAT_MGR_VT_BY_BUILD,
+    resolve_heat_mgr_vt,
     _HEAT_RATIO_OFF,
     _HUD_COMPASS_MODE_OFF,
     _HUD_LTS_PTR_OFF,
@@ -426,7 +427,7 @@ class ShipTelemetryReaderMixin:
         ds = _read_verified('DefenceSystem', _DEFENCE_READ_SIZE)
         sp_comp = _read_verified('ShipPersonalisationComponent', _PERSONALISATION_READ_SIZE)
 
-        hm_vt = _HEAT_MGR_VT_BY_BUILD.get(str(build_id))
+        hm_vt = resolve_heat_mgr_vt(str(build_id))
         hm_ptr = struct.unpack_from('<Q', vh[1], _HEAT_MGR_PTR_OFF)[0] if (vh is not None and _entity_matches(vh[1])) else 0
         body_ptr = struct.unpack_from('<Q', sp_read[1], _PHYS_BODY_PTR_OFF)[0] if (sp_read is not None and _entity_matches(sp_read[1])) else 0
         arch_ptr = struct.unpack_from('<Q', ds[1], _DEFENCE_ARCHETYPE_PTR_OFF)[0] if (ds is not None and _entity_matches(ds[1])) else 0
