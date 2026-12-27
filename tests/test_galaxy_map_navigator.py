@@ -1457,6 +1457,87 @@ class GalaxyMapHotkeysAndStateTests(unittest.TestCase):
                 self.assertIn('Rohini', near_rohini)
                 self.assertEqual(nav.status()['item_count'], 1)
 
+    def test_note_star_selected_suppresses_post_snap_settle_and_resumes_on_manual_pan_ko_en(self) -> None:
+        star1 = GalaxyMapStarView(system_address=101, star_system='Alpha', star_class='G', star_pos=(1.0, 0.0, 0.0))
+        star2 = GalaxyMapStarView(system_address=202, star_system='Beta', star_class='K', star_pos=(6.0, 0.0, 0.0))
+
+        def _cam_sel(pivot: tuple[float, float, float], selected: int | None) -> GalaxyMapCameraView:
+            c = _cam(pivot=pivot, zoom=20.0)
+            return GalaxyMapCameraView(
+                pitch_deg=c.pitch_deg,
+                yaw_deg=c.yaw_deg,
+                zoom=c.zoom,
+                pivot_pos=c.pivot_pos,
+                eye_pos=c.eye_pos,
+                right_vec=c.right_vec,
+                up_vec=c.up_vec,
+                forward_vec=c.forward_vec,
+                forward_xz=c.forward_xz,
+                hovered_system_address=selected,
+                selected_system_address=selected,
+                camera_sector='Test Sector',
+            )
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [5.0]
+                nav = GalaxyMapNavigator(settle_seconds=0.14, clock=lambda: now[0])
+                nav.set_map_active(True)
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='Sol')
+                init_msg = nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0, build_id='test',
+                    camera=_cam_sel((0.0, 0.0, 0.0), None),
+                    stars=(star1, star2), active_render_count=2,
+                ))
+                self.assertIsNotNone(init_msg)
+                nav.step(1)
+                self.assertEqual(nav.current_star().system_address, 202)
+                self.assertTrue(nav.has_unsnapped_target())
+
+                nav.note_star_selected(202)
+                self.assertFalse(nav.has_unsnapped_target())
+
+                # Stale pre-snap sample (selected=None) is ignored without speaking or restoring unsnapped state.
+                now[0] = 5.16
+                self.assertIsNone(nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0, build_id='test',
+                    camera=_cam_sel((0.0, 0.0, 0.0), None),
+                    stars=(star1, star2), active_render_count=2,
+                )))
+                self.assertFalse(nav.has_unsnapped_target())
+
+                # Post-snap arrival silently syncs baseline and keeps focus on Beta.
+                now[0] = 5.32
+                self.assertIsNone(nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0, build_id='test',
+                    camera=_cam_sel((6.0, 0.0, 0.0), 202),
+                    stars=(star1, star2), active_render_count=2,
+                )))
+                self.assertEqual(nav.current_star().system_address, 202)
+                self.assertFalse(nav.has_unsnapped_target())
+
+                # Manual pan > 3 ly exits quiet absorption and resumes normal settle announcement.
+                now[0] = 5.48
+                self.assertIsNone(nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0, build_id='test',
+                    camera=_cam_sel((14.0, 0.0, 0.0), 202),
+                    stars=(star1, star2), active_render_count=2,
+                )))
+                self.assertIsNone(nav._post_snap)
+                now[0] = 5.70
+                settled = nav.consume_snapshot(GalaxyMapSnapshot(
+                    captured_mono=1.0, build_id='test',
+                    camera=_cam_sel((14.0, 0.0, 0.0), 202),
+                    stars=(star1, star2), active_render_count=2,
+                ))
+                self.assertIsNotNone(settled)
+
+                # reset() / set_map_active(False) clears _post_snap cleanly.
+                nav.note_star_selected(202)
+                self.assertIsNotNone(nav._post_snap)
+                nav.set_map_active(False)
+                self.assertIsNone(nav._post_snap)
+
 
 if __name__ == '__main__':
     unittest.main()
