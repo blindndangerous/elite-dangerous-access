@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import deque
 import struct
 
-from native.as3_catalog import BUILD_ID, catalog_slots, decode_slot_rows, qualified_class_name, u64
+from native.as3_catalog import catalog_slots, decode_slot_rows, qualified_class_name, u64
 from native.packet_session import number
 from native.scaleform_constants import (
     FIELD_TYPES,
@@ -310,8 +310,10 @@ class MenuPacket:
             traits_vtable = u64(self.io.read(traits, 8, instance + 0x28, traits, 0xe8)) - self.base
             self.classes[traits] = {'qualified_name': None, 'vtable_rva': hex(traits_vtable),
                                     'reason': 'qualified_name_layout_unverified_for_traits_type'}
-            _bid = getattr(getattr(self.io, 'session', None), 'build_id', None) or BUILD_ID
-            _profile = resolve_scaleform_profile(_bid) or resolve_scaleform_profile(BUILD_ID)
+            _bid = getattr(getattr(self.io, 'session', None), 'build_id', None)
+            _profile = resolve_scaleform_profile(_bid)
+            if _profile is None:
+                raise ValueError('unsupported_build')
             if traits_vtable == _profile.as3_traits_vtable:
                 self.classes[traits] = qualified_class_name(self.io.read, build_id=_bid,
                     module_base=self.base, traits=traits, traits_owner_slot=instance + 0x28)
@@ -558,7 +560,7 @@ class HelpPacket:
                 'instance_vtable_rva': vt, 'own_visible': node['own_visible']}
         if wanted_class:
             if traits not in self.classes:
-                _bid = getattr(getattr(self.io, 'session', None), 'build_id', None) or BUILD_ID
+                _bid = getattr(getattr(self.io, 'session', None), 'build_id', None)
                 self.classes[traits] = qualified_class_name(self.io.read, build_id=_bid,
                     module_base=self.base, traits=traits, traits_owner_slot=s + 0x28)
             if self.classes[traits]['qualified_name'] != wanted_class:

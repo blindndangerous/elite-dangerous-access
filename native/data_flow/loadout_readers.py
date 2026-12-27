@@ -405,7 +405,7 @@ class NativeLoadoutCargoReader:
         for idx in range(count):
             base = idx * cb_off.entry_stride
             name_ptr = struct.unpack_from('<Q', items_raw, base + cb_off.name_ptr_off)[0]
-            stolen_flag = bool(items_raw[base + cb_off.stolen_off])
+            stolen_flag = bool(items_raw[base + cb_off.stolen_off]) if cb_off.stolen_off is not None else False
             if not _is_plausible_user_ptr(name_ptr):
                 continue
             nm = str_cache.get(name_ptr)

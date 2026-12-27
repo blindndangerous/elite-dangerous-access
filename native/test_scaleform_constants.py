@@ -199,6 +199,62 @@ class ScaleformConstantsTests(unittest.TestCase):
             self.assertEqual(disc_out['registry_rva'], hex(synth.registry_rva))
             self.assertEqual(disc_out['component_count'], 1)
 
+    def test_scaleform_helpers_fail_closed_without_build_id_fallback(self):
+        from types import SimpleNamespace
+        from native.scaleform import hud as _hud_pkg  # noqa: F401
+        from native.scaleform.hud._fast_root import validate_hud_roots_fast
+        from native.scaleform.menu_packet import MenuPacket
+        from native.scaleform.models import UISessionCache
+        from native.scaleform.root_select import _try_select_active_root_fast
+
+        for bad_bid in (None, '', '0' * 64):
+            with self.subTest(bad_bid=bad_bid):
+                sess = SimpleNamespace(build_id=bad_bid, supports_read_batch=True)
+                io = SimpleNamespace(
+                    session=sess,
+                    module_read=lambda *_a: (_ for _ in ()).throw(AssertionError('must not read module')),
+                    read_many=lambda *_a: (_ for _ in ()).throw(AssertionError('must not read_many')),
+                    read=lambda *_a: (_ for _ in ()).throw(AssertionError('must not read')),
+                    phase='',
+                )
+                cache = UISessionCache()
+                cache.active_root_fast = {'gui_focus': 0, 'module_base': 0x100000}
+                cache.hud_roots_fast['h'] = {'module_base': 0x100000}
+                self.assertIsNone(_try_select_active_root_fast(io, 0x100000, gui_focus=0, cache=cache))
+                self.assertIsNone(validate_hud_roots_fast(
+                    io, 0x100000, cache, 'h',
+                    read_chain_fn=lambda *_a: None,
+                    class_name_fn=lambda *_a: None,
+                    packet_cls=object,
+                ))
+                pkt = MenuPacket.__new__(MenuPacket)
+                pkt.base = 0x100000
+                pkt.classes = {}
+                pkt.catalogs = {}
+                pkt.check_slot_chain = lambda *_a: 1
+                addr, slot, inst, traits = 0x200000, 0x200008, 0x300000, 0x400000
+                iface = addr + 4 * 4
+                bridge_bytes = (
+                    (pkt.base + sc.VT['movieclip_bridge']).to_bytes(8, 'little')
+                    + inst.to_bytes(8, 'little')
+                    + (0).to_bytes(8, 'little')
+                    + addr.to_bytes(8, 'little')
+                )
+                mem = {
+                    (addr + 0x6d, 1): bytes([4]),
+                    (iface, 32): bridge_bytes,
+                    (inst, 8): (pkt.base + 0x04ec3fe0).to_bytes(8, 'little'),
+                    (inst + 0x28, 8): traits.to_bytes(8, 'little'),
+                    (inst + 0x88, 8): addr.to_bytes(8, 'little'),
+                    (traits, 8): (pkt.base + 0x04EAA590).to_bytes(8, 'little'),
+                }
+                pkt.io = SimpleNamespace(
+                    session=sess,
+                    read=lambda a, sz, *_rest, _m=mem: _m[(a, sz)],
+                )
+                with self.assertRaisesRegex(ValueError, 'unsupported_build'):
+                    pkt.bridge({'kind': 'container', 'address': addr, 'owner_slot': slot})
+
 
 if __name__ == '__main__':
     unittest.main()

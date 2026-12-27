@@ -31,6 +31,7 @@ from .constants import (
     KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD,
     _NATIVE_SC_ALERT_TTL_S,
     _SHIP_COMPUTER_HISTORY_MAX,
+    _spec_map_for_build,
 )
 from .telemetry_reader import ShipTelemetryReaderMixin
 from .views import (
@@ -50,7 +51,10 @@ class ShipStateHub(ShipTelemetryReaderMixin, CockpitTelemetryMixin):
         self.collision_cache = CollisionBridgeCache()
         self.docking_cache = DockingBridgeCache()
         self.radar_cache = RadarBridgeCache(invisible_rescan_cooldown_s=8.0)
-        self.pool_registry = CobraPoolRegistry(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD)
+        self.pool_registry = CobraPoolRegistry(
+            KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD,
+            pool_group='ship_component',
+        )
         self._player_ship_entity: int = 0
         self._comp_slot_cache: dict[str, tuple[int, int]] = {}
         self._nav_target_meta_cache: tuple[int, int, int, int, float | None] | None = None
@@ -89,7 +93,7 @@ class ShipStateHub(ShipTelemetryReaderMixin, CockpitTelemetryMixin):
             self.invalidate()
             return False, None, None
         bid = s_bid or g_bid
-        if not isinstance(bid, str) or bid not in KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD:
+        if not isinstance(bid, str) or not _spec_map_for_build(bid):
             self.invalidate()
             return False, None, None
         mb = getattr(session, 'module_base', None)

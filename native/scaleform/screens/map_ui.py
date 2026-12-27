@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import BUILD_ID
 from native.packet_session import number
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
@@ -549,7 +548,7 @@ def _read_galaxy_map_labels_overlay(
         return _read_galaxy_map_labels_from_root(tgt['graph'], tgt['root'], cache)
 
     try:
-        _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
+        _bid = getattr(getattr(io, 'session', None), 'build_id', None)
         registry = read_ui_scheduler_components(
             io.read, io.module_read, build_id=_bid, module_base=module_base,
             recheck=False,
