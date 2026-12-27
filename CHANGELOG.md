@@ -6,6 +6,21 @@ Notable player-facing updates and milestones for **EliteDangerousAccess**.
 
 ---
 
+## [1.0.0-rc.1] - 2026-12-27
+
+### Highlights
+
+Thank you to `@oasis1701`, `@blindndangerous`, `@BlindGuyNW`, and the AudioGames.net testers (including `@Thistles`) for their code contributions, bug reports, and live playtesting.
+
+- **Exploration (FSS) and System Arrival:** Added spoken and audio guidance for the Full Spectrum Scanner (FSS), including remaining signal counts, frequency tuning cues, direction to signals, and discovered body readouts, and fixed the `I` / `K` vertical camera keys in the keyboard preset and tutorial. After every hyperspace jump, the mod now reads a short system overview (star class, fuel scoopability, security, allegiance, economy, and population) after auto-dethrottle finishes so NVDA does not cut it off. Also added a clear audio chime for the 7-second Supercruise deceleration cue that will not get cut off while you are steering.
+- **Laser Mining and Nearby Space Briefings:** Added full laser-mining support. Press `Left Alt+U` (or open the Universe & Mining tab in the `/` dashboard) to check nearby planets, rings, belts, and stations. Press `Left Alt+N` for a 3D mining sonar that guides your aim onto asteroids and adapts to your equipped mining laser range, `Left Alt+G` to switch back to navigation guidance, and `Left Alt+K` for a live mining summary covering your prospected rock, refinery, limpets, and cargo. Collector limpets flying near your ship no longer spam false proximity warnings.
+- **3D Galaxy Map Navigation:** You can now browse stars directly in the 3D Galaxy Map with the keyboard, switch between map zones, read the right-hand info panel line by line, filter local stars, and press `Space` a second time on a selected star to open it. Panning, zooming, and scrolling respond faster.
+- **Easier Menus, Station Services, and Line-by-Line Reading:** Press `Left Alt + Up/Down` to read long details line by line across Navigation pop-ups, Commodities Market rows, Outfitting, and station screens. Fixed the Navigation tab misreading as "Transactions, No items", added destination, mission, and place-type details to Navigation rows, explained docking denial reasons in plain words, and improved Fire Groups, Mission Board, Commodities Market, Shipyard, locked quantity steppers (including buying limpets in Advanced Maintenance), unlabelled text boxes, split-screen headings, and loading wait states.
+- **Flight, Cargo Scoop, Volume, and Controllers:** Improved cargo-scoop guidance so the beacon leads you straight to a targeted canister without triggering a false obstacle detour on final approach. Added `Left Alt+D` (read destination) and `Left Alt+T` (read target). Added an **Audio Beacon Volume** setting (`Alt+B`, `5%` to `100%`) in the launcher that applies live and saves across sessions. Smoothed out star and planet soundscapes, stabilized star-avoidance detours and radar scans, and preserved stick, throttle, and gamepad bindings when applying the keyboard preset.
+- **Stability and Auto-Updates:** Improved recovery when handles, speech, logs, or network uploads run into errors, cleaned up older unused code, strengthened game-build safety checks so unsupported updates fail safely, and tightened portable release verification. Existing `v1.0.0-beta.5` portable users can update directly from the launcher once this release is published as `Latest`.
+
+---
+
 ## [1.0.0-beta.5] - 2026-12-21
 
 ### Highlights

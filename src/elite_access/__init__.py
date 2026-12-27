@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-__version__ = "1.0.0-beta.5"
+__version__ = "1.0.0-rc.1"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if (_REPO_ROOT / "native").is_dir():
