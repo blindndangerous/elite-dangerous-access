@@ -766,8 +766,8 @@ class RadarCompassMixin:
         return None
 
     def _latest_ship_state_snapshot(self):
-        if isinstance(self.provider, UIProvider):
-            return self.provider.latest_ship_state_snapshot(max_age_s=6.0)
+        if isinstance(prov := getattr(self, 'provider', None), UIProvider):
+            return prov.latest_ship_state_snapshot(max_age_s=6.0)
         return None
 
     def _latest_data_flow_snapshot(self):
@@ -781,8 +781,8 @@ class RadarCompassMixin:
         return None
 
     def _latest_universe_snapshot(self):
-        if isinstance(self.provider, UIProvider):
-            return self.provider.latest_universe_snapshot(max_age_s=15.0)
+        if isinstance(prov := getattr(self, 'provider', None), UIProvider):
+            return prov.latest_universe_snapshot(max_age_s=15.0)
         return None
 
     def query_universe(self, domain: str):

@@ -13,10 +13,16 @@ from elite_access.enhanced_beacon import EnhancedBeaconRouter
 from elite_access.obstacle_avoidance import FlightTrajectoryRecorder, ObstacleAvoidanceAdvisor
 from elite_access.runtime import ProductWorker
 from elite_access.runtime.radar_compass import RadarCompassMixin
-from elite_access.scoop_target_filter import ScoopTargetFilter, is_scoop_target
+from elite_access.scoop_target_filter import (
+    ScoopTargetFilter,
+    filter_collector_limpet_alarms,
+    filter_collector_limpet_collision,
+    is_collector_limpet_proximity,
+    is_scoop_target,
+)
 from elite_access.ship_computer_monitor import ShipComputerMonitor
 from native.collision_bridge import CollisionSpatialSnapshot
-from native.scaleform.models import CompassSnapshot
+from native.scaleform.models import CompassSnapshot, ShipComputerSnapshot
 
 
 def _canister(
@@ -248,6 +254,247 @@ class ScoopApproachTests(unittest.TestCase):
             pass  # the rest needs a full worker
         self.assertIs(worker._latest_scoop_reference[0], canister)
         self.assertAlmostEqual(worker._latest_scoop_reference[1], time.monotonic(), delta=5.0)
+
+
+def _ship_snap(
+    *,
+    active_collectors: int = 2,
+    speed_mps: float | None = 0.0,
+    engine_speed_mps: float | None = None,
+    captured_mono: float = 0.0,
+    collision=None,
+):
+    return SimpleNamespace(
+        captured_mono=captured_mono,
+        best_speed_m_s=speed_mps,
+        engine=(SimpleNamespace(speed_m_s=engine_speed_mps) if engine_speed_mps is not None else None),
+        mining=SimpleNamespace(active_collectors=active_collectors),
+        collision=collision,
+    )
+
+
+def _universe_snap(*, in_ring: bool = True, nearest_surface_m: float | None = 184.0, captured_mono: float = 0.0):
+    return SimpleNamespace(
+        captured_mono=captured_mono,
+        local_captured_mono=captured_mono,
+        local=SimpleNamespace(in_planetary_ring=in_ring, nearest_surface_m=nearest_surface_m),
+    )
+
+
+class CollectorLimpetProximityFilterTests(unittest.TestCase):
+    def test_hovering_collector_delivery_clears_proximity_collision_and_alarms(self):
+        col = _collision(impact=0, proximity=2)
+        ship = _ship_snap(active_collectors=2, speed_mps=0.0)
+        uni = _universe_snap(in_ring=True, nearest_surface_m=184.0)
+
+        filtered_col = filter_collector_limpet_collision(
+            col, scoop_open=True, ship_snap=ship, universe_snap=uni, fallback_speed_text='0',
+        )
+        self.assertEqual(filtered_col.proximity_state, 0)
+        self.assertEqual(filtered_col.impact_state, 0)
+
+        sc = ShipComputerSnapshot(
+            proximity_alarm_state=2,
+            alarm_text='Prox',
+            new_log_entries=('>Prox', '>Haematite refined', 'Asteroid Depleted'),
+            log_last_index=12,
+        )
+        filtered_sc = filter_collector_limpet_alarms(
+            sc, col, scoop_open=True, ship_snap=ship, universe_snap=uni, fallback_speed_text='0',
+        )
+        self.assertEqual(filtered_sc.proximity_alarm_state, 0)
+        self.assertIsNone(filtered_sc.alarm_text)
+        self.assertEqual(filtered_sc.new_log_entries, ('>Haematite refined', 'Asteroid Depleted'))
+
+    def test_open_space_collector_delivery_allowed_when_verified_outside_ring(self):
+        col = _collision(impact=0, proximity=1)
+        ship = _ship_snap(active_collectors=1, speed_mps=8.0)
+        uni = _universe_snap(in_ring=False, nearest_surface_m=None)
+        filtered_col = filter_collector_limpet_collision(
+            col, scoop_open=True, ship_snap=ship, universe_snap=uni,
+        )
+        self.assertEqual(filtered_col.proximity_state, 0)
+
+    def test_hovering_prefers_engine_speed_over_orbital_physics_and_allows_outside_bounding_sphere(self):
+        # Live belt-cluster scenario: engine.speed_m_s=0.0 while physics/best_speed_m_s reports orbital 206.86 m/s,
+        # and a giant 433.9m-radius rock sits 14.7m outside its bounding sphere behind the hovering ship.
+        col = _collision(impact=0, proximity=2)
+        ship = _ship_snap(active_collectors=2, speed_mps=206.86, engine_speed_mps=0.0)
+        uni = _universe_snap(in_ring=True, nearest_surface_m=14.7)
+        filtered_col = filter_collector_limpet_collision(
+            col, scoop_open=True, ship_snap=ship, universe_snap=uni, fallback_speed_text='0',
+        )
+        self.assertEqual(filtered_col.proximity_state, 0)
+
+    def test_ring_cruise_formation_suppresses_with_generous_clearance_even_if_scoop_closed(self):
+        # Live scenario: cruising at 26.3 m/s between rocks (nearest_surface_m=646m) with 2 collectors trailing under hull.
+        col = _collision(impact=0, proximity=2)
+        ship = _ship_snap(active_collectors=2, speed_mps=26.3, engine_speed_mps=26.3)
+        uni = _universe_snap(in_ring=True, nearest_surface_m=646.2)
+        for scoop in (True, False):
+            with self.subTest(scoop=scoop):
+                filtered_col = filter_collector_limpet_collision(
+                    col, scoop_open=scoop, ship_snap=ship, universe_snap=uni, fallback_speed_text='26',
+                )
+                self.assertEqual(filtered_col.proximity_state, 0)
+
+    def test_real_hazards_and_missing_context_are_never_suppressed(self):
+        col = _collision(impact=0, proximity=2)
+        sc = ShipComputerSnapshot(proximity_alarm_state=2, alarm_text='Prox')
+        cases = (
+            ('impact_state active', _collision(impact=1, proximity=1, distance=120.0), sc, True, _ship_snap(), _universe_snap(), '0'),
+            ('impact text in alarm', col, ShipComputerSnapshot(proximity_alarm_state=2, alarm_text='PROX IMPACT'), True, _ship_snap(), _universe_snap(), '0'),
+            ('impact text in flight_alarm', col, ShipComputerSnapshot(proximity_alarm_state=2, flight_alarm_text='IMPACT'), True, _ship_snap(), _universe_snap(), '0'),
+            ('high-speed boost over 160 m/s in ring', col, sc, True, _ship_snap(speed_mps=180.0, engine_speed_mps=180.0), _universe_snap(), '180'),
+            ('cruising close to asteroid under 60m', col, sc, True, _ship_snap(speed_mps=25.0, engine_speed_mps=25.0), _universe_snap(in_ring=True, nearest_surface_m=45.0), '25'),
+            ('accelerating in HUD speed near asteroid before physics refresh', col, sc, True, _ship_snap(speed_mps=0.0, engine_speed_mps=0.0), _universe_snap(in_ring=True, nearest_surface_m=45.0), '42'),
+            ('hovering too close under 10m from asteroid bounding sphere', col, sc, True, _ship_snap(speed_mps=0.0, engine_speed_mps=0.0), _universe_snap(in_ring=True, nearest_surface_m=8.5), '0'),
+            ('unknown asteroid distance in ring fails closed', col, sc, True, _ship_snap(), _universe_snap(in_ring=True, nearest_surface_m=None), '0'),
+            ('missing universe snapshot fails closed', col, sc, True, _ship_snap(), None, '0'),
+            ('missing collision snapshot fails closed', None, sc, True, _ship_snap(), _universe_snap(), '0'),
+            ('no active collectors', col, sc, True, _ship_snap(active_collectors=0), _universe_snap(), '0'),
+            ('open space with cargo scoop closed', col, sc, False, _ship_snap(), _universe_snap(in_ring=False, nearest_surface_m=None), '0'),
+            ('open space moving fast over 15 m/s', col, sc, True, _ship_snap(speed_mps=25.0, engine_speed_mps=25.0), _universe_snap(in_ring=False, nearest_surface_m=None), '25'),
+        )
+        for name, c_snap, sc_snap, scoop, ship, uni, spd_txt in cases:
+            with self.subTest(name=name):
+                res_sc = filter_collector_limpet_alarms(
+                    sc_snap, c_snap, scoop_open=scoop, ship_snap=ship, universe_snap=uni, fallback_speed_text=spd_txt,
+                )
+                self.assertIs(res_sc, sc_snap)
+                if c_snap is not None and c_snap.impact_state == 0 and 'impact text' not in name:
+                    res_col = filter_collector_limpet_collision(
+                        c_snap, scoop_open=scoop, ship_snap=ship, universe_snap=uni, fallback_speed_text=spd_txt,
+                    )
+                    self.assertIs(res_col, c_snap)
+
+    def test_stale_universe_or_ship_context_fails_closed(self):
+        col = _collision(impact=0, proximity=1)
+        now = 100.0
+        self.assertIs(
+            filter_collector_limpet_collision(
+                col,
+                scoop_open=True,
+                ship_snap=_ship_snap(captured_mono=now - 10.0),
+                universe_snap=_universe_snap(captured_mono=now - 0.5),
+                now_mono=now,
+            ),
+            col,
+        )
+        self.assertIs(
+            filter_collector_limpet_collision(
+                col,
+                scoop_open=True,
+                ship_snap=_ship_snap(captured_mono=now - 0.5),
+                universe_snap=_universe_snap(captured_mono=now - 10.0),
+                now_mono=now,
+            ),
+            col,
+        )
+        self.assertFalse(
+            is_collector_limpet_proximity(
+                col, scoop_open=True, active_collectors=2, speed_mps=0.0,
+                in_planetary_ring=True, nearest_asteroid_surface_m=9.9,
+            )
+        )
+        self.assertFalse(
+            is_collector_limpet_proximity(
+                col, scoop_open=True, active_collectors=2, speed_mps=25.0,
+                in_planetary_ring=True, nearest_asteroid_surface_m=59.9,
+            )
+        )
+
+    def test_poll_ship_computer_silences_collector_prox_but_speaks_refined_and_real_impact(self):
+        worker = object.__new__(ProductWorker)
+        worker.stop = Event()
+        worker.engine = AccessibilityEngine()
+        worker.controller = worker.dashboard_gate = worker.proximity_beacon = worker.provider = None
+        worker._proximity_audio_enabled = worker._proximity_error_announced = False
+        worker._docking_computer_active = worker._awaiting_cockpit_location = False
+        worker.ship_computer_monitor = ShipComputerMonitor()
+        worker.ship_computer_monitor._seeded = True
+        worker._ship_computer_samples = queue.SimpleQueue()
+        worker._latest_collision_snap = _collision(impact=0, proximity=2)
+        worker._latest_collision_snap_mono = time.monotonic()
+        worker._latest_hud_speed_text = '0'
+        worker._latest_ship_state_snapshot = lambda: _ship_snap(active_collectors=2, speed_mps=0.0)
+        worker._latest_universe_snapshot = lambda: _universe_snap(in_ring=True, nearest_surface_m=184.0)
+        worker._is_game_foreground = lambda: True
+        worker._sync_dashboard_context = lambda: None
+        worker._read_valid_state = {
+            'vehicle.docked': False,
+            'context.vehicle': 'ship',
+            'flight.supercruise': False,
+            'navigation.gui_focus': 0,
+            'controls.cargo_scoop': True,
+        }.get
+        spoken: list[str] = []
+        worker.deliver = lambda msgs: spoken.extend(m.text for m in msgs)
+        worker.record = lambda *_a, **_k: None
+
+        worker._ship_computer_samples.put(ShipComputerSnapshot(
+            proximity_alarm_state=2,
+            alarm_text='Prox',
+            new_log_entries=('>Haematite refined',),
+            log_last_index=5,
+        ))
+        worker._poll_ship_computer_monitor()
+        self.assertEqual(spoken, ['Haematite refined'])
+
+        # Real IMPACT must still speak even while hovering with collectors active.
+        worker._ship_computer_samples.put(ShipComputerSnapshot(
+            proximity_alarm_state=2,
+            alarm_text='IMPACT',
+            flight_alarm_text='IMPACT',
+            danger_visible=True,
+            log_last_index=6,
+        ))
+        worker._poll_ship_computer_monitor()
+        self.assertTrue(any('IMPACT' in s.upper() for s in spoken))
+
+    def test_enhanced_beacon_ignores_collector_proximity_detour_and_keeps_real_rock_detour(self):
+        for name, col, ship, uni, expected_detour in (
+            ('collector delivery hovering', _collision(impact=0, proximity=2), _ship_snap(active_collectors=2, speed_mps=206.86, engine_speed_mps=0.0), _universe_snap(in_ring=True, nearest_surface_m=14.7), False),
+            ('collector formation cruising between rocks', _collision(impact=0, proximity=2), _ship_snap(active_collectors=2, speed_mps=26.3, engine_speed_mps=26.3), _universe_snap(in_ring=True, nearest_surface_m=646.2), False),
+            ('hovering too close to asteroid under 10m', _collision(impact=0, proximity=2), _ship_snap(active_collectors=2, speed_mps=0.0, engine_speed_mps=0.0), _universe_snap(in_ring=True, nearest_surface_m=8.0), True),
+            ('cruising close to asteroid under 60m', _collision(impact=0, proximity=2), _ship_snap(active_collectors=2, speed_mps=25.0, engine_speed_mps=25.0), _universe_snap(in_ring=True, nearest_surface_m=40.0), True),
+            ('real forward impact', _collision(impact=1, proximity=1, distance=120.0, ruf=(0.0, 0.0, 120.0)), _ship_snap(active_collectors=2, speed_mps=0.0, engine_speed_mps=0.0), _universe_snap(in_ring=True, nearest_surface_m=184.0), True),
+        ):
+            with self.subTest(name=name):
+                worker = object.__new__(ProductWorker)
+                worker.stop, worker.state = Event(), {}
+                worker.engine = SimpleNamespace(read_state=lambda _sid: None)
+                worker.provider = worker.controller = worker.dashboard_gate = worker.input_observer = None
+                worker.post_jump_avoidance = worker.star_avoidance = worker.ship_computer_monitor = None
+                worker.collider_soundscape = worker.spatial_beacon = worker.compass_align = None
+                worker.enhanced_router = EnhancedBeaconRouter()
+                worker.turn_countdown = None
+                worker._enhanced_lock = RLock()
+                worker._enhanced_speech_queue = queue.SimpleQueue()
+                worker._owner_thread_id = get_ident()
+                worker._proximity_audio_enabled = False
+                worker._latest_radar_snap = worker._latest_enhanced_solution = None
+                worker._latest_hud_speed_text = '0'
+                worker._latest_raw_compass_snap = _canister('400m', source='compass')
+                worker._latest_scoop_reference = None
+                worker._latest_collision_snap, worker._latest_collision_snap_mono = col, time.monotonic()
+                worker._last_sc_impact_mono = worker._last_fsd_jump_arrival_mono = -1e9
+                worker._escape_align_active = worker._star_blocks_forward_path = False
+                worker._latest_ship_state_snapshot = lambda s=ship: s
+                worker._latest_universe_snapshot = lambda u=uni: u
+                worker._cached_enhanced_ctx = {
+                    'in_game': True, 'fsd_jump': False, 'docked': False, 'supercruise': False, 'glide': False,
+                    'overheating': False, 'scooping': False, 'cargo_scoop': True, 'interdicted': False,
+                    'docking_computer': False, 'supercruise_assist': False, 'gui_focus': 0, 'dash_open': False,
+                    'is_fg': True, 'body_name': None, 'dest_name': None, 'near_planet': False,
+                    'approach_bid': None, 'dest_bid': None, 'verbosity': 'normal', 'post_jump_active': False,
+                }
+                sol = worker._evaluate_enhanced_beacon(
+                    compass_snap=_canister('400m', source='compass'),
+                    enqueue_speech=False,
+                    from_callback=True,
+                )
+                self.assertEqual(sol.detour_active, expected_detour)
 
 
 if __name__ == '__main__':
