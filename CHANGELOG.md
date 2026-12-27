@@ -69,7 +69,7 @@ Thank you to the AudioGames.net testers (`@Thistles`, `@riknagaru`, `@hadi.gsf`,
 - **Latest Live Patch Support (`Odyssey 4.5 / Law & Disorder`):** Updated full menu reading, HUD alerts, and 3D spatial audio support for the latest Elite Dangerous Live update.
 - **Cleaner Native In-Game Labels & Stability Polish:** Expanded localization coverage so station, mission, and cockpit labels match the game's actual wording reliably, stopped unnecessary repeated distance callouts during flight, improved shortcut reliability, and refined launcher/audio responsiveness across menus and combat.
 - **3D Obstacle Soundscapes & Manual Audio Combat:** Added 3D obstacle and hazard soundscape cues, manual stereo combat crosshair with elevation pitch cues and a steady firing-cone lock tone, replaceable combat sound effects, 3D nearby-ship cues, active defense key hints in survival warnings, and smoother flight-key handling.
-- **Open-Source Public Release & Licensing:** Published the clean public repository under **GNU GPL-3.0-or-later** (`LICENSE`), with separate non-commercial attribution terms for bundled soundscape audio (`ATTRIBUTION.md`) so players can swap in their own `.wav` files anytime, and LGPL 2.1 attribution for the NVDA controller library (`NOTICE.md`).
+- **Open-Source Public Release & Licensing:** Published the clean public repository under **GNU GPL-3.0-or-later** (`LICENSE`), with separate non-commercial attribution terms for bundled soundscape audio (`src/elite_access/assets/soundscape/ATTRIBUTION.md`) so players can swap in their own `.wav` files anytime, and third-party license notices (later consolidated into `THIRD-PARTY-NOTICES.md` alongside Prism).
 
 ---
 
