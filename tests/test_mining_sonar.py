@@ -25,6 +25,7 @@ from elite_access.launcher_settings import LauncherSettings, load_launcher_setti
 from elite_access.mining_sonar import (
     AIM_CONE_ENTER_DEG,
     AIM_CONE_EXIT_DEG,
+    DEFAULT_MINING_LASER_RANGE_M,
     MAX_SECONDARY_ROCKS,
     OPTIMAL_RANGE_MAX_ENTER_M,
     OPTIMAL_RANGE_MIN_ENTER_M,
@@ -33,10 +34,12 @@ from elite_access.mining_sonar import (
     MiningSonarEngine,
     compute_asteroid_aim_pan,
     compute_asteroid_aim_pitch,
+    compute_optimal_mining_bounds_m,
     compute_secondary_ping_params,
     is_aimed_at_asteroid,
     is_in_optimal_mining_range,
     project_ring_asteroids,
+    resolve_mining_laser_range_m,
     select_sonar_targets,
 )
 from elite_access.runtime.dashboard_tactical_sync import DashboardTacticalSyncMixin
@@ -328,29 +331,132 @@ class TestMiningSonarMathAndEngine(unittest.TestCase):
             rock = _make_rock(20, (0.0, 0.0, 640.0), radius_m=40.0)  # initial surface = 600 m
             eng.update_asteroids([rock], in_ring=True, ref_frame=_identity_frame((0.0, 0.0, 0.0)))
 
-            # Approach straight ahead at 3 m / 20 Hz tick from z=0 (600 m) to z=480 (120 m)
-            for step in range(1, 161):
+            # Approach straight ahead at 3 m / 20 Hz tick from z=0 (600 m) to z=561 (39 m < 50 m exit)
+            for step in range(1, 188):
                 z = step * 3.0
                 clk.advance(0.05)
                 eng.update_pose(_identity_frame((0.0, 0.0, z)))
                 eng._step_once()
 
             self.assertEqual(backends[0].range_chimes, 1)
-            self.assertFalse(eng.status()['in_optimal_range'])  # at 120 m (< 150 m exit)
+            self.assertFalse(eng.status()['in_optimal_range'])  # at 39 m (< 50 m exit)
 
-            # Verify hysteresis boundaries directly
+            # Verify default (radius=0, 500 m laser) hysteresis boundaries directly
             self.assertTrue(is_in_optimal_mining_range(OPTIMAL_RANGE_MAX_ENTER_M, was_in_range=False))
             self.assertTrue(is_in_optimal_mining_range(OPTIMAL_RANGE_MIN_ENTER_M, was_in_range=False))
-            self.assertFalse(is_in_optimal_mining_range(460.0, was_in_range=False))
-            self.assertTrue(is_in_optimal_mining_range(490.0, was_in_range=True))
-            self.assertFalse(is_in_optimal_mining_range(505.0, was_in_range=True))
-            self.assertTrue(is_in_optimal_mining_range(155.0, was_in_range=True))
-            self.assertFalse(is_in_optimal_mining_range(145.0, was_in_range=True))
+            self.assertFalse(is_in_optimal_mining_range(435.0, was_in_range=False))
+            self.assertTrue(is_in_optimal_mining_range(470.0, was_in_range=True))
+            self.assertFalse(is_in_optimal_mining_range(480.0, was_in_range=True))
+            self.assertTrue(is_in_optimal_mining_range(55.0, was_in_range=True))
+            self.assertFalse(is_in_optimal_mining_range(45.0, was_in_range=True))
             self.assertTrue(is_aimed_at_asteroid(AIM_CONE_ENTER_DEG, in_front=True, was_aimed=False))
             self.assertTrue(is_aimed_at_asteroid(AIM_CONE_EXIT_DEG, in_front=True, was_aimed=True))
             self.assertFalse(is_aimed_at_asteroid(AIM_CONE_EXIT_DEG + 0.5, in_front=True, was_aimed=True))
         finally:
             eng.close()
+
+    def test_equipped_mining_laser_range_and_irregular_asteroid_bounding_sphere_compensation(self) -> None:
+        # 1. Loadout / ModulesInfo laser range detection
+        self.assertEqual(resolve_mining_laser_range_m(), DEFAULT_MINING_LASER_RANGE_M)
+        self.assertEqual(
+            resolve_mining_laser_range_m(
+                loadout_modules=[
+                    {'Slot': 'MediumHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Medium', 'On': True},
+                    {'Slot': 'MediumHardpoint2', 'Item': 'Hpt_MiningLaser_Fixed_Medium', 'On': True},
+                ]
+            ),
+            500.0,
+        )
+        self.assertEqual(
+            resolve_mining_laser_range_m(
+                loadout_modules=[
+                    {'Slot': 'SmallHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Small_Advanced', 'On': True},
+                ]
+            ),
+            2000.0,
+        )
+        # Pre-engineered Modified 1D Mining Laser (2500 m via Engineering.Modifiers.MaximumRange)
+        self.assertEqual(
+            resolve_mining_laser_range_m(
+                loadout_modules=[
+                    {
+                        'Slot': 'SmallHardpoint1',
+                        'Item': 'Hpt_MiningLaser_Fixed_Small',
+                        'On': True,
+                        'Engineering': {
+                            'Modifiers': [{'Label': 'MaximumRange', 'Value': 2500.0, 'OriginalValue': 500.0}],
+                        },
+                    }
+                ]
+            ),
+            2500.0,
+        )
+        # Mixed loadout (2D 500 m + Mining Lance 2000 m) uses shortest active range so all lasers hit!
+        self.assertEqual(
+            resolve_mining_laser_range_m(
+                loadout_modules=[
+                    {'Slot': 'MediumHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Medium', 'On': True},
+                    {'Slot': 'SmallHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Small_Advanced', 'On': True},
+                ]
+            ),
+            500.0,
+        )
+        # Powered-off 500 m laser ignored when powered-on 2000 m Mining Lance is active
+        self.assertEqual(
+            resolve_mining_laser_range_m(
+                loadout_modules=[
+                    {'Slot': 'MediumHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Medium', 'On': False},
+                    {'Slot': 'SmallHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Small_Advanced', 'On': True},
+                ]
+            ),
+            2000.0,
+        )
+        # ModulesInfo fallback when Loadout has not arrived yet
+        self.assertEqual(
+            resolve_mining_laser_range_m(
+                modules_info={'Modules': [{'Slot': 'SmallHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Small_Advanced'}]}
+            ),
+            2000.0,
+        )
+
+        # 2. Live Coltan asteroid regression (radius=302.5 m, 2D 500 m laser):
+        #    372.5 m surface missed the rock face; 266.4 m hit cleanly!
+        min_in, max_in, _min_out, _max_out = compute_optimal_mining_bounds_m(laser_range_m=500.0, radius_m=302.5)
+        self.assertAlmostEqual(min_in, 80.0, places=1)
+        self.assertAlmostEqual(max_in, 273.75, places=2)
+        self.assertFalse(is_in_optimal_mining_range(372.5, was_in_range=False, radius_m=302.5, laser_range_m=500.0))
+        self.assertTrue(is_in_optimal_mining_range(266.4, was_in_range=False, radius_m=302.5, laser_range_m=500.0))
+        # Giant 433.9 m asteroid with 500 m laser: enters <= 208.05 m
+        self.assertFalse(is_in_optimal_mining_range(240.0, was_in_range=False, radius_m=433.9, laser_range_m=500.0))
+        self.assertTrue(is_in_optimal_mining_range(200.0, was_in_range=False, radius_m=433.9, laser_range_m=500.0))
+        # Mining Lance (2000 m) on the same 302.5 m rock: 1400 m is well in range, 1600 m is not
+        self.assertTrue(is_in_optimal_mining_range(1400.0, was_in_range=False, radius_m=302.5, laser_range_m=2000.0))
+        self.assertFalse(is_in_optimal_mining_range(1600.0, was_in_range=False, radius_m=302.5, laser_range_m=2000.0))
+
+        # 3. Engine + sync propagation of equipped Mining Lance range
+        with tempfile.TemporaryDirectory() as tmp:
+            clk = _FakeClock()
+            rock = _make_rock(77, (0.0, 0.0, 1702.5), radius_m=302.5)  # surface = 1400 m
+            uni = UniverseSnapshot(generation=1, local=LocalEnvironmentView(in_planetary_ring=True, asteroids=(rock,)))
+            harness = _MiniRuntimeHarness(Path(tmp), uni_snap=uni)
+            harness.engine.loadout_modules = lambda: [
+                {'Slot': 'SmallHardpoint1', 'Item': 'Hpt_MiningLaser_Fixed_Small_Advanced', 'On': True},
+            ]
+            harness._mining_sonar_enabled = True
+            harness.mining_sonar = MiningSonarEngine(
+                backend_factory=lambda **w: _FakeMiningBackend(**w),
+                lazy_init=False,
+                clock=clk.mono,
+                clock_ns=clk.mono_ns,
+            )
+            try:
+                harness._sync_dashboard_context()
+                harness._poll_mining_sonar()
+                st = harness.mining_sonar.status()
+                self.assertEqual(st['laser_range_m'], 2000.0)
+                self.assertTrue(st['in_optimal_range'])
+            finally:
+                harness.mining_sonar.close()
 
     def test_sticky_target_and_secondary_ambient_pings(self) -> None:
         clk = _FakeClock()

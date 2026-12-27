@@ -11,7 +11,7 @@ from native.universe.models import ReferenceFrame
 from ..combat_arbiter import BeaconModeDecision, evaluate_beacon_mode
 from ..i18n import pick, t
 from ..launcher_settings import load_launcher_settings, save_launcher_settings
-from ..mining_sonar import MiningSonarEngine
+from ..mining_sonar import MiningSonarEngine, resolve_mining_laser_range_m
 from ..ui import UIProvider
 from ..universe_briefing import format_distance_m
 
@@ -41,6 +41,18 @@ def build_mining_ref_frame_from_collision(col_snap: Any) -> ReferenceFrame | Non
 class MiningSonarSyncMixin:
     """Mixin coordinating MiningSonarEngine, 20 Hz CollisionSpatial pose updates, and Left Alt+N."""
 
+    def _equipped_mining_laser_range_m(self) -> float:
+        """Resolve real equipped mining laser range (m) from Loadout / ModulesInfo."""
+        engine = getattr(self, 'engine', None)
+        if engine is None:
+            return resolve_mining_laser_range_m()
+        lo_fn = getattr(engine, 'loadout_modules', None)
+        lo_mods = lo_fn() if callable(lo_fn) else None
+        comp_fn = getattr(engine, 'companion_snapshot', None)
+        mod_snap = comp_fn('ModulesInfo') if callable(comp_fn) else None
+        mod_payload = getattr(mod_snap, 'payload', None) if mod_snap is not None else None
+        return resolve_mining_laser_range_m(modules_info=mod_payload, loadout_modules=lo_mods)
+
     def _mining_sonar_excluded_ids(self) -> frozenset[tuple[int, int]]:
         """Read prospected and depleted asteroid persist_ids without cross-hub imports."""
         get_ship = getattr(self, '_latest_ship_state_snapshot', None)
@@ -52,11 +64,12 @@ class MiningSonarSyncMixin:
             for pid in raw:
                 if isinstance(pid, tuple) and len(pid) == 2 and type(pid[0]) is int and type(pid[1]) is int:
                     out.add(pid)
-        get_dep = getattr(self, '_mining_depleted_ids', None)
-        if callable(get_dep):
-            dep = get_dep()
-            if dep:
-                out.update(dep)
+        for getter_name in ('_mining_depleted_ids', '_mining_visited_ids'):
+            getter = getattr(self, getter_name, None)
+            if callable(getter):
+                ids = getter()
+                if ids:
+                    out.update(ids)
         return frozenset(out)
 
     def _mining_in_planetary_ring(self, *, refresh_from_provider: bool = False) -> bool:
@@ -248,6 +261,7 @@ class MiningSonarSyncMixin:
                 gui_focus=gui_focus,
                 dashboard_open=dash_open,
                 foreground=beacons_fg,
+                laser_range_m=self._equipped_mining_laser_range_m(),
             )
             self.state['mining_sonar'] = sonar.status()
 
@@ -380,6 +394,7 @@ class MiningSonarSyncMixin:
             ref_frame = build_mining_ref_frame_from_collision(col_snap)
 
         asteroids = tuple(getattr(local, 'asteroids', ()) or ())
+        sonar.update_context(laser_range_m=self._equipped_mining_laser_range_m())
         sonar.update_asteroids(
             asteroids,
             in_ring=True,
@@ -552,7 +567,11 @@ class MiningSonarSyncMixin:
             in_danger_now=(self._read_valid_state('warning.danger') is True),
             in_ring_now=in_ring_now,
         )
-        sonar.update_context(in_ring=in_ring_now, arbiter_allows=decision.allow_mining_sonar)
+        sonar.update_context(
+            in_ring=in_ring_now,
+            arbiter_allows=decision.allow_mining_sonar,
+            laser_range_m=self._equipped_mining_laser_range_m(),
+        )
         prev_dec = getattr(self, '_last_beacon_mode_decision', None)
         if decision.is_mining or (prev_dec is not None and getattr(prev_dec, 'is_mining', False)):
             self._last_beacon_mode_decision = decision

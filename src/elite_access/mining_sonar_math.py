@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Collection, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from native.universe.models import ReferenceFrame, RingAsteroidView
 
@@ -17,10 +17,17 @@ MAX_SONAR_RANGE_M = 12000.0
 MAX_SECONDARY_RANGE_M = 2500.0
 MAX_SECONDARY_ROCKS = 3
 
-OPTIMAL_RANGE_MIN_ENTER_M = 180.0
-OPTIMAL_RANGE_MAX_ENTER_M = 450.0
-OPTIMAL_RANGE_MIN_EXIT_M = 150.0
-OPTIMAL_RANGE_MAX_EXIT_M = 500.0
+DEFAULT_MINING_LASER_RANGE_M = 500.0
+MINING_LANCE_RANGE_M = 2000.0
+LASER_ENTER_RANGE_RATIO = 0.85
+LASER_EXIT_RANGE_RATIO = 0.95
+ASTEROID_FACE_RECESS_RATIO = 0.50
+MIN_EFFECTIVE_OPTIMAL_MAX_M = 140.0
+
+OPTIMAL_RANGE_MIN_ENTER_M = 80.0
+OPTIMAL_RANGE_MAX_ENTER_M = DEFAULT_MINING_LASER_RANGE_M * LASER_ENTER_RANGE_RATIO
+OPTIMAL_RANGE_MIN_EXIT_M = 50.0
+OPTIMAL_RANGE_MAX_EXIT_M = DEFAULT_MINING_LASER_RANGE_M * LASER_EXIT_RANGE_RATIO
 RANGE_CHIME_COOLDOWN_S = 1.8
 ACTIVE_MINING_HOLD_MAX_RANGE_M = 600.0
 
@@ -116,14 +123,124 @@ def compute_secondary_ping_params(surface_m: float) -> tuple[float, float, float
     return round(period_s, 3), round(gain, 4), round(pitch, 4)
 
 
-def is_in_optimal_mining_range(surface_m: float | None, *, was_in_range: bool) -> bool:
-    """Evaluate optimal laser-mining surface range with hysteresis (180..450 m / 150..500 m)."""
+def _mining_laser_base_range_m(item_id: str) -> float | None:
+    """Return official base maximum range (m) for a surface mining laser hardpoint item, or None."""
+    low = (item_id or '').strip().casefold()
+    if not low:
+        return None
+    if low == 'hpt_mininglaser_fixed_small_advanced' or ('mininglaser' in low and 'advanced' in low):
+        return MINING_LANCE_RANGE_M
+    if 'mininglaser' in low or 'miningvolley' in low:
+        return DEFAULT_MINING_LASER_RANGE_M
+    return None
+
+
+def _engineered_max_range_m(mod: Mapping[str, Any]) -> float | None:
+    """Extract engineered ``MaximumRange`` value (m) from a Journal Loadout module dict, if present."""
+    eng = mod.get('Engineering')
+    if not isinstance(eng, Mapping):
+        return None
+    modifiers = eng.get('Modifiers')
+    if not isinstance(modifiers, Sequence) or isinstance(modifiers, (str, bytes)):
+        return None
+    for entry in modifiers:
+        if not isinstance(entry, Mapping):
+            continue
+        label = str(entry.get('Label') or '').strip().casefold()
+        if label != 'maximumrange':
+            continue
+        val = entry.get('Value')
+        if not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val)):
+            fval = float(val)
+            if 100.0 <= fval <= 10000.0:
+                return fval
+    return None
+
+
+def resolve_mining_laser_range_m(
+    *,
+    modules_info: Mapping[str, Any] | None = None,
+    loadout_modules: Sequence[Mapping[str, Any]] | None = None,
+) -> float:
+    """Resolve effective mining laser maximum range (m) from Journal Loadout / ModulesInfo.
+
+    Prefers ``Loadout`` (which includes ``Engineering.Modifiers.MaximumRange``, e.g., 2500 m
+    pre-engineered Modified Mining Lasers) and falls back to ``ModulesInfo.json``. When multiple
+    mining lasers are equipped, uses the shortest active laser range so all lasers hit together.
+    """
+    sources: list[Sequence[Any]] = []
+    if isinstance(loadout_modules, Sequence) and not isinstance(loadout_modules, (str, bytes)) and loadout_modules:
+        sources.append(loadout_modules)
+    if isinstance(modules_info, Mapping):
+        mods = modules_info.get('Modules')
+        if isinstance(mods, Sequence) and not isinstance(mods, (str, bytes)) and mods:
+            sources.append(mods)
+
+    for mods in sources:
+        active_ranges: list[float] = []
+        all_ranges: list[float] = []
+        for mod in mods:
+            if not isinstance(mod, Mapping):
+                continue
+            item = str(mod.get('Item') or '')
+            base_m = _mining_laser_base_range_m(item)
+            if base_m is None:
+                continue
+            eff_m = _engineered_max_range_m(mod) or base_m
+            all_ranges.append(eff_m)
+            if mod.get('On') is not False:
+                active_ranges.append(eff_m)
+        chosen = active_ranges or all_ranges
+        if chosen:
+            return min(chosen)
+    return DEFAULT_MINING_LASER_RANGE_M
+
+
+def compute_optimal_mining_bounds_m(
+    *,
+    laser_range_m: float = DEFAULT_MINING_LASER_RANGE_M,
+    radius_m: float = 0.0,
+) -> tuple[float, float, float, float]:
+    """Return ``(min_enter, max_enter, min_exit, max_exit)`` surface distance bounds (m).
+
+    Compensates for irregular asteroid geometry whose physics ``radius_m`` is a circumscribing
+    bounding sphere (actual rock face can sit ~0.5 * radius_m inward) and keeps a 15% safety
+    margin inside the equipped mining laser's real maximum range.
+    """
+    lr = (
+        max(200.0, float(laser_range_m))
+        if (not isinstance(laser_range_m, bool) and isinstance(laser_range_m, (int, float)) and math.isfinite(float(laser_range_m)))
+        else DEFAULT_MINING_LASER_RANGE_M
+    )
+    rad = (
+        max(0.0, float(radius_m))
+        if (not isinstance(radius_m, bool) and isinstance(radius_m, (int, float)) and math.isfinite(float(radius_m)))
+        else 0.0
+    )
+    recess = rad * ASTEROID_FACE_RECESS_RATIO
+    max_enter = max(MIN_EFFECTIVE_OPTIMAL_MAX_M, lr * LASER_ENTER_RANGE_RATIO - recess)
+    max_exit = max(max_enter + 40.0, lr * LASER_EXIT_RANGE_RATIO - recess)
+    return (OPTIMAL_RANGE_MIN_ENTER_M, max_enter, OPTIMAL_RANGE_MIN_EXIT_M, max_exit)
+
+
+def is_in_optimal_mining_range(
+    surface_m: float | None,
+    *,
+    was_in_range: bool,
+    radius_m: float = 0.0,
+    laser_range_m: float = DEFAULT_MINING_LASER_RANGE_M,
+) -> bool:
+    """Evaluate optimal laser-mining surface range with hysteresis and bounding-sphere compensation."""
     if surface_m is None or not math.isfinite(surface_m) or surface_m < 0.0:
         return False
+    min_enter, max_enter, min_exit, max_exit = compute_optimal_mining_bounds_m(
+        laser_range_m=laser_range_m,
+        radius_m=radius_m,
+    )
     d = float(surface_m)
     if was_in_range:
-        return OPTIMAL_RANGE_MIN_EXIT_M <= d <= OPTIMAL_RANGE_MAX_EXIT_M
-    return OPTIMAL_RANGE_MIN_ENTER_M <= d <= OPTIMAL_RANGE_MAX_ENTER_M
+        return min_exit <= d <= max_exit
+    return min_enter <= d <= max_enter
 
 
 def is_aimed_at_asteroid(off_axis_deg: float | None, *, in_front: bool, was_aimed: bool) -> bool:
@@ -141,12 +258,14 @@ def project_ring_asteroids(
     excluded_persist_ids: Collection[tuple[int, int]] = (),
     active_mining_persist_id: tuple[int, int] | None = None,
     max_range_m: float = MAX_SONAR_RANGE_M,
+    hold_max_range_m: float = ACTIVE_MINING_HOLD_MAX_RANGE_M,
 ) -> list[ProjectedAsteroid]:
-    """Filter eligible unprospected rocks (plus optional active-mining hold <= 600 m) and reproject."""
+    """Filter eligible unprospected rocks (plus optional active-mining hold) and reproject."""
     if not asteroids:
         return []
     excluded = set(excluded_persist_ids) if excluded_persist_ids else set()
     use_frame = ref_frame is not None and ref_frame.is_valid()
+    eff_hold_max = max(ACTIVE_MINING_HOLD_MAX_RANGE_M, float(hold_max_range_m))
     out: list[ProjectedAsteroid] = []
     for rock in asteroids:
         pid = getattr(rock, 'persist_id', None)
@@ -166,7 +285,7 @@ def project_ring_asteroids(
             if not math.isfinite(dist_m) or dist_m < 1e-3:
                 continue
             surface_m = max(0.0, dist_m - radius_m)
-            if surface_m > max_range_m or (is_held and surface_m > ACTIVE_MINING_HOLD_MAX_RANGE_M):
+            if surface_m > max_range_m or (is_held and surface_m > eff_hold_max):
                 continue
             in_front = fwd_m >= 0.0
             az_deg = math.degrees(math.atan2(right_m, fwd_m))
@@ -181,7 +300,7 @@ def project_ring_asteroids(
                 or dist_m < 1e-3
                 or not math.isfinite(surface_m)
                 or surface_m > max_range_m
-                or (is_held and surface_m > ACTIVE_MINING_HOLD_MAX_RANGE_M)
+                or (is_held and surface_m > eff_hold_max)
             ):
                 continue
             fwd_m = float(getattr(rock, 'fwd_m', 0.0) or 0.0)
