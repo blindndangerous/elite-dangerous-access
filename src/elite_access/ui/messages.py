@@ -89,11 +89,10 @@ class MessagesMixin:
         details = self.current_details_text()
         if details:
             return details
-        with self._lock:
-            snap = self._current_snapshot or self._prev_announced
-            if snap is None or self._paused_for_dashboard:
-                return None
-            return getattr(snap, 'reader_lines', None) or None
+        snap = self.current_review_snapshot()
+        if snap is None:
+            return None
+        return getattr(snap, 'reader_lines', None) or None
 
     def message_is_current(self, message: SpeechMessage) -> bool:
         with self._lock:

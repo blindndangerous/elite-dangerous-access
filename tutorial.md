@@ -96,7 +96,7 @@ Opening an entry in the Navigation list reads its facts and description in full.
 1. `Left Alt + Down Arrow`: Next line. A line is one fact, such as "Has Rings: Yes", or one sentence.
 2. `Left Alt + Up Arrow`: Previous line.
 
-At the last or first line, the same line is read again. Focus stays on the pop-up's button, so `Space` still activates it. These two keys also read the open mission on the Mission Board, the goods in the Commodities Market and the summary on the Fire Groups tab, all described next. Everywhere else the game receives them.
+At the last or first line, the same line is read again. Focus stays on the pop-up's button, so `Space` still activates it. These two keys also read the open mission on the Mission Board, the goods in the Commodities Market, the summary on the Fire Groups tab, and descriptions or multi-line details on other in-game menus (such as Outfitting, Shipyard, Codex, Powerplay, GalNet, and dialogs). On plain single-line buttons and outside menus, the game receives them normally.
 
 ### Reading a Mission
 In the list of the Mission Board, each mission says its name, destination, and reward. Press `Space` to open one.

@@ -104,13 +104,20 @@ class LineReaderTests(unittest.TestCase):
 
         for other in (_snap(popup=None), _snap(description=None), _snap(root='MapUIApp')):
             provider._current_snapshot = other
+            self.assertIsNone(provider.current_details_text())
+        for plain in (_snap(description=None), _snap(popup=None, description=None)):
+            provider._current_snapshot = plain
             self.assertFalse(active())
+        provider._current_snapshot = _snap(popup=None)
+        self.assertTrue(active())
+        worker._handle_hud_hotkey('line_next')
+        self.assertEqual(delivered[-1].text, LINES[0])
         provider._current_snapshot = _snap()
         self.assertTrue(active())
         provider._clear_live_locked(keep_history=False)
         self.assertFalse(active())
         worker._handle_hud_hotkey('line_next')
-        self.assertEqual(len(delivered), 3)
+        self.assertEqual(len(delivered), 4)
 
 
 if __name__ == '__main__':

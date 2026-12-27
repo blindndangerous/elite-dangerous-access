@@ -107,6 +107,12 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 ### E. 비포커스 `왼쪽 Alt + 방향키` 리뷰 표면 추가하기
 포커스가 닿지 않는 화면 영역은 `ReviewCursorRouter`(`src/elite_access/review_cursor.py`)가 단일 2축 규약으로 중계합니다. `왼쪽 Alt + 위/아래`는 세로(줄·행), `왼쪽 Alt + 좌/우`는 가로(열·객체) 이동을 담당하며, 사용하지 않는 축은 비활성으로 유지해 해당 방향키를 게임에 그대로 통과시킵니다.
 
+`build_default_review_router()`는 PR #65의 `LineReader`(`src/elite_access/line_reader.py`)를 호환성을 위해 수정 없이 유지하면서 3계층 우선순위로 표면을 연결합니다.
+
+1. **기본 표면(최우선):** `details_popup`, 은하 지도(`map_panel_text`, `galaxy_map_3d`), 그리고 `router.register(...)`로 등록하는 전용 어댑터(예: 아웃피팅·마켓 스펙용 1D/2D `GridReviewSurface`).
+2. **구조화된 `reader_lines` 폴백(`fallback=True`):** 화면이 직접 제공한 `snap.reader_lines`(임무 게시판, 상품 시장, 발사 그룹, `generic_ui` 동반 패널)를 읽습니다.
+3. **범용 `generic_text` 폴백(`fallback=True`):** `description`, `companion_texts` 또는 여러 줄 `texts`가 있는 모든 활성 스냅샷에서 `왼쪽 Alt + 위/아래` 한 줄 읽기를 자동으로 제공하며, 짧은 1줄 버튼과 텍스트 입력창에서는 비활성으로 남습니다.
+
 1. 팝업이나 패널 설명 같은 1차원 텍스트는 PR #65의 `LineReader`를 수정 없이 감싸는 `TextLineReviewSurface`를 사용합니다.
 2. 아웃피팅·마켓 스펙 같은 1차원 항목 목록이나 2차원 비교 표는 `GridTable` + `GridReviewSurface`를 사용합니다. 1열 표는 `왼쪽 Alt + 좌/우`를 자동으로 비워 두고, 끝 경계에서는 현재 셀을 간결하게 다시 읽으며, `preserve_position=True`(기본값)로 항목을 옮겨도 같은 행 제목과 열 위치를 유지해 비교하기 쉽게 합니다.
 3. 커스텀 화면은 `ReviewSurface` 프로토콜(`name`, `sync(context) -> ReviewAxes`, `move(axis, step) -> str | None`, `reset()`)을 구현해 `ReviewCursorRouter`에 등록합니다(필요 시 축별 `vertical_repeat` / `horizontal_repeat` 허용). `DashboardKeyGate`나 `HotkeysMixin`을 직접 수정하지 않고 `UIProvider.current_review_snapshot()`으로 스냅샷을 읽으면 됩니다.

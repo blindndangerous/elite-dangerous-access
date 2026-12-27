@@ -107,6 +107,12 @@ The runtime combines strictly read-only process telemetry with official game fil
 ### E. Adding a Non-Focusable `Left Alt + Arrow` Review Surface
 Non-focusable screen regions share a single 2-axis convention routed by `ReviewCursorRouter` (`src/elite_access/review_cursor.py`): `Left Alt + Up/Down` steps vertically through lines or rows, and `Left Alt + Left/Right` steps horizontally through columns or objects. Unused axes stay inactive so those arrows continue passing through to Elite Dangerous.
 
+`build_default_review_router()` layers surfaces in 3 priority tiers while leaving PR #65's `LineReader` (`src/elite_access/line_reader.py`) untouched for compatibility:
+
+1. **Primary surfaces (highest priority):** `details_popup`, Galaxy Map (`map_panel_text`, `galaxy_map_3d`), and any specialized adapter registered with `router.register(...)` (such as 1D/2D `GridReviewSurface` tables for Outfitting or Market specs).
+2. **Structured `reader_lines` fallback (`fallback=True`):** Serves screen-provided `snap.reader_lines` (Mission Board, Commodities Market, Fire Groups, and `generic_ui` companion panes).
+3. **Universal `generic_text` fallback (`fallback=True`):** Automatically provides 1D `Left Alt + Up/Down` reading on any active snapshot with a `description`, `companion_texts`, or multi-line `texts`, while staying inactive on plain single-line buttons and text inputs.
+
 1. Use `TextLineReviewSurface` (wrapping PR #65's `LineReader` untouched) for 1D text such as pop-ups or side-panel descriptions.
 2. Use `GridTable` + `GridReviewSurface` for 1D spec lists or 2D comparison tables (such as Outfitting or Market specs). Single-column tables leave `Left Alt + Left/Right` free automatically, edges repeat the current cell concisely, and `preserve_position=True` (default) keeps the matching row header and column across item changes.
 3. Implement the `ReviewSurface` protocol (`name`, `sync(context) -> ReviewAxes`, `move(axis, step) -> str | None`, `reset()`) for custom views (with optional per-axis `vertical_repeat` / `horizontal_repeat`), register it on `ReviewCursorRouter`, and read active snapshots through `UIProvider.current_review_snapshot()` instead of modifying `DashboardKeyGate` or `HotkeysMixin`.
