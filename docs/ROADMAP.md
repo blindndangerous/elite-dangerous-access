@@ -2,7 +2,7 @@
 
 > **Language / 언어:** English (default) | [한국어 (ROADMAP-kr.md)](ROADMAP-kr.md)  
 > **Related Docs:** [README](../README.md) | [Known Issues](KNOWN-ISSUES.md) | [Player Tutorial](../tutorial.md)  
-> **Last Updated:** 2026-12-15 (KST)
+> **Last Updated:** 2026-12-27 (KST)
 
 ---
 
@@ -26,13 +26,16 @@ Everything below is available now in the Live ship game (**Elite Dangerous: Hori
 2. **Flight, Hyperspace & Supercruise:**
    - 3D directional audio beacon for destinations and cargo scooping, 3D proximity and obstacle soundscapes, Supercruise 7-second deceleration coaching, `SAFE DISENGAGE READY` alerts, route and fuel checks, and automatic post-jump star safety (0% arrival dethrottle + automatic 3D beacon).
    - Full Spectrum System Scanner (`FSS`): speech, beacon ticks, and tones for tuning, aiming, and identifying the signals of a system.
-3. **Docking & Planetary Surface Ports:**
+3. **Universe Awareness & Laser Mining (Game Build 4.5.0.2):**
+   - Pure in-memory system, body, planetary ring, asteroid belt, station, and signal briefings (`Left Alt + U`, `/` -> `U`).
+   - 3D mining asteroid sonar (`Left Alt + N`) adapted to your equipped mining laser range and asteroid size, live mining status (`Left Alt + K`), automatic prospector mineral, depletion, refinery, limpet, cargo, and hostile-threat alerts, and quiet collector-limpet proximity filtering that preserves real collision warnings.
+4. **Docking & Planetary Surface Ports:**
    - 7.5 km docking-range callouts, smooth **Advanced Docking Computer** use, manual landing-pad alignment (`Left Alt + L`) inside stations and on exterior pads once docking is granted, and planetary **Orbital Cruise**, **Glide**, altitude/gravity, and horizon audio cues for surface starports.
-4. **Manual Space Combat & Emergencies:**
+5. **Manual Space Combat & Emergencies:**
    - Stereo audio crosshair with elevation cues and a steady firing-cone lock tone, customizable combat sound effects, 3D audio for nearby ships, shield/hull/heat/module alerts with active defense key hints, interdiction guidance, and accidental `Tab` boost protection.
-5. **Controls, Accessible Launcher & Portable Download:**
+6. **Controls, Accessible Launcher & Portable Download:**
    - `/` ship dashboard with 23 ship controls, `Left Alt` flight shortcuts, `EliteAccessKeyboard` v2 preset designed to avoid NVDA conflicts, integrated **Elite Launcher** tabs (Steam launch, direct game-version selection, updates and file validation, launcher settings, and launcher GalNet news), and a ready-to-run Windows portable ZIP.
-6. **Optional Community Data Sharing (EDDN — Off by Default):**
+7. **Optional Community Data Sharing (EDDN — Off by Default):**
    - A single accessible checkbox in the launcher (`Share anonymized market and system data with EDDN`, shortcut `Alt + E`), **strictly off by default** so nothing is sent unless you opt in.
    - When turned on in Live play, shares anonymized system, station, market, outfitting, and shipyard updates—never your Commander name or personal logs—to help keep **Inara**, **Spansh**, and **EDSM** up to date without needing a separate uploader app.
 
@@ -58,8 +61,8 @@ Everything below is available now in the Live ship game (**Elite Dangerous: Hori
    - Audio and speech guidance for Detailed Surface Scanner (`DSS`) probe aiming and mapping coverage.
 2. **Surface Recon Vehicle (SRV):**
    - SRV cockpit instruments, Wave Scanner sound and speech guidance, slope/roll warnings, turret aiming, and surface material scooping.
-3. **Asteroid Mining & Refining:**
-   - Prospector and collector limpet status, asteroid mineral readouts, refinery bin management, and laser/core mining feedback.
+3. **Deep-Core, Subsurface & Surface Abrasion Mining:**
+   - Pulse Wave Analyser guidance, fissure and seismic-charge timing for deep-core cracking, subsurface displacement drills, and surface abrasion deposits (laser mining and refining are already playable today).
 4. **More Full-Screen Interfaces:**
    - GalNet news reader, Powerplay 2.0 screens, Fleet Carrier management polish, Squadrons refinements, and deeper Engineers workshop details.
 
