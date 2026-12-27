@@ -591,12 +591,25 @@ class KeyboardPresetTests(unittest.TestCase):
         from elite_access.launcher_controller import shortcut_help_text
 
         specs = {s.action: s for s in KEYBOARD_PRESET_SPECS}
-        self.assertEqual(specs['ExplorationFSSCameraPitchIncreaseButton'].key, 'Key_I')
-        self.assertIn('위로', specs['ExplorationFSSCameraPitchIncreaseButton'].label_kr)
-        self.assertEqual(specs['ExplorationFSSCameraPitchIncreaseButton'].label_en, 'FSS Camera Look Up')
-        self.assertEqual(specs['ExplorationFSSCameraPitchDecreaseButton'].key, 'Key_K')
-        self.assertIn('아래로', specs['ExplorationFSSCameraPitchDecreaseButton'].label_kr)
-        self.assertEqual(specs['ExplorationFSSCameraPitchDecreaseButton'].label_en, 'FSS Camera Look Down')
+        # Elite Dangerous FSS pitch buttons act opposite to their tag names:
+        # Decrease tilts the camera UP and Increase tilts the camera DOWN.
+        self.assertEqual(specs['ExplorationFSSCameraPitchDecreaseButton'].key, 'Key_I')
+        self.assertIn('위로', specs['ExplorationFSSCameraPitchDecreaseButton'].label_kr)
+        self.assertEqual(specs['ExplorationFSSCameraPitchDecreaseButton'].label_en, 'FSS Camera Look Up')
+        self.assertEqual(specs['ExplorationFSSCameraPitchIncreaseButton'].key, 'Key_K')
+        self.assertIn('아래로', specs['ExplorationFSSCameraPitchIncreaseButton'].label_kr)
+        self.assertEqual(specs['ExplorationFSSCameraPitchIncreaseButton'].label_en, 'FSS Camera Look Down')
+
+        apply_keyboard_preset(directory=self.bdir, install_root=self.install)
+        tree = ET.parse(self.bdir / PRESET_FILENAME)
+        root_el = tree.getroot()
+        dec = root_el.find('ExplorationFSSCameraPitchDecreaseButton/Primary')
+        inc = root_el.find('ExplorationFSSCameraPitchIncreaseButton/Primary')
+        self.assertIsNotNone(dec)
+        self.assertIsNotNone(inc)
+        assert dec is not None and inc is not None
+        self.assertEqual(dec.attrib.get('Key'), 'Key_I')
+        self.assertEqual(inc.attrib.get('Key'), 'Key_K')
 
         self.assertEqual(specs['BuggyPitchUpButton'].key, 'Key_I')
         self.assertIn('위로', specs['BuggyPitchUpButton'].label_kr)
