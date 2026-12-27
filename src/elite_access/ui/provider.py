@@ -289,6 +289,7 @@ class UIProvider(
     def set_gui_focus(self, gui_focus: int | None, *, paused_for_dashboard: bool = False) -> None:
         value = gui_focus if type(gui_focus) is int and 1 <= gui_focus <= 11 else None
         paused = bool(paused_for_dashboard)
+        wake_only = False
         with self._lock:
             native_fresh = (
                 self._last_native_status is not None
@@ -299,33 +300,38 @@ class UIProvider(
             gui_changed = (effective_value != self._gui_focus)
             paused_changed = (paused != self._paused_for_dashboard)
             if not gui_changed and not paused_changed:
-                return
-            self._gui_focus = effective_value
-            self._paused_for_dashboard = paused
-            if gui_changed:
-                self._gui_focus_epoch += 1
-                if effective_value != 5:
-                    self._outfitting_header_announced = False
-                    self._last_outfitting_header_text = None
-                if effective_value != 6 and self._on_map_canvas:
-                    self._on_map_canvas = False
-                    self.publication_ready.set()
-            self._absent_streak = 0
-            if effective_value is not None or paused:
-                self._cockpit_ui_absent_confirmed = False
-            if effective_value is not None and not self._paused_for_dashboard:
-                self._settle_retries = max(self._settle_retries, 6)
-            if paused_changed or self._paused_for_dashboard:
-                self._clear_live_locked(keep_history=False)
-            elif gui_changed:
-                # Status.json GuiFocus often lags Scaleform transitions by ~50-300ms.
-                # Preserve history (and any matching live message) when we already observed
-                # or announced the destination screen (e.g. Station Menu after Backspace
-                # from Starport Services) so the readout is never duplicated.
-                keep_history = self._snapshot_matches_gui_focus(self._prev_announced, effective_value)
-                if not self._snapshot_matches_gui_focus(self._current_snapshot, effective_value):
-                    self._clear_live_locked(keep_history=keep_history)
-            self._wake.set()
+                if native_fresh and value != self._gui_focus:
+                    self._wake.set()
+                    wake_only = True
+                else:
+                    return
+            if not wake_only:
+                self._gui_focus = effective_value
+                self._paused_for_dashboard = paused
+                if gui_changed:
+                    self._gui_focus_epoch += 1
+                    if effective_value != 5:
+                        self._outfitting_header_announced = False
+                        self._last_outfitting_header_text = None
+                    if effective_value != 6 and self._on_map_canvas:
+                        self._on_map_canvas = False
+                        self.publication_ready.set()
+                self._absent_streak = 0
+                if effective_value is not None or paused:
+                    self._cockpit_ui_absent_confirmed = False
+                if effective_value is not None and not self._paused_for_dashboard:
+                    self._settle_retries = max(self._settle_retries, 6)
+                if paused_changed or self._paused_for_dashboard:
+                    self._clear_live_locked(keep_history=False)
+                elif gui_changed:
+                    # Status.json GuiFocus often lags Scaleform transitions by ~50-300ms.
+                    # Preserve history (and any matching live message) when we already observed
+                    # or announced the destination screen (e.g. Station Menu after Backspace
+                    # from Starport Services) so the readout is never duplicated.
+                    keep_history = self._snapshot_matches_gui_focus(self._prev_announced, effective_value)
+                    if not self._snapshot_matches_gui_focus(self._current_snapshot, effective_value):
+                        self._clear_live_locked(keep_history=keep_history)
+                self._wake.set()
         if self._input_gate is not None:
             self._input_gate.wake_waiters()
 

@@ -595,6 +595,10 @@ class GalaxyMapSnapAssist:
                         cam_chk = self._camera_reader()
                     except Exception:
                         cam_chk = None
+                    ab = _aborted()
+                    if ab is not None:
+                        self._finish(gen, ab)
+                        return
                     if cam_chk is not None and cam_chk.selected_system_address == target_addr:
                         self._finish(gen, GalaxyMapSnapResult('selected', star.star_system, target_addr, 0.0, pulses, 'selected'))
                     else:

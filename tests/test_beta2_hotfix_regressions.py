@@ -258,6 +258,89 @@ class Beta2HotfixRegressionTests(unittest.TestCase):
         finally:
             svc.stop(1.0)
 
+    def test_speech_interrupt_races_with_completion_never_silences_current_item_ko_en(self) -> None:
+        snap_a = UIFocusSnapshot(
+            screen_kind='main_menu', root_class='MainMenuApp', screen_label='Main Menu',
+            section_name=None, section_label=None, popup_label=None,
+            control_name='continue', control_class='Button', texts=('Continue',), enabled=True,
+        )
+        snap_b = UIFocusSnapshot(
+            screen_kind='main_menu', root_class='MainMenuApp', screen_label='Main Menu',
+            section_name=None, section_label=None, popup_label=None,
+            control_name='options', control_class='Button', texts=('Options',), enabled=True,
+        )
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                # 1. message_started -> message_interrupted -> stale message_finished('completed')
+                prov = UIProvider(
+                    Path('C:/synthetic'),
+                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                    _reader_factory=lambda _p: _DummyReader(),
+                )
+                prov._context = CONTEXT
+                prov._host_stop = threading.Event()
+                msg_b = _make_focus_msg('Options', seq=10)
+                with prov._lock:
+                    prov._announced_sig = snap_a.signature
+                    prov._prev_announced = snap_a
+                    prov._current_snapshot = snap_b
+                    prov._current_message = msg_b
+                prov.message_started(msg_b)
+                prov.message_interrupted(msg_b)
+                self.assertEqual(prov._announced_sig, snap_a.signature)
+                # Late completion callback for the already-interrupted message must NOT re-commit snap_b.
+                prov.message_finished(msg_b, {'outcome': 'completed'}, True)
+                self.assertEqual(prov._announced_sig, snap_a.signature)
+                self.assertIs(prov._prev_announced, snap_a)
+                # Re-publishing snap_b succeeds instead of being silently suppressed.
+                self.assertTrue(prov._publish(snap_b, time.monotonic_ns(), None))
+
+                # 2. SpeechService: cancel while speak() is in flight with a pending focus item
+                #    skips stop_in_flight, but MUST still report outcome='cancelled' on finish.
+                entered = threading.Event()
+                release = threading.Event()
+                outcomes: list[tuple[str, str]] = []
+
+                class _BlockingBackend:
+                    name = 'dummy-blocking'
+
+                    def speak(self, text: str, interrupt: bool = True) -> int:
+                        if text == 'Options':
+                            entered.set()
+                            release.wait(timeout=2.0)
+                        return 0
+
+                    def braille(self, _text: str) -> int:
+                        return 0
+
+                    def stop(self) -> int:
+                        return 0
+
+                svc = SpeechService(
+                    _BlockingBackend(),
+                    is_current=lambda _m: True,
+                    on_message_finished=lambda m, r, _ok: outcomes.append((m.text, str(r.get('outcome')))),
+                )
+                try:
+                    m1 = _make_focus_msg('Options', seq=11)
+                    m2 = _make_focus_msg('Social', seq=12)
+                    svc.enqueue([m1])
+                    self.assertTrue(entered.wait(timeout=1.5))
+                    # Mark m1 cancelled via interrupt_focus, then enqueue m2 before releasing speak().
+                    with svc._cond:
+                        svc._active_cancelled_seq = svc._active_seq
+                        svc._active_cancel_reason = 'navigation_keydown'
+                    svc.enqueue([m2])
+                    release.set()
+                    deadline = time.monotonic() + 2.0
+                    while len(outcomes) < 2 and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertEqual(outcomes[0], ('Options', 'cancelled'))
+                    self.assertEqual(outcomes[1], ('Social', 'completed'))
+                finally:
+                    release.set()
+                    svc.stop(1.0)
+
     def test_rapid_navigation_keydown_within_180ms_does_not_respeak_previous_row(self) -> None:
         def _nav_row(name: str, index: int) -> UIFocusSnapshot:
             return UIFocusSnapshot(
@@ -451,48 +534,52 @@ class Beta2HotfixRegressionTests(unittest.TestCase):
                     self.assertTrue(prov.stop().complete)
 
     def test_build_mismatch_and_access_denied_backoff_without_125hz_spin(self) -> None:
-        for exc, expected_reason in (
-            (ValueError('scaleform_ui_handler_identity_mismatch'), 'ui_build_unsupported'),
-            (PermissionError('open_process_failed'), 'ui_access_denied'),
-        ):
-            with self.subTest(reason=expected_reason):
-                attempts = 0
+        for lang in ('ko', 'en'):
+            for exc, expected_reason in (
+                (ValueError('scaleform_ui_handler_identity_mismatch'), 'ui_build_unsupported'),
+                (PermissionError('open_process_failed'), 'ui_access_denied'),
+            ):
+                with self.subTest(lang=lang, reason=expected_reason), use_language(lang):
+                    attempts = 0
 
-                class _FailingReader:
-                    def read_focus(self, _ctx, *, gui_focus=None, should_abort=None):
-                        nonlocal attempts
-                        attempts += 1
-                        raise exc
+                    class _FailingReader:
+                        def read_focus(self, _ctx, *, gui_focus=None, should_abort=None):
+                            nonlocal attempts
+                            attempts += 1
+                            raise exc
 
-                    def close(self):
-                        return CLOSED
+                        def close(self):
+                            return CLOSED
 
-                stop = threading.Event()
-                owned = object()
-                gate = InputEpochGate(CONTEXT, owned)
-                gate.bind()
-                gate.foreground(True, neutral=True)
-                prov = UIProvider(
-                    Path('C:/synthetic'),
-                    host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
-                    _reader_factory=lambda _p: _FailingReader(),
-                )
-                prov.bind_input_gate(gate)
-                prov.start(CONTEXT, owned_handle=owned, stop=stop)
-                try:
-                    st = _wait_for_reason(prov, expected_reason, timeout=2.0)
-                    self.assertEqual(st['reason'], expected_reason)
-                    # Hold briefly after the failure registers to confirm the 5s backoff
-                    # (a 125 Hz spin would invoke read_focus ~18 times in 0.15s).
-                    time.sleep(0.15)
-                    self.assertLessEqual(attempts, 2)
-                    recs = prov.drain_records()
-                    err_recs = [r for r in recs if r.get('kind') == 'ui_read_error']
-                    self.assertEqual(len(err_recs), 1)
-                    self.assertEqual(err_recs[0].get('reason'), expected_reason)
-                finally:
-                    stop.set()
-                    self.assertTrue(prov.stop().complete)
+                    stop = threading.Event()
+                    owned = object()
+                    gate = InputEpochGate(CONTEXT, owned)
+                    gate.bind()
+                    gate.foreground(True, neutral=True)
+                    prov = UIProvider(
+                        Path('C:/synthetic'),
+                        host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+                        _reader_factory=lambda _p: _FailingReader(),
+                    )
+                    prov.bind_input_gate(gate)
+                    prov.start(CONTEXT, owned_handle=owned, stop=stop)
+                    try:
+                        st = _wait_for_reason(prov, expected_reason, timeout=2.0)
+                        self.assertEqual(st['reason'], expected_reason)
+                        # Rapid keypresses and _wake signals during the 5s backoff must NOT break backoff.
+                        for _ in range(5):
+                            gate.event(ord('W'), True)
+                            gate.event(ord('W'), False)
+                            prov._wake.set()
+                            time.sleep(0.03)
+                        self.assertLessEqual(attempts, 2)
+                        recs = prov.drain_records()
+                        err_recs = [r for r in recs if r.get('kind') == 'ui_read_error']
+                        self.assertEqual(len(err_recs), 1)
+                        self.assertEqual(err_recs[0].get('reason'), expected_reason)
+                    finally:
+                        stop.set()
+                        self.assertTrue(prov.stop().complete)
 
     def test_data_flow_hub_uses_single_batched_read_subtrees(self) -> None:
         class _FakeSession:

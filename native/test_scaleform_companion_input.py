@@ -408,6 +408,38 @@ class TestCompanionInputScope(unittest.TestCase):
             ('Limpets', '19 / 96 (-1)'),
         )
 
+    def test_format_ui_focus_handles_partial_prev_obs_stub_with_companion_texts_ko_and_en(self) -> None:
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        stub = SimpleNamespace(
+            root_class='Outfitting3App',
+            screen_label='Outfitting',
+            section_name=None,
+            popup_label=None,
+            description=None,
+            is_text_input=False,
+        )
+        snap = UIFocusSnapshot(
+            screen_kind='station_service',
+            root_class='Outfitting3App',
+            screen_label='Outfitting',
+            section_name='Hardpoints',
+            section_label='Hardpoints',
+            popup_label=None,
+            control_name='confirmBtn',
+            control_class='core.components::Button',
+            texts=('Confirm',),
+            companion_texts=('1 / 4 (+1)', '25,000 Cr'),
+            focus_locked=True,
+        )
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), patch.dict(os.environ, {'ELITE_ACCESS_LANG': lang}):
+                spoken = focus_format.format_ui_focus(snap, prev_obs=stub)
+                self.assertIn('Confirm', spoken)
+                self.assertIn('1 / 4 (+1)', spoken)
+
 
 if __name__ == '__main__':
     unittest.main()

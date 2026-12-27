@@ -72,6 +72,7 @@ class TransitionsMixin:
             'control_name', 'control_class', 'texts', 'description',
             'slot_id', 'enabled', 'toggled', 'expanded',
             'is_text_input', 'input_value', 'is_editing', 'is_wait_state',
+            'companion_texts', 'focus_locked',
         ):
             if getattr(prev_obs, attr, None) != getattr(snapshot, attr, None):
                 return False
@@ -89,6 +90,7 @@ class TransitionsMixin:
             'popup_label', 'control_name', 'control_class', 'texts', 'focused_index',
             'slot_id', 'enabled', 'toggled', 'expanded',
             'is_text_input', 'input_value', 'is_editing', 'is_wait_state',
+            'companion_texts', 'focus_locked',
         ):
             if getattr(prev_obs, attr, None) != getattr(snapshot, attr, None):
                 return False
@@ -408,13 +410,16 @@ class TransitionsMixin:
                 self._reason, self._error_type = f'ui_focus:{snapshot.screen_kind}', None
                 self._last_observed_reason = self._reason
                 return False
-            if snapshot.signature == self._announced_sig or self._is_transient_index_drop(self._prev_announced, snapshot):
+            same_announced_sig = (snapshot.signature == self._announced_sig)
+            if same_announced_sig or self._is_transient_index_drop(self._prev_announced, snapshot):
                 self._transition_candidate_sig = None
                 self._transition_candidate_since_ns = None
                 self._transition_confirm_pending = False
                 self._current_snapshot = self._last_row_snapshot = snapshot
                 self._current_completed_ns = completed_ns
                 self._current_stamp = stamp
+                if same_announced_sig:
+                    self._prev_announced = snapshot
                 self._update_focus_flags_locked(snapshot)
                 self._reason, self._error_type = f'ui_focus:{snapshot.screen_kind}', None
                 self._last_observed_reason = self._reason
@@ -496,6 +501,15 @@ class TransitionsMixin:
                     popup_label=None,
                     description=None,
                     is_text_input=False,
+                    control_name=None,
+                    control_class=None,
+                    texts=(),
+                    enabled=True,
+                    focused_index=None,
+                    toggled=None,
+                    expanded=None,
+                    companion_texts=(),
+                    focus_locked=False,
                 )
                 if intra_outf_return
                 else self._prev_announced
@@ -698,6 +712,15 @@ class TransitionsMixin:
                 return
             if self._wake.wait(min(remaining, 0.05)):
                 return
+
+    def _wait_backoff(self, delay: float) -> None:
+        """Wait out a hard backoff (unsupported build / access denied), ignoring keypress wakes."""
+        deadline = time.monotonic() + delay
+        while not self._cancel.is_set() and (self._host_stop is None or not self._host_stop.is_set()):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            self._cancel.wait(min(remaining, 0.05))
 
     @staticmethod
     def _is_full_orbital_snapshot(snap) -> bool:

@@ -127,6 +127,10 @@ class MessagesMixin:
                 ) = self._last_started_rollback
             else:
                 self._announced_sig = None
+        if self._current_message is message:
+            self._current_message = None
+        if self._pending is message:
+            self._pending = None
         self._pre_start_announced = None
         self._last_started_message = None
         self._last_started_sig = None
@@ -170,7 +174,10 @@ class MessagesMixin:
                     if not cleanup_verified or result.get('outcome') != 'completed':
                         if self._last_outfitting_header_text == message.text:
                             self._outfitting_header_announced = False
-                elif cleanup_verified and result.get('outcome') == 'completed' and self._current_snapshot is not None:
+                elif (cleanup_verified
+                      and result.get('outcome') == 'completed'
+                      and self._current_snapshot is not None
+                      and message is self._last_started_message):
                     self._announced_sig = self._current_snapshot.signature
                     self._prev_announced = self._current_snapshot
                     self._prev_announced_ui_root = self._current_ui_root
