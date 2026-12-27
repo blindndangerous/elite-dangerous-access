@@ -35,7 +35,7 @@ jobs:
           uv run python -m unittest native/test_collector_batch.py -q
 
       - name: Syntax check Python modules
-        run: uv run python -m compileall -q native src tests access.py access_gui.py
+        run: uv run python -m compileall -q native src tests scripts access.py access_gui.py
 
       - name: Run offline unit tests (Korean locale)
         env:
