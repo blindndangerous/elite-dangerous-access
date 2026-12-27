@@ -652,18 +652,35 @@ class RequestPollingMixin:
             with self._lock:
                 gm_enabled = bool(getattr(self, '_galmap_monitor_enabled', False))
                 gm_cb = getattr(self, '_galmap_monitor_callback', None)
-                gm_iv = float(getattr(self, '_galmap_monitor_interval_s', 0.40))
+                gm_iv = float(getattr(self, '_galmap_monitor_interval_s', 0.16))
                 gm_gf = getattr(self, '_gui_focus', None)
                 gm_paused = bool(getattr(self, '_paused_for_dashboard', False))
+                on_map_canvas_now = bool(getattr(self, '_on_map_canvas', False))
+                in_map_ui_panel = bool(
+                    getattr(self, '_in_text_input', False)
+                    or (
+                        self._current_snapshot is not None
+                        and not on_map_canvas_now
+                        and getattr(self._current_snapshot, 'root_class', None) == 'MapUIApp'
+                    )
+                )
                 gm_busy = bool(
                     getattr(self, '_focus_refresh_requested', False)
                     or getattr(self, '_focus_speech_suppressed', False)
-                    or self._settle_retries > 0
+                    or (not on_map_canvas_now and self._settle_retries > 0)
                 )
+                gm_press_seen = getattr(self, '_ui_press_epoch_seen', None)
+            if not gm_busy and not on_map_canvas_now and gate is not None and hasattr(gate, 'ui_press_epoch'):
+                try:
+                    if gate.ui_press_epoch() != gm_press_seen:
+                        gm_busy = True
+                except Exception:
+                    pass
             gm_elapsed = time.monotonic() - getattr(loop_state, 'last_galmap_monitor_poll', 0.0)
             if (
                 gm_enabled
                 and not gm_paused
+                and not in_map_ui_panel
                 and fg_ns
                 and gm_gf == 6
                 and gm_elapsed >= gm_iv
@@ -672,8 +689,25 @@ class RequestPollingMixin:
                 gm_fn = getattr(reader, 'read_galaxy_map', None)
                 if callable(gm_fn):
                     loop_state.last_galmap_monitor_poll = time.monotonic()
+
+                    def _gm_abort(_gate=gate, _ps=gm_press_seen, _on_canvas=on_map_canvas_now) -> bool:
+                        if self._cancel.is_set() or (self._host_stop is not None and self._host_stop.is_set()):
+                            return True
+                        if getattr(self, '_focus_refresh_requested', False):
+                            return True
+                        if not _on_canvas and _gate is not None and hasattr(_gate, 'ui_press_epoch'):
+                            try:
+                                if _gate.ui_press_epoch() != _ps:
+                                    return True
+                            except Exception:
+                                pass
+                        return False
+
                     try:
-                        gres = gm_fn(self._context)
+                        try:
+                            gres = gm_fn(self._context, monitor_mode=True, should_abort=_gm_abort)
+                        except TypeError:
+                            gres = gm_fn(self._context)
                         if gres is not None:
                             gsnap, gns = gres
                             with self._lock:

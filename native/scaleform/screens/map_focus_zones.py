@@ -6,17 +6,22 @@ from typing import Any
 from elite_access.native_client import NativeReadError
 from native.menu_discovery import DiscoveryPacket
 from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.container_nav import analyze_container_escape, read_list_boundary_info
 from native.scaleform.dom import _find_ancestor, _safe_from_display
 from native.scaleform.labels import _short_class_name
 from native.scaleform.memory import (
     _display_node_with_name,
     _read_field_fast,
-    _read_fields_fast,
     _read_references_fast,
     _safe_short_class_name,
 )
 from native.scaleform.models import UIReadAborted, UISessionCache
-from native.scaleform.screens.map_panels import _MAP_LHS_PANEL_CLASSES, _MAP_POPUP_CLASSES
+from native.scaleform.screens._batch import _batch_from_display
+from native.scaleform.screens.map_panels import (
+    _MAP_LHS_PANEL_CLASSES,
+    _MAP_POPUP_CLASSES,
+    _find_visible_viewstack_child,
+)
 
 _LIST_NODE_NAMES = frozenset({'buttonsList', 'menuButtonsList', 'bookmarkList', 'searchResultsList'})
 _LIST_SHORT_CLASSES = frozenset({'VList', 'VMenu', 'MapUIVList'})
@@ -168,18 +173,20 @@ def _collect_group_siblings(
 ) -> list[int]:
     if container is None:
         return []
+    candidates = [
+        ch for ch in _safe_children(graph, container)[:24]
+        if type(ch.get('address')) is int
+        and ch.get('kind') == 'container'
+        and ch.get('own_visible') is not False
+        and (ch.get('name') or '') not in _SKIP_CHILD_NAMES
+    ]
+    need_obj = [ch for ch in candidates if ch['address'] != grp_addr]
+    objs = _batch_from_display(graph, need_obj) if need_obj else []
+    obj_by_addr = {ch['address']: obj for ch, obj in zip(need_obj, objs)}
     groups: list[int] = []
-    for ch in _safe_children(graph, container)[:24]:
-        addr = ch.get('address')
-        if type(addr) is not int or ch.get('kind') != 'container' or ch.get('own_visible') is False:
-            continue
-        if (ch.get('name') or '') in _SKIP_CHILD_NAMES:
-            continue
-        if addr == grp_addr:
-            groups.append(addr)
-            continue
-        ch_obj = _safe_from_display(graph, ch)
-        if _safe_short_class_name(graph, ch_obj, cache) == 'MenuButtonListComponent':
+    for ch in candidates:
+        addr = ch['address']
+        if addr == grp_addr or _safe_short_class_name(graph, obj_by_addr.get(addr), cache) == 'MenuButtonListComponent':
             groups.append(addr)
     return groups
 
@@ -299,108 +306,11 @@ def _read_list_boundary_info(
     cache: UISessionCache | None,
 ) -> tuple[int | None, int | None, bool, bool]:
     """Return ``(item_index, item_count, at_top, at_bottom)`` failing open when uncertain."""
-    list_node: dict | None = None
-    node_name = node.get('name') or ''
-    if node_name in _LIST_NODE_NAMES or short_cls in _LIST_SHORT_CLASSES:
-        list_node = node
-    else:
-        for anc_node, anc_cls in reversed(ancestors):
-            anc_nm = anc_node.get('name') or ''
-            anc_short = _short_class_name(anc_cls)
-            if anc_nm in _LIST_NODE_NAMES or anc_short in _LIST_SHORT_CLASSES:
-                list_node = anc_node
-                break
-    if list_node is None:
-        return None, None, False, False
-
-    list_obj = _safe_from_display(graph, list_node)
-    items: list[dict] = []
-    node_addr = node.get('address')
-    list_addr = list_node.get('address')
-
-    # Priority A: live immediate parent of the focused item (avoids miscounting VList chrome wrappers).
-    if node_addr != list_addr and ancestors:
-        imm_parent = ancestors[-1][0]
-        raw_kids = [
-            ch for ch in _safe_children(graph, imm_parent)
-            if ch.get('kind') == 'container'
-            and ch.get('own_visible') is not False
-            and (ch.get('name') or '') not in _SKIP_CHILD_NAMES
-        ]
-        if any(ch.get('address') == node_addr for ch in raw_kids):
-            if imm_parent.get('address') == list_addr and len(raw_kids) <= 24:
-                items = [
-                    ch for ch in raw_kids
-                    if ch.get('address') == node_addr
-                    or _safe_short_class_name(graph, _safe_from_display(graph, ch), cache) in ('', short_cls)
-                ][:64]
-            else:
-                items = raw_kids[:64]
-
-    # Priority B: AS3 renderer-container slot on VList/MenuBase/DataPane.
-    if not items and list_obj is not None:
-        slot_names = (
-            'core.components.abstract:MenuBase::_itemRendererContainer',
-            '_itemRendererContainer',
-            'core.components:DataPane::_rendererContainer',
-            '_rendererContainer',
-        )
-        try:
-            r_refs = _read_references_fast(graph, list_obj, slot_names, cache)
-        except (NativeReadError, UIReadAborted, PacketAnchorChanged):
-            raise
-        except Exception:
-            r_refs = {}
-        for fld in slot_names:
-            r_ref = r_refs.get(fld)
-            r_disp = r_ref.get('display') if isinstance(r_ref, dict) else None
-            if type(r_disp) is int and r_disp in graph.nodes:
-                r_node = _display_node_with_name(graph, r_disp, path=[])
-                cand_items = _visible_list_item_containers(graph, r_node, cap=64)
-                if cand_items:
-                    items = cand_items
-                    break
-
-    # Priority C: structural child fallback.
-    if not items:
-        items = _visible_list_item_containers(graph, list_node, cap=64)
-
-    item_count: int | None = len(items)
-    item_index = focused_index if type(focused_index) is int and focused_index >= 0 else None
-    at_top = (item_index == 0)
-
-    can_scroll_down = False
-    if list_obj is not None:
-        svals = _read_fields_fast(graph, list_obj, _SCROLL_FIELDS, cache)
-        scroll_pairs = (
-            ('_currScrollPos', '_maxScrollPos'),
-            ('core.components.abstract:MenuBase::_currScrollPos', 'core.components.abstract:MenuBase::_maxScrollPos'),
-            ('core.components.repeaters.base:RepeaterBase::_currScrollPos', 'core.components.repeaters.base:RepeaterBase::_maxScrollPos'),
-            ('_vScroll', '_vMaxScroll'),
-        )
-        for cur_k, max_k in scroll_pairs:
-            curr_scroll = svals.get(cur_k)
-            max_scroll = svals.get(max_k)
-            if (
-                isinstance(max_scroll, (int, float))
-                and max_scroll > 0
-                and isinstance(curr_scroll, (int, float))
-                and curr_scroll < max_scroll - 1.0
-            ):
-                can_scroll_down = True
-                break
-
-    if item_index is not None and item_count > 0 and item_index >= item_count:
-        item_count = None
-        at_bottom = False
-    else:
-        at_bottom = (
-            item_index is not None
-            and item_count is not None
-            and 0 < item_count < 64
-            and item_index >= item_count - 1
-            and not can_scroll_down
-        )
+    item_index, item_count, at_top, at_bottom, _wraps = read_list_boundary_info(
+        graph, node, short_cls, ancestors, focused_index, cache,
+        list_node_names=_LIST_NODE_NAMES,
+        list_short_classes=_LIST_SHORT_CLASSES,
+    )
     return item_index, item_count, at_top, at_bottom
 
 
@@ -541,8 +451,20 @@ def extract_map_focus_context(
             is_top_group = (group_index == 0)
             is_bottom_group = (group_index == group_count - 1)
 
-    item_index, item_count, at_top, at_bottom = _read_list_boundary_info(
-        graph, node, short_cls, ancestors, focused_index, cache,
+    esc = analyze_container_escape(
+        graph,
+        node,
+        obj,
+        short_cls,
+        ancestors,
+        focused_index,
+        cache,
+        stop_classes=frozenset({'LeftHandPanel', 'RightHandPanel', 'GMNameSearchComponent', 'Content'}),
+        stop_names=frozenset({'leftHandPanel', 'rightHandPanel', 'gmNameSearchComponent'}),
+        list_node_names=_LIST_NODE_NAMES,
+        list_short_classes=_LIST_SHORT_CLASSES,
+        vertical_panel_classes=_MAP_LHS_PANEL_CLASSES,
+        viewstack_active_fn=_find_visible_viewstack_child,
     )
     return {
         'zone': zone,
@@ -554,10 +476,13 @@ def extract_map_focus_context(
         'group_count': group_count,
         'is_top_group': is_top_group,
         'is_bottom_group': is_bottom_group,
-        'item_index': item_index,
-        'item_count': item_count,
-        'at_top': at_top,
-        'at_bottom': at_bottom,
+        'item_index': esc['item_index'],
+        'item_count': esc['item_count'],
+        'at_top': esc['at_top'],
+        'at_bottom': esc['at_bottom'],
+        'can_escape_up': esc['can_escape_up'],
+        'can_escape_down': esc['can_escape_down'],
+        'can_escape_right': esc['can_escape_right'],
         'is_horizontal_control': _is_horizontal_widget(short_cls, ancestors),
         'expanded': expanded,
     }
@@ -579,26 +504,30 @@ def compute_map_boundary_flags(meta: dict[str, Any] | None) -> tuple[bool, bool,
     right_panel_visible = bool(meta.get('right_panel_visible', False))
     is_horizontal = bool(meta.get('is_horizontal_control', False))
     expanded = meta.get('expanded')
+    eff_escape_up = bool(meta['can_escape_up']) if 'can_escape_up' in meta else at_top
+    eff_escape_down = bool(meta['can_escape_down']) if 'can_escape_down' in meta else at_bottom
+    eff_escape_right = bool(meta['can_escape_right']) if 'can_escape_right' in meta else True
 
     block_up = (
         (zone == 'top_search' and subzone == 'search_field')
-        or (zone == 'left_menu' and subzone == 'left_level0' and is_top_group and at_top)
-        or (zone == 'left_menu' and subzone in ('left_level1', 'left_subpanel') and at_top)
-        or (zone == 'right_panel' and at_top and (subzone != 'right_level0' or is_top_group))
+        or (zone == 'left_menu' and subzone == 'left_level0' and is_top_group and at_top and eff_escape_up)
+        or (zone == 'left_menu' and subzone in ('left_level1', 'left_subpanel') and eff_escape_up)
+        or (zone == 'right_panel' and eff_escape_up and (subzone != 'right_level0' or is_top_group))
     )
     block_down = (
         (zone == 'top_search' and subzone == 'search_field' and not search_has_results)
         or (zone == 'top_search' and subzone == 'search_results' and (not search_has_results or at_bottom))
-        or (zone == 'left_menu' and subzone in ('left_level1', 'left_subpanel') and at_bottom)
+        or (zone == 'left_menu' and subzone in ('left_level1', 'left_subpanel') and eff_escape_down)
         or (zone == 'left_back')
-        or (zone == 'right_panel' and at_bottom and (subzone != 'right_level0' or is_bottom_group))
+        or (zone == 'right_panel' and eff_escape_down and (subzone != 'right_level0' or is_bottom_group))
     )
     block_right = (
-        (zone == 'left_menu' and subzone == 'left_subpanel' and not right_panel_visible and not is_horizontal)
+        (zone == 'left_menu' and subzone == 'left_subpanel' and eff_escape_right and not right_panel_visible and not is_horizontal)
         or (
             zone == 'left_menu'
             and subzone == 'left_level0'
             and expanded is not True
+            and eff_escape_right
             and not right_panel_visible
             and not is_horizontal
         )

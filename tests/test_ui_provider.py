@@ -1792,7 +1792,7 @@ class CollectorResolutionTests(unittest.TestCase):
             self.assertTrue(UIProvider._needs_intra_screen_ui_root_refresh(
                 'Outfitting3App', outf_slot, outf_slot, pending_root, elapsed_since_poll=0.50,
             ))
-        # MapUIApp right_panel/right_subpanel refreshes UIRoot on focus change past 0.25s; left_menu does not.
+        # MapUIApp right_panel/right_subpanel refreshes UIRoot on focus change past 0.60s; left_menu does not.
         map_rhs_sub = UIFocusSnapshot(
             screen_kind='map_ui', root_class='MapUIApp', screen_label='Galaxy Map',
             section_name='rightHandPanel', section_label='Right panel', popup_label=None,
@@ -1808,10 +1808,10 @@ class CollectorResolutionTests(unittest.TestCase):
             map_focus_meta={'zone': 'left_menu', 'subzone': 'left_level0'},
         )
         self.assertTrue(UIProvider._needs_intra_screen_ui_root_refresh(
-            'MapUIApp', map_rhs_sub, map_lhs, no_outf_root, elapsed_since_poll=0.30,
+            'MapUIApp', map_rhs_sub, map_lhs, no_outf_root, elapsed_since_poll=0.65,
         ))
         self.assertFalse(UIProvider._needs_intra_screen_ui_root_refresh(
-            'MapUIApp', map_rhs_sub, map_lhs, no_outf_root, elapsed_since_poll=0.10,
+            'MapUIApp', map_rhs_sub, map_lhs, no_outf_root, elapsed_since_poll=0.30,
         ))
         self.assertFalse(UIProvider._needs_intra_screen_ui_root_refresh(
             'MapUIApp', map_lhs, map_rhs_sub, no_outf_root, elapsed_since_poll=5.0,
@@ -3487,6 +3487,120 @@ class CollectorResolutionTests(unittest.TestCase):
         prov.set_focus_speech_suppressed(False)
         prov._poll_native_status_and_requests(reader, loop_state, fg_ns=True)
         self.assertEqual(len(calls), 1)
+
+        # Paused while navigating a MapUIApp panel (not on 3D map canvas).
+        prov._current_snapshot = UIFocusSnapshot(
+            screen_kind='map_ui', root_class='MapUIApp', screen_label='Galaxy Map',
+            section_name='leftHandPanel', section_label='Left panel', popup_label=None,
+            control_name=None, control_class='components.itemRenderers::CheckboxButton',
+            texts=('O-type Stars',),
+            map_focus_meta={'zone': 'left_menu', 'subzone': 'left_subpanel'},
+        )
+        prov._on_map_canvas = False
+        loop_state.last_galmap_monitor_poll = time.monotonic() - 0.50
+        prov._poll_native_status_and_requests(reader, loop_state, fg_ns=True)
+        self.assertEqual(len(calls), 1)
+
+        # Runs again once back on the 3D map canvas.
+        prov._on_map_canvas = True
+        prov._poll_native_status_and_requests(reader, loop_state, fg_ns=True)
+        self.assertEqual(len(calls), 2)
+
+        # W/A/S/D camera presses (ui_press_epoch bump) do NOT defer 3D monitor while on map_canvas.
+        class _BumpGate:
+            def ui_press_epoch(self):
+                return (99, 99)
+
+            def wake_waiters(self):
+                pass
+
+        prov._input_gate = _BumpGate()
+        prov._ui_press_epoch_seen = (1, 1)
+        prov._settle_retries = 3
+        prov._on_map_canvas = True
+        loop_state.last_galmap_monitor_poll = time.monotonic() - 0.50
+        prov._poll_native_status_and_requests(reader, loop_state, fg_ns=True)
+        self.assertEqual(len(calls), 3)
+
+        # Focus speech suppression (e.g. Tab zone switch) still defers even on map_canvas.
+        prov.set_focus_speech_suppressed(True)
+        loop_state.last_galmap_monitor_poll = time.monotonic() - 0.50
+        prov._poll_native_status_and_requests(reader, loop_state, fg_ns=True)
+        self.assertEqual(len(calls), 3)
+
+        # Active text input (e.g. System search) pauses polling even when _current_snapshot is None.
+        prov.set_focus_speech_suppressed(False)
+        prov._current_snapshot = None
+        prov._in_text_input = True
+        loop_state.last_galmap_monitor_poll = time.monotonic() - 0.50
+        prov._poll_native_status_and_requests(reader, loop_state, fg_ns=True)
+        self.assertEqual(len(calls), 3)
+
+    def test_galmap_monitor_default_interval_and_wake_signal(self):
+        import queue
+        from types import SimpleNamespace
+        from elite_access.runtime.galaxy_map_mixin import GalaxyMapRuntimeMixin
+
+        prov = UIProvider(
+            Path('C:/synthetic'),
+            host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+        )
+        self.assertAlmostEqual(prov._galmap_monitor_interval_s, 0.16, places=4)
+
+        class _WakeWorker(GalaxyMapRuntimeMixin):
+            def __init__(self):
+                self._galaxy_map_samples = queue.SimpleQueue()
+                self.provider = SimpleNamespace(publication_ready=threading.Event())
+
+        worker = _WakeWorker()
+        self.assertFalse(worker.provider.publication_ready.is_set())
+        worker._on_galaxy_map_sample(object())
+        self.assertTrue(worker.provider.publication_ready.is_set())
+        self.assertFalse(worker._galaxy_map_samples.empty())
+
+    def test_map_left_menu_skips_sync_ui_root_pre_refresh(self):
+        from native.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
+
+        s_lhs = UIFocusSnapshot(
+            screen_kind='map_ui', root_class='MapUIApp', screen_label='Galaxy Map',
+            section_name='leftHandPanel', section_label='Map mode', popup_label=None,
+            control_name=None, control_class='components.itemRenderers::CheckboxButton',
+            texts=('O-type Stars',),
+            map_focus_meta={'zone': 'left_menu', 'subzone': 'left_subpanel'},
+        )
+        root_snap = UIRootSnapshot(
+            status=None, active_contexts=('GalaxyMap',), game_state={}, gate=ScaleformRootGate(),
+            map_ui=MapUIRootView(selected_system_name='Ross 780'),
+        )
+        root_calls = [0]
+
+        class _MapLhsReader:
+            def read_focus(self, _ctx, *, gui_focus=None, should_abort=None):
+                return s_lhs, time.monotonic_ns()
+
+            def read_ui_root_snapshot(self, _ctx, **_kw):
+                root_calls[0] += 1
+                return root_snap, time.monotonic_ns()
+
+            def close(self):
+                return CLOSED
+
+        prov = UIProvider(
+            Path('C:/synthetic'),
+            host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
+            _reader_factory=lambda _proj: _MapLhsReader(),
+        )
+        prov._gui_focus = 6
+        stop = threading.Event()
+        prov.start(CONTEXT, owned_handle=object(), stop=stop)
+        try:
+            self.assertTrue(prov.publication_ready.wait(1.0))
+            self.assertEqual(root_calls[0], 0)
+            msgs = prov.poll_messages(verified_only=True)
+            self.assertEqual(len(msgs), 1)
+        finally:
+            stop.set()
+            self.assertTrue(prov.stop().complete)
 
     def test_current_ui_root_snapshot_survives_left_alt_clear_live_past_30s(self):
         from native.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot

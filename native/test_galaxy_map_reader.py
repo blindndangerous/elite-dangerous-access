@@ -411,6 +411,206 @@ class NativeGalaxyMapReaderIntegrationTests(unittest.TestCase):
         self.assertIsNone(reader.read_galaxy_map(sess, game, max_attempts=1))
         self.assertIsNone(reader._regions_center)
 
+    def test_monitor_mode_stationary_reuse_and_mid_pan_deferral(self) -> None:
+        mem, addrs = self._build_synthetic_galaxy_map()
+        sess = _FakeGalMapSession(mem)
+        batch_calls = [0]
+        orig_batch = sess.read_batch
+
+        def counted_batch(reqs):
+            batch_calls[0] += 1
+            return orig_batch(reqs)
+
+        sess.read_batch = counted_batch
+        reader = NativeGalaxyMapReader()
+        game = {'pid': 100, 'creation': '1', 'build_id': BUILD_ID}
+
+        # 1. Initial monitor read loads full stars and caches camera + buffer signatures.
+        snap1 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap1)
+        assert snap1 is not None
+        self.assertEqual(len(snap1.stars), 3)
+        self.assertGreater(batch_calls[0], 0)
+
+        # 2. Stationary repeat skips star-array batch reads completely.
+        batch_calls[0] = 0
+        snap2 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap2)
+        assert snap2 is not None
+        self.assertEqual(len(snap2.stars), 3)
+        self.assertEqual(batch_calls[0], 0)
+
+        # 3. Mid-pan camera movement marks dirty and skips star-array batch reads.
+        cam_inst = addrs['cam']
+        mem.write(cam_inst + 0x150, struct.pack('<fff', 300.0, 0.0, 0.0))
+        batch_calls[0] = 0
+        snap3 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap3)
+        self.assertEqual(batch_calls[0], 0)
+        self.assertTrue(reader._stars_dirty)
+
+        # 4. Once camera settles at new pose, fresh star-array read runs.
+        batch_calls[0] = 0
+        snap4 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap4)
+        self.assertGreater(batch_calls[0], 0)
+        self.assertFalse(reader._stars_dirty)
+
+    def test_should_abort_exits_without_poisoning_cache(self) -> None:
+        mem, _ = self._build_synthetic_galaxy_map()
+        sess = _FakeGalMapSession(mem)
+        reader = NativeGalaxyMapReader()
+        game = {'pid': 100, 'creation': '1', 'build_id': BUILD_ID}
+        res = reader.read_galaxy_map(sess, game, monitor_mode=True, should_abort=lambda: True)
+        self.assertIsNone(res)
+        self.assertIsNone(reader._last_snapshot)
+        self.assertIsNone(reader._regions_center)
+
+    def test_batched_region_octree_uses_read_batch(self) -> None:
+        mem = _FakeMemory()
+        gfn = 0x20000000
+        mem.alloc(gfn, 0x400)
+        n1, n2 = 0x20010000, 0x20020000
+        mem.alloc(n1, 0x80)
+        mem.alloc(n2, 0x80)
+        # Sentinel empty item lists pointing back to np + 0x10.
+        mem.write(n1 + 0x10, struct.pack('<Q', n1 + 0x10))
+        mem.write(n2 + 0x10, struct.pack('<Q', n2 + 0x10))
+        mem.write(gfn + 0x1C0 + 0x18, struct.pack('<8Q', n1, n2, 0, 0, 0, 0, 0, 0))
+        gfn_buf = mem.read_bytes(gfn, 0x3A0)
+
+        sess = _FakeGalMapSession(mem)
+        batch_sizes: list[int] = []
+        orig_batch = sess.read_batch
+
+        def tracking_batch(reqs):
+            batch_sizes.append(len(reqs))
+            return orig_batch(reqs)
+
+        sess.read_batch = tracking_batch
+        reader = NativeGalaxyMapReader()
+        found, ok = reader._scan_region_octree(sess, gfn, gfn_buf, (0.0, 0.0, 0.0))
+        self.assertEqual(found, ())
+        self.assertTrue(ok)
+        self.assertEqual(batch_sizes, [2])
+
+    def test_monitor_mode_repolls_until_streaming_stars_finish_then_reuses_cache(self) -> None:
+        from native.data_flow.galaxy_map_reader import _INCOMPLETE_STREAM_MAX_REPOLLS
+
+        mem, _addrs = self._build_synthetic_galaxy_map()
+        sw_addrs = (0x177278E9430, 0x177278E9500, 0x177278E95D0)
+        for sw_p in sw_addrs:
+            mem.write(sw_p + 0x20, struct.pack('<I', 1))  # streaming, not yet ready
+
+        sess = _FakeGalMapSession(mem)
+        batch_calls = [0]
+        orig_batch = sess.read_batch
+
+        def counted_batch(reqs):
+            batch_calls[0] += 1
+            return orig_batch(reqs)
+
+        sess.read_batch = counted_batch
+        reader = NativeGalaxyMapReader()
+        game = {'pid': 100, 'creation': '1', 'build_id': BUILD_ID}
+
+        # 1. Poll 1 sees 0/3 ready -> keeps stars_dirty=True so next poll retries automatically.
+        snap1 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap1)
+        assert snap1 is not None
+        self.assertEqual(snap1.active_render_count, 3)
+        self.assertEqual(len(snap1.stars), 0)
+        self.assertTrue(reader._stars_dirty)
+
+        # 2. All 3 StarWrappers transition 1 -> 2 in place without camera or buffer pointer change.
+        for sw_p in sw_addrs:
+            mem.write(sw_p + 0x20, struct.pack('<I', 2))
+        batch_calls[0] = 0
+        snap2 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap2)
+        assert snap2 is not None
+        self.assertEqual(len(snap2.stars), 3)
+        self.assertGreater(batch_calls[0], 0)
+        self.assertFalse(reader._stars_dirty)
+
+        # 3. Once complete, stationary repeat reuses cached snapshot with zero batch reads.
+        batch_calls[0] = 0
+        snap3 = reader.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap3)
+        self.assertEqual(len(snap3.stars), 3)
+        self.assertEqual(batch_calls[0], 0)
+
+        # 4. Bounded cap: stuck partial stream settles stars_dirty=False after max repolls.
+        reader2 = NativeGalaxyMapReader()
+        mem2, _ = self._build_synthetic_galaxy_map()
+        mem2.write(sw_addrs[2] + 0x20, struct.pack('<I', 1))  # 1 star stuck streaming
+        sess2 = _FakeGalMapSession(mem2)
+        for _ in range(_INCOMPLETE_STREAM_MAX_REPOLLS + 1):
+            snap_p = reader2.read_galaxy_map(sess2, game, monitor_mode=True)
+            self.assertIsNotNone(snap_p)
+            self.assertEqual(len(snap_p.stars), 2)
+        self.assertFalse(reader2._stars_dirty)
+
+    def test_octree_node_cap_still_commits_cache_and_customdb_loads_once(self) -> None:
+        mem, addrs = self._build_synthetic_galaxy_map()
+        sess = _FakeGalMapSession(mem)
+        reader = NativeGalaxyMapReader()
+        game = {'pid': 100, 'creation': '1', 'build_id': BUILD_ID}
+
+        # Synthesize an octree larger than the 450-node scan cap (stack non-empty on exit).
+        gfn = 0x177000A43E0
+        cap_mem = _FakeMemory()
+        cap_mem.alloc(gfn, 0x400)
+        base_node = 0x21000000
+        for i in range(460):
+            np = base_node + i * 0x100
+            cap_mem.alloc(np, 0x80)
+            cap_mem.write(np + 0x10, struct.pack('<Q', np + 0x10))
+            if i + 1 < 460:
+                cap_mem.write(np + 0x18, struct.pack('<Q', base_node + (i + 1) * 0x100))
+        cap_mem.write(gfn + 0x1C0 + 0x18, struct.pack('<Q', base_node))
+        gfn_buf = cap_mem.read_bytes(gfn, 0x3A0)
+        _, ok = reader._scan_region_octree(_FakeGalMapSession(cap_mem), gfn, gfn_buf, (0.0, 0.0, 0.0))
+        self.assertTrue(ok)
+
+        # customdb loads once even when moving >= 250 ly triggers region octree rescan.
+        reader2 = NativeGalaxyMapReader()
+        cdb_calls = [0]
+        orig_cdb = reader2._load_customdb_map
+
+        def counted_cdb(s, p, slot):
+            cdb_calls[0] += 1
+            return orig_cdb(s, p, slot)
+
+        reader2._load_customdb_map = counted_cdb
+        snap1 = reader2.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap1)
+        self.assertEqual(cdb_calls[0], 1)
+        self.assertTrue(reader2._custom_names_loaded)
+        self.assertIsNotNone(reader2._regions_center)
+
+        # Stationary monitor repeat performs 0 batch reads.
+        batch_calls = [0]
+        orig_batch = sess.read_batch
+
+        def counted_batch(reqs):
+            batch_calls[0] += 1
+            return orig_batch(reqs)
+
+        sess.read_batch = counted_batch
+        snap2 = reader2.read_galaxy_map(sess, game, monitor_mode=True)
+        self.assertIsNotNone(snap2)
+        self.assertEqual(batch_calls[0], 0)
+        self.assertEqual(cdb_calls[0], 1)
+
+        # Pan >= 250 ly and settle -> region octree rescans, customdb stays cached.
+        cam_inst = addrs['cam']
+        mem.write(cam_inst + 0x150, struct.pack('<fff', 400.0, 0.0, 0.0))
+        _ = reader2.read_galaxy_map(sess, game, monitor_mode=True)  # moving
+        snap4 = reader2.read_galaxy_map(sess, game, monitor_mode=True)  # settled at +400 ly
+        self.assertIsNotNone(snap4)
+        self.assertEqual(cdb_calls[0], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

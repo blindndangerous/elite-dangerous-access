@@ -63,7 +63,7 @@ LINE_READER_VK_MAP: dict[int, str] = {
     VK_UP: 'review_up',
     VK_DOWN: 'review_down',
 }
-_DEFAULT_REVIEW_REPEAT_INTERVAL_S = 0.16
+_DEFAULT_REVIEW_REPEAT_INTERVAL_S = 0.06
 
 # Galaxy Map (GuiFocus == 6, outside text search inputs) step keys (plain) and Left Alt action hotkeys.
 GALAXY_MAP_PLAIN_HOTKEY_MAP: dict[str, str] = {
@@ -79,7 +79,7 @@ GALAXY_MAP_HOTKEY_MAP: dict[str, str] = {
     'r': 'map_refresh',
 }
 _GALAXY_MAP_REPEAT_TOPICS: frozenset[str] = frozenset({'map_prev', 'map_next'})
-_DEFAULT_MAP_STEP_REPEAT_INTERVAL_S = 0.16
+_DEFAULT_MAP_STEP_REPEAT_INTERVAL_S = 0.06
 
 
 class DashboardKeyGate:

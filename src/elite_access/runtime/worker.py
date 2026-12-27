@@ -258,7 +258,7 @@ class ProductWorker(
         self._radar_monitor_active = False
         self._radar_monitor_interval_s = 0.35
         self._galaxy_map_monitor_active = False
-        self._galaxy_map_monitor_interval_s = 0.40
+        self._galaxy_map_monitor_interval_s = 0.16
         self._latest_heat_pct: float | None = None
         self._latest_heat_pct_mono: float = 0.0
         self._star_blocks_forward_path = False

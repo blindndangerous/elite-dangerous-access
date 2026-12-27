@@ -48,6 +48,29 @@ _VOWELS = frozenset('AEIOUYaeiouy')
 _DEFAULT_MAX_STARS = 1500
 _REGION_RESCAN_DISTANCE_LY = 250.0
 _REGION_CAPTURE_RADIUS_LY = 1000.0
+_PIVOT_MOVE_EPS_LY = 0.15
+_ANGLE_MOVE_EPS_DEG = 0.6
+_ZOOM_MOVE_EPS_LY = 0.5
+_INCOMPLETE_STREAM_MAX_REPOLLS = 20
+
+
+def _cam_sig(cam: GalaxyMapCameraView) -> tuple[float, float, float, float, float, float]:
+    return (
+        cam.pivot_pos[0], cam.pivot_pos[1], cam.pivot_pos[2],
+        cam.yaw_deg, cam.pitch_deg, cam.zoom,
+    )
+
+
+def _cam_moved(
+    prev_sig: tuple[float, float, float, float, float, float],
+    cur_sig: tuple[float, float, float, float, float, float],
+) -> bool:
+    return (
+        math.dist(prev_sig[:3], cur_sig[:3]) >= _PIVOT_MOVE_EPS_LY
+        or abs(prev_sig[3] - cur_sig[3]) >= _ANGLE_MOVE_EPS_DEG
+        or abs(prev_sig[4] - cur_sig[4]) >= _ANGLE_MOVE_EPS_DEG
+        or abs(prev_sig[5] - cur_sig[5]) >= _ZOOM_MOVE_EPS_LY
+    )
 
 
 def is_galaxy_map_build_supported(build_id: str | None) -> bool:
@@ -252,6 +275,14 @@ class NativeGalaxyMapReader:
         self._regions_center: tuple[float, float, float] | None = None
         self._regions: tuple[tuple[float, float, float, float, str, tuple[int, int, int]], ...] = ()
         self._custom_names: dict[int, str] = {}
+        self._custom_names_loaded: bool = False
+        self._last_snapshot: GalaxyMapSnapshot | None = None
+        self._last_camera_sig: tuple[float, float, float, float, float, float] | None = None
+        self._last_stars_cam_sig: tuple[float, float, float, float, float, float] | None = None
+        self._last_stars_buf_sig: tuple[int, int, int] | None = None
+        self._stars_dirty: bool = True
+        self._incomplete_repolls: int = 0
+        self._last_star_count: int = 0
 
     def invalidate(self) -> None:
         self._registry.invalidate()
@@ -260,6 +291,14 @@ class NativeGalaxyMapReader:
         self._regions_center = None
         self._regions = ()
         self._custom_names = {}
+        self._custom_names_loaded = False
+        self._last_snapshot = None
+        self._last_camera_sig = None
+        self._last_stars_cam_sig = None
+        self._last_stars_buf_sig = None
+        self._stars_dirty = True
+        self._incomplete_repolls = 0
+        self._last_star_count = 0
 
     def _pool_anchor(self, mb: int, build_id: str, name: str, inst: int) -> tuple[int, int]:
         spec = _POOL_SPECS_BY_NAME[build_id][name]
@@ -334,6 +373,8 @@ class NativeGalaxyMapReader:
         gfn: int,
         gfn_buf: bytes,
         cam_gxyz: tuple[float, float, float],
+        *,
+        should_abort=None,
     ) -> tuple[tuple[tuple[float, float, float, float, str, tuple[int, int, int]], ...], bool]:
         r_children = struct.unpack_from('<8Q', gfn_buf, 0x1C0 + 0x18)
         visited: set[int] = set()
@@ -347,48 +388,65 @@ class NativeGalaxyMapReader:
         nodes_done = 0
         cx0, cy0, cz0 = cam_gxyz
         capture_sq = _REGION_CAPTURE_RADIUS_LY ** 2
+        has_batch = callable(getattr(session, 'read_batch', None))
         while stack and nodes_done < 450:
-            np, slot = stack.pop()
-            if np in visited or not _is_plausible_user_ptr(np):
-                continue
-            visited.add(np)
-            nodes_done += 1
-            try:
-                nb = session.read(np, 0x70, slot, np, 0xA0)
-            except NativeReadError:
-                complete = False
-                continue
-            cur_it = struct.unpack_from('<Q', nb, 0x10)[0]
-            cur_slot = np + 0x10
-            sentinel = np + 0x10
-            for _ in range(32):
-                if not _is_plausible_user_ptr(cur_it) or cur_it == sentinel or cur_it == np:
-                    break
+            if callable(should_abort) and should_abort():
+                return tuple(found), False
+            wave: list[tuple[int, int]] = []
+            while stack and len(wave) < 32 and (nodes_done + len(wave)) < 450:
+                np, slot = stack.pop()
+                if np in visited or not _is_plausible_user_ptr(np):
+                    continue
+                visited.add(np)
+                wave.append((np, slot))
+            if not wave:
+                break
+            nodes_done += len(wave)
+            node_blobs: list[tuple[tuple[int, int], bytes]] = []
+            if has_batch and len(wave) > 1:
                 try:
-                    itb = session.read(cur_it, 0x58, cur_slot, cur_it, 0x80)
+                    blobs = session.read_batch([(np, 0x70, slot, np, 0xA0) for np, slot in wave])
+                    node_blobs = list(zip(wave, blobs))
                 except NativeReadError:
                     complete = False
-                    break
-                nxt_it = struct.unpack_from('<Q', itb, 0x18)[0]
-                cx, cy, cz, rsq = struct.unpack_from('<ffff', itb, 0x38)
-                desc_p = struct.unpack_from('<Q', itb, 0x50)[0]
-                dist_sq = (cx - cx0) ** 2 + (cy - cy0) ** 2 + (cz - cz0) ** 2
-                if dist_sq < max(rsq * 2.0, capture_sq) and _is_plausible_user_ptr(desc_p):
+            if not node_blobs:
+                for np, slot in wave:
                     try:
-                        db = session.read(desc_p, 0x28, cur_it + 0x50, desc_p, 0x40)
-                        name_p = struct.unpack_from('<Q', db, 0)[0]
-                        rx, ry, rz = struct.unpack_from('<iii', db, 0x18)
-                        rname = self._read_cstr_safe(session, desc_p, name_p, name_p)
-                        if rname:
-                            found.append((cx, cy, cz, rsq, rname, (rx, ry, rz)))
+                        node_blobs.append(((np, slot), session.read(np, 0x70, slot, np, 0xA0)))
                     except NativeReadError:
                         complete = False
-                cur_slot = cur_it + 0x18
-                cur_it = nxt_it
-            for idx, child in enumerate(struct.unpack_from('<8Q', nb, 0x18)):
-                if _is_plausible_user_ptr(child):
-                    stack.append((child, np + 0x18 + idx * 8))
-        return tuple(found), (complete and not stack)
+            for (np, _slot), nb in node_blobs:
+                cur_it = struct.unpack_from('<Q', nb, 0x10)[0]
+                cur_slot = np + 0x10
+                sentinel = np + 0x10
+                for _ in range(32):
+                    if not _is_plausible_user_ptr(cur_it) or cur_it == sentinel or cur_it == np:
+                        break
+                    try:
+                        itb = session.read(cur_it, 0x58, cur_slot, cur_it, 0x80)
+                    except NativeReadError:
+                        complete = False
+                        break
+                    nxt_it = struct.unpack_from('<Q', itb, 0x18)[0]
+                    cx, cy, cz, rsq = struct.unpack_from('<ffff', itb, 0x38)
+                    desc_p = struct.unpack_from('<Q', itb, 0x50)[0]
+                    dist_sq = (cx - cx0) ** 2 + (cy - cy0) ** 2 + (cz - cz0) ** 2
+                    if dist_sq < max(rsq * 2.0, capture_sq) and _is_plausible_user_ptr(desc_p):
+                        try:
+                            db = session.read(desc_p, 0x28, cur_it + 0x50, desc_p, 0x40)
+                            name_p = struct.unpack_from('<Q', db, 0)[0]
+                            rx, ry, rz = struct.unpack_from('<iii', db, 0x18)
+                            rname = self._read_cstr_safe(session, desc_p, name_p, name_p)
+                            if rname:
+                                found.append((cx, cy, cz, rsq, rname, (rx, ry, rz)))
+                        except NativeReadError:
+                            complete = False
+                    cur_slot = cur_it + 0x18
+                    cur_it = nxt_it
+                for idx, child in enumerate(struct.unpack_from('<8Q', nb, 0x18)):
+                    if _is_plausible_user_ptr(child):
+                        stack.append((child, np + 0x18 + idx * 8))
+        return tuple(found), complete
 
     def _load_customdb_map(
         self,
@@ -532,14 +590,22 @@ class NativeGalaxyMapReader:
         return cam_view, piv_g
 
     def _commit_naming_cache(self, staged: dict[str, Any]) -> None:
-        if 'phoneme_tables' in staged:
-            self._phoneme_tables = staged['phoneme_tables']
-        if 'regions' in staged:
-            self._regions = staged['regions']
-        if 'custom_names' in staged:
-            self._custom_names = staged['custom_names']
-        if 'regions_center' in staged:
-            self._regions_center = staged['regions_center']
+        for key, attr in (
+            ('phoneme_tables', '_phoneme_tables'),
+            ('regions', '_regions'),
+            ('custom_names', '_custom_names'),
+            ('custom_names_loaded', '_custom_names_loaded'),
+            ('regions_center', '_regions_center'),
+            ('last_snapshot', '_last_snapshot'),
+            ('last_camera_sig', '_last_camera_sig'),
+            ('last_stars_cam_sig', '_last_stars_cam_sig'),
+            ('last_stars_buf_sig', '_last_stars_buf_sig'),
+            ('stars_dirty', '_stars_dirty'),
+            ('incomplete_repolls', '_incomplete_repolls'),
+            ('last_star_count', '_last_star_count'),
+        ):
+            if key in staged:
+                setattr(self, attr, staged[key])
 
     def _read_in_packet_core(
         self,
@@ -548,6 +614,8 @@ class NativeGalaxyMapReader:
         *,
         build_id: str | None = None,
         max_stars: int | None = None,
+        monitor_mode: bool = False,
+        should_abort=None,
     ) -> tuple[GalaxyMapSnapshot | None, dict[str, Any]]:
         """Read Galaxy Map camera + emitted stars, staging cache updates until validation."""
         staged: dict[str, Any] = {}
@@ -574,6 +642,54 @@ class NativeGalaxyMapReader:
         regions = self._regions
         custom_names = self._custom_names
         piv_finite = all(math.isfinite(c) for c in piv_g)
+        cur_cam_sig = _cam_sig(cam_view)
+        staged['last_camera_sig'] = cur_cam_sig
+
+        os_gr, sl_gr = self._pool_anchor(mb, bid, 'GalaxyRenderManager', gr_inst)
+        gbuf = session.read(gr_inst + 0xD78, 0x38, os_gr, sl_gr, (gr_inst - sl_gr) + 0x1420)
+        b0_cap, b0_cnt, b0_ptr, b1_cap, b1_cnt, b1_ptr, active_idx = struct.unpack_from('<QQQ QQQ I', gbuf, 0)
+        cnt, ptr, hdr_off = (b1_cnt, b1_ptr, 0xD90) if active_idx == 1 else (b0_cnt, b0_ptr, 0xD78)
+        cur_buf_sig = (int(active_idx), int(cnt), int(ptr))
+
+        def _reuse_cached_snapshot(stars_tup: tuple[GalaxyMapStarView, ...]) -> GalaxyMapSnapshot:
+            sec_cached = resolve_sector_name_at_pos(piv_g[0], piv_g[1], piv_g[2], phoneme_tables, regions)
+            cam_eff = replace(cam_view, camera_sector=sec_cached) if sec_cached else cam_view
+            by_a = {s.system_address: s for s in stars_tup}
+            return GalaxyMapSnapshot(
+                captured_mono=time.monotonic(),
+                build_id=bid,
+                camera=cam_eff,
+                stars=stars_tup,
+                active_render_count=int(cnt),
+                hovered_star=by_a.get(cam_eff.hovered_system_address) if cam_eff.hovered_system_address else None,
+                selected_star=by_a.get(cam_eff.selected_system_address) if cam_eff.selected_system_address else None,
+            )
+
+        center = self._regions_center
+        need_regions = (
+            center is None
+            or not all(math.isfinite(c) for c in center)
+            or (piv_finite and math.dist(center, piv_g) >= _REGION_RESCAN_DISTANCE_LY)
+        )
+        if monitor_mode:
+            cam_moving_now = self._last_camera_sig is not None and _cam_moved(self._last_camera_sig, cur_cam_sig)
+            if cam_moving_now:
+                staged['stars_dirty'] = True
+                staged['incomplete_repolls'] = 0
+                return _reuse_cached_snapshot(self._last_snapshot.stars if self._last_snapshot is not None else ()), staged
+            if (
+                not self._stars_dirty
+                and self._last_snapshot is not None
+                and self._last_stars_cam_sig == cur_cam_sig
+                and self._last_stars_buf_sig == cur_buf_sig
+                and not need_regions
+                and phoneme_tables is not None
+                and (self._custom_names_loaded or not gfn_inst)
+            ):
+                return _reuse_cached_snapshot(self._last_snapshot.stars), staged
+
+        if callable(should_abort) and should_abort():
+            return None, {}
 
         p_140 = 0
         if gfn_inst:
@@ -586,34 +702,33 @@ class NativeGalaxyMapReader:
                 if loaded_pt is not None:
                     phoneme_tables = loaded_pt
                     staged['phoneme_tables'] = loaded_pt
-            center = self._regions_center
-            need_regions = (
-                center is None
-                or not all(math.isfinite(c) for c in center)
-                or (piv_finite and math.dist(center, piv_g) >= _REGION_RESCAN_DISTANCE_LY)
-            )
             if need_regions and piv_finite:
-                loaded_regions, regions_ok = self._scan_region_octree(session, gfn_inst, gfn_buf, piv_g)
-                loaded_custom, custom_ok = self._load_customdb_map(session, p_140, gfn_inst + 0x140)
+                loaded_regions, regions_ok = self._scan_region_octree(
+                    session, gfn_inst, gfn_buf, piv_g, should_abort=should_abort,
+                )
+                if callable(should_abort) and should_abort():
+                    return None, {}
                 regions = loaded_regions
-                custom_names = loaded_custom
-                if regions_ok and custom_ok:
+                if regions_ok:
                     staged['regions'] = loaded_regions
-                    staged['custom_names'] = loaded_custom
                     staged['regions_center'] = piv_g
+            if not self._custom_names_loaded:
+                loaded_custom, custom_ok = self._load_customdb_map(session, p_140, gfn_inst + 0x140)
+                custom_names = loaded_custom
+                if custom_ok:
+                    staged['custom_names'] = loaded_custom
+                    staged['custom_names_loaded'] = True
 
         cam_sector = resolve_sector_name_at_pos(piv_g[0], piv_g[1], piv_g[2], phoneme_tables, regions)
         if cam_sector:
             cam_view = replace(cam_view, camera_sector=cam_sector)
 
-        os_gr, sl_gr = self._pool_anchor(mb, bid, 'GalaxyRenderManager', gr_inst)
-        gbuf = session.read(gr_inst + 0xD78, 0x38, os_gr, sl_gr, (gr_inst - sl_gr) + 0x1420)
-        b0_cap, b0_cnt, b0_ptr, b1_cap, b1_cnt, b1_ptr, active_idx = struct.unpack_from('<QQQ QQQ I', gbuf, 0)
-        cnt, ptr, hdr_off = (b1_cnt, b1_ptr, 0xD90) if active_idx == 1 else (b0_cnt, b0_ptr, 0xD78)
         limit = max(1, int(max_stars if max_stars is not None else self._max_stars))
         n = min(int(cnt), limit)
         stars: list[GalaxyMapStarView] = []
         if n > 0 and _is_plausible_user_ptr(ptr):
+            if callable(should_abort) and should_abort():
+                return None, {}
             arr = _read_chunked(session, ptr, n * 0x40, gr_inst + hdr_off + 0x10, ptr, n * 0x40 + 0x40)
             valid_sw: list[tuple[int, int, bool]] = []
             for i in range(n):
@@ -622,6 +737,8 @@ class NativeGalaxyMapReader:
                     valid_sw.append((i, sw_ptr, bool(arr[i * 0x40 + 9])))
             sw_blobs: list[bytes] = []
             for ch in range(0, len(valid_sw), 64):
+                if callable(should_abort) and should_abort():
+                    return None, {}
                 sw_blobs.extend(
                     session.read_batch([(p, 0x48, ptr + i * 0x40, p, 0x80) for i, p, _ in valid_sw[ch:ch + 64]])
                 )
@@ -632,6 +749,8 @@ class NativeGalaxyMapReader:
                     rec_meta.append((p, sel, addr_v, rec_v))
             rec_blobs: list[bytes] = []
             for ch in range(0, len(rec_meta), 64):
+                if callable(should_abort) and should_abort():
+                    return None, {}
                 rec_blobs.extend(
                     session.read_batch([(rp, 0x48, p + 0x38, rp, 0x60) for p, _, _, rp in rec_meta[ch:ch + 64]])
                 )
@@ -644,6 +763,8 @@ class NativeGalaxyMapReader:
                     cat_idxs.append(idx_r)
             cat_names: dict[int, str] = {}
             for ch in range(0, len(cat_reqs), 64):
+                if callable(should_abort) and should_abort():
+                    return None, {}
                 blobs = session.read_batch(cat_reqs[ch:ch + 64])
                 for ir, blob in zip(cat_idxs[ch:ch + 64], blobs):
                     cat_names[ir] = blob.split(b'\x00', 1)[0].decode('utf-8', 'replace')
@@ -679,7 +800,7 @@ class NativeGalaxyMapReader:
         by_addr = {s.system_address: s for s in stars}
         hovered_star = by_addr.get(cam_view.hovered_system_address) if cam_view.hovered_system_address else None
         selected_star = by_addr.get(cam_view.selected_system_address) if cam_view.selected_system_address else None
-        return GalaxyMapSnapshot(
+        snap = GalaxyMapSnapshot(
             captured_mono=time.monotonic(),
             build_id=bid,
             camera=cam_view,
@@ -687,7 +808,24 @@ class NativeGalaxyMapReader:
             active_render_count=int(cnt),
             hovered_star=hovered_star,
             selected_star=selected_star,
-        ), staged
+        )
+        staged['last_snapshot'] = snap
+        staged['last_stars_cam_sig'] = cur_cam_sig
+        staged['last_stars_buf_sig'] = cur_buf_sig
+        incomplete_stream = n > 0 and len(stars) < n
+        grew_or_changed = (
+            cur_buf_sig != self._last_stars_buf_sig
+            or len(stars) != self._last_star_count
+        )
+        if incomplete_stream:
+            next_repolls = 1 if grew_or_changed else (self._incomplete_repolls + 1)
+            staged['stars_dirty'] = next_repolls <= _INCOMPLETE_STREAM_MAX_REPOLLS
+            staged['incomplete_repolls'] = next_repolls
+        else:
+            staged['stars_dirty'] = False
+            staged['incomplete_repolls'] = 0
+        staged['last_star_count'] = len(stars)
+        return snap, staged
 
     def read_in_packet(
         self,
@@ -696,9 +834,14 @@ class NativeGalaxyMapReader:
         *,
         build_id: str | None = None,
         max_stars: int | None = None,
+        monitor_mode: bool = False,
+        should_abort=None,
     ) -> GalaxyMapSnapshot | None:
         """Read Galaxy Map camera + emitted stars inside an already-open batch packet."""
-        snap, staged = self._read_in_packet_core(session, game, build_id=build_id, max_stars=max_stars)
+        snap, staged = self._read_in_packet_core(
+            session, game, build_id=build_id, max_stars=max_stars,
+            monitor_mode=monitor_mode, should_abort=should_abort,
+        )
         if snap is not None:
             self._commit_naming_cache(staged)
         return snap
@@ -710,6 +853,8 @@ class NativeGalaxyMapReader:
         *,
         max_attempts: int = 3,
         max_stars: int | None = None,
+        monitor_mode: bool = False,
+        should_abort=None,
     ) -> GalaxyMapSnapshot | None:
         """Open a bounded batch read packet with buffer-swap retries and return a snapshot."""
         if session is None or getattr(session, 'closed', False) or getattr(session, 'connection_failed', False):
@@ -719,11 +864,18 @@ class NativeGalaxyMapReader:
             return None
 
         for _ in range(max(1, int(max_attempts))):
+            if callable(should_abort) and should_abort():
+                return None
             packet_open = False
             try:
-                session.begin(max_commands=4096, max_elapsed_ms=2500, fast=True)
+                session.begin(max_commands=8192, max_elapsed_ms=2500, fast=True)
                 packet_open = True
-                snap, staged = self._read_in_packet_core(session, game, build_id=bid, max_stars=max_stars)
+                snap, staged = self._read_in_packet_core(
+                    session, game, build_id=bid, max_stars=max_stars,
+                    monitor_mode=monitor_mode, should_abort=should_abort,
+                )
+                if callable(should_abort) and should_abort():
+                    return None
                 end_fn = getattr(session, 'end_retry', None) or getattr(session, 'end', None)
                 end_res = end_fn() if callable(end_fn) else None
                 packet_open = False

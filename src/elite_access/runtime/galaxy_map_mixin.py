@@ -147,7 +147,7 @@ class GalaxyMapRuntimeMixin:
             self.provider.set_galaxy_map_monitoring(
                 want_galmap_monitor,
                 callback=(self._on_galaxy_map_sample if want_galmap_monitor else None),
-                interval_s=float(getattr(self, '_galaxy_map_monitor_interval_s', 0.40)),
+                interval_s=float(getattr(self, '_galaxy_map_monitor_interval_s', 0.16)),
             )
             if not want_galmap_monitor:
                 gal_q = getattr(self, '_galaxy_map_samples', None)
@@ -428,7 +428,7 @@ class GalaxyMapRuntimeMixin:
         """Reset monitor state, drain queues, and cancel or close snap assist safely."""
         was_active = bool(getattr(self, '_galaxy_map_monitor_active', False))
         self._galaxy_map_monitor_active = False
-        self._galaxy_map_monitor_interval_s = 0.40
+        self._galaxy_map_monitor_interval_s = 0.16
         provider = getattr(self, 'provider', None)
         if was_active and isinstance(provider, UIProvider):
             set_fn = getattr(provider, 'set_galaxy_map_monitoring', None)
@@ -518,7 +518,12 @@ class GalaxyMapRuntimeMixin:
         if callable(cancel_fn):
             cancel_fn(silent=True)
         text = ''
-        if gal_nav.needs_initial_snapshot() and isinstance(self.provider, UIProvider):
+        need_refresh = (
+            gal_nav.needs_refresh_for_step()
+            if callable(getattr(gal_nav, 'needs_refresh_for_step', None))
+            else gal_nav.needs_initial_snapshot()
+        )
+        if need_refresh and isinstance(self.provider, UIProvider):
             snap = self.provider.request_galaxy_map_snapshot(timeout=1.2)
             if not self._refresh_owner_after_blocking_call():
                 return ''
@@ -548,6 +553,20 @@ class GalaxyMapRuntimeMixin:
             if snap_obj is not None and getattr(snap_obj, 'active', False) and callable(cancel_fn):
                 cancel_fn(silent=False)
                 return
+            need_refresh = (
+                gal_nav.needs_refresh_for_step()
+                if callable(getattr(gal_nav, 'needs_refresh_for_step', None))
+                else gal_nav.needs_initial_snapshot()
+            )
+            if (gal_nav.current_star() is None or need_refresh) and isinstance(self.provider, UIProvider):
+                snap = self.provider.request_galaxy_map_snapshot(timeout=1.2)
+                if not self._refresh_owner_after_blocking_call():
+                    return
+                if snap is None:
+                    snap = self.provider.latest_galaxy_map_snapshot(max_age_s=60.0)
+                if snap is not None:
+                    gal_nav.refresh_snapshot(snap)
+                    self.state['galaxy_map'] = gal_nav.status()
             star = gal_nav.current_star()
             start_fn = getattr(self, '_start_galaxy_map_snap', None)
             if star is not None and callable(start_fn) and start_fn(star):
@@ -562,6 +581,11 @@ class GalaxyMapRuntimeMixin:
             cancel_fn(silent=True)
 
         text = ''
+        need_step_refresh = (
+            gal_nav.needs_refresh_for_step()
+            if callable(getattr(gal_nav, 'needs_refresh_for_step', None))
+            else gal_nav.needs_initial_snapshot()
+        )
         if topic == 'map_refresh':
             snap = None
             if isinstance(self.provider, UIProvider):
@@ -570,8 +594,8 @@ class GalaxyMapRuntimeMixin:
                     return
                 if snap is None:
                     snap = self.provider.latest_galaxy_map_snapshot(max_age_s=60.0)
-            text = gal_nav.refresh_snapshot(snap)
-        elif gal_nav.needs_initial_snapshot() and isinstance(self.provider, UIProvider):
+            text = gal_nav.refresh_snapshot(snap, force_context=True)
+        elif need_step_refresh and isinstance(self.provider, UIProvider):
             snap = self.provider.request_galaxy_map_snapshot(timeout=1.2)
             if not self._refresh_owner_after_blocking_call():
                 return
@@ -602,14 +626,17 @@ class GalaxyMapRuntimeMixin:
         self.state['galaxy_map'] = gal_nav.status()
         if topic in ('map_prev', 'map_next'):
             self._arm_map_snap_if_ready(gal_nav)
-        self.record('system', f'galaxy_{topic}', {'text': text, **gal_nav.status()})
         msg = self.engine.make_message(text, 60, f'galmap:{topic}:{time.monotonic_ns()}', scope='hud_query')
         self.deliver([msg])
+        self.record('system', f'galaxy_{topic}', {'text': text, **gal_nav.status()})
 
     def _on_galaxy_map_sample(self, snap) -> None:
         gal_q = getattr(self, '_galaxy_map_samples', None)
         if gal_q is not None and snap is not None:
             gal_q.put(snap)
+            wake = getattr(getattr(self, 'provider', None), 'publication_ready', None)
+            if wake is not None:
+                wake.set()
 
     def _poll_galaxy_map_monitor(self) -> None:
         gal_q = getattr(self, '_galaxy_map_samples', None)
@@ -630,6 +657,12 @@ class GalaxyMapRuntimeMixin:
         dash_open_now = bool(self.dashboard_gate is not None and self.dashboard_gate.is_open)
         if gui_focus_now != 6 or dash_open_now or not self._is_game_foreground():
             return
+        prov = getattr(self, 'provider', None)
+        if prov is not None:
+            if callable(getattr(prov, 'in_text_input', None)) and prov.in_text_input():
+                return
+            if callable(getattr(prov, 'on_map_canvas', None)) and not prov.on_map_canvas():
+                return
         gal_snap = getattr(self, 'galaxy_map_snap', None)
         if gal_snap is not None and getattr(gal_snap, 'active', False):
             return
@@ -643,10 +676,15 @@ class GalaxyMapRuntimeMixin:
                 gal_nav.set_anchor(star_pos=anchor_pos, star_system=anchor_sys)
         speech = gal_nav.consume_snapshot(latest_snap)
         self.state['galaxy_map'] = gal_nav.status()
+        if gal_nav.current_star() is not None:
+            self._arm_map_snap_if_ready(gal_nav)
         if speech:
-            self.record('system', 'galaxy_map_settled', {'text': speech, **gal_nav.status()})
-            msg = self.engine.make_message(speech, 55, f'galmap:settle:{time.monotonic_ns()}', scope='hud_query')
+            is_pan_tick = bool(self.state['galaxy_map'].get('camera_moving'))
+            event_kind = 'galaxy_map_pan' if is_pan_tick else 'galaxy_map_settled'
+            msg_prefix = 'galmap:pan' if is_pan_tick else 'galmap:settle'
+            msg = self.engine.make_message(speech, 55, f'{msg_prefix}:{time.monotonic_ns()}', scope='hud_query')
             self.deliver([msg])
+            self.record('system', event_kind, {'text': speech, **self.state['galaxy_map']})
 
     def _galaxy_map_snap_context_ok(self) -> bool:
         if self.stop.is_set() or not self.state.get('product_running'):

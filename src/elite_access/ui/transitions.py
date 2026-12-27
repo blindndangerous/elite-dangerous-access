@@ -365,7 +365,7 @@ class TransitionsMixin:
                 and meta.get('subzone') == 'right_subpanel'
             )
             if ctl_nm == 'map_selection' or is_right_subpanel:
-                return focus_changed and elapsed_since_poll >= 0.25
+                return focus_changed and elapsed_since_poll >= 0.60
             return False
 
         return False

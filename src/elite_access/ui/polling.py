@@ -338,8 +338,19 @@ class PollingMixin:
                                 last_ui_root_fail_class == snap_root_cls
                                 and (now_root - last_ui_root_fail_mono) < 0.25
                             )
+                            map_meta_pre = getattr(snapshot, 'map_focus_meta', None)
+                            map_needs_ui_root = (
+                                snap_root_cls != 'MapUIApp'
+                                or not isinstance(map_meta_pre, dict)
+                                or getattr(snapshot, 'control_name', None) == 'map_selection'
+                                or (
+                                    map_meta_pre.get('zone') == 'right_panel'
+                                    and map_meta_pre.get('subzone') == 'right_subpanel'
+                                )
+                            )
                             pre_refresh = (
                                 can_publish_pre
+                                and map_needs_ui_root
                                 and not same_announced_sig
                                 and not same_class_fail_throttled
                                 and (
@@ -374,8 +385,8 @@ class PollingMixin:
                                             include_player_data=False,
                                             include_audio_player=False,
                                             include_extra_contexts=False,
-                                            max_attempts=(2 if snap_root_cls == 'MapUIApp' else 1),
-                                            timeout_ms=800,
+                                            max_attempts=1,
+                                            timeout_ms=(450 if snap_root_cls == 'MapUIApp' else 800),
                                         )
                                     except TypeError:
                                         rres = root_fn(self._context)
@@ -479,6 +490,14 @@ class PollingMixin:
                                 delay = self.HELD_SCROLL_POLL_SECONDS
                             else:
                                 delay = self.IDLE_POLL_SECONDS
+                            if (
+                                getattr(self, '_galmap_monitor_enabled', False)
+                                and not self._paused_for_dashboard
+                                and self._gui_focus == 6
+                                and getattr(self, '_on_map_canvas', False)
+                            ):
+                                gm_rem = self._galmap_monitor_interval_s - (time.monotonic() - loop_state.last_galmap_monitor_poll)
+                                delay = min(delay, max(0.02, gm_rem))
                         self._wait_slice(input_epoch, delay, ui_press_epoch=ui_press_epoch)
                     else:
                         with self._lock:
@@ -507,6 +526,14 @@ class PollingMixin:
                                 delay = self.COMPASS_POLL_SECONDS
                             else:
                                 delay = self.ABSENT_POLL_SECONDS
+                            if (
+                                getattr(self, '_galmap_monitor_enabled', False)
+                                and not self._paused_for_dashboard
+                                and self._gui_focus == 6
+                                and getattr(self, '_on_map_canvas', False)
+                            ):
+                                gm_rem = self._galmap_monitor_interval_s - (time.monotonic() - loop_state.last_galmap_monitor_poll)
+                                delay = min(delay, max(0.02, gm_rem))
                         self._wait_slice(input_epoch, delay, ui_press_epoch=ui_press_epoch)
                 except (_ProviderStopped, _HostVerificationError):
                     raise

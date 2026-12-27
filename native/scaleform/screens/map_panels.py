@@ -99,7 +99,7 @@ def _read_lhs_header_texts(
         if out:
             return tuple(out)
 
-    # 2. components::RHSHeaderDetails (containerLabel, systemLabel)
+    # 2. components::RHSHeaderDetails (containerLabel, systemLabel) — dynamic per selected star, never cache.
     rhs_ref = hdr_refs.get('rhsHeader')
     if rhs_ref is not None and rhs_ref.get('own_visible') is not False:
         for hfld in ('containerLabel', 'systemLabel'):
@@ -127,8 +127,24 @@ def _find_visible_viewstack_child(
         vs_node = _display_node_with_name(graph, vs_obj['display'], path=[])
     if vs_node is None or vs_node.get('kind') != 'container':
         return None, None
+    target_node = vs_node
+    if vs_obj is not None:
+        try:
+            c_refs = _read_references_fast(
+                graph, vs_obj, ('_content', 'core.components:Container::_content'), cache,
+            )
+        except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+            raise
+        except Exception:
+            c_refs = {}
+        for fld in ('_content', 'core.components:Container::_content'):
+            c_ref = c_refs.get(fld)
+            c_disp = c_ref.get('display') if isinstance(c_ref, dict) else None
+            if type(c_disp) is int and c_disp in graph.nodes:
+                target_node = _display_node_with_name(graph, c_disp, path=[])
+                break
     try:
-        children = graph.menu.children(vs_node)
+        children = graph.menu.children(target_node)
     except (NativeReadError, UIReadAborted, PacketAnchorChanged):
         raise
     except Exception:
@@ -280,6 +296,35 @@ def _peek_map_button_details(
         except Exception:
             content_obj = None
 
+    in_mbpl = (
+        short_cls == 'LHSMenuButton'
+        and _find_ancestor(ancestors, classes=('MenuButtonsAndPanelListComponent',)) is not None
+    )
+
+    # Fast 1-hop own-object source: MenuButton.onDSLabelChange/onDSSubLabelChange populate
+    # _data.label/_data.subLabel directly on the button even when its tooltip popup is hidden
+    # by an open drawer (e.g. Pilots' Federation L1). Prefer this immediately for L1 drawer buttons.
+    data_icon: str | None = None
+    data_checked = False
+    if btn_obj is not None and in_mbpl:
+        data_checked = True
+        try:
+            dprops = _read_dynamic_object_strings(
+                graph, btn_obj, '_data', ('subLabel', 'label', 'iconString'), cache,
+            )
+            data_icon = dprops.get('iconString')
+            btn_parts: list[str] = []
+            for key in ('subLabel', 'label'):
+                val = dprops.get(key)
+                if val and val not in btn_parts:
+                    btn_parts.append(val)
+            if btn_parts:
+                return tuple(btn_parts), None
+        except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+            raise
+        except Exception:
+            pass
+
     if short_cls == 'LHSMenuButton':
         detail_fields = ('lhsButtonDetailsComponent',)
     else:
@@ -292,7 +337,7 @@ def _peek_map_button_details(
                 dref = drefs.get(fld)
                 if dref is not None and dref.get('own_visible') is not False and dref.get('display') in graph.nodes:
                     dnode = _display_node_with_name(graph, dref['display'], path=[])
-                    dtexts, ddesc = _order_and_clean_texts(_collect_named_texts(graph, dnode, max_nodes=32))
+                    dtexts, ddesc = _order_and_clean_texts(_collect_named_texts(graph, dnode, max_nodes=16))
                     if dtexts:
                         return dtexts, ddesc
         except (NativeReadError, UIReadAborted, PacketAnchorChanged):
@@ -300,16 +345,13 @@ def _peek_map_button_details(
         except Exception:
             pass
 
-    # Primary own-object source: MenuButton.onDSLabelChange/onDSSubLabelChange populate _data.label/_data.subLabel
-    # directly on the button even when its tooltip popup is hidden by an open drawer (e.g. Pilots' Federation L1).
-    data_icon: str | None = None
-    if btn_obj is not None:
+    if btn_obj is not None and not data_checked:
         try:
             dprops = _read_dynamic_object_strings(
                 graph, btn_obj, '_data', ('subLabel', 'label', 'iconString'), cache,
             )
             data_icon = dprops.get('iconString')
-            btn_parts: list[str] = []
+            btn_parts = []
             for key in ('subLabel', 'label'):
                 val = dprops.get(key)
                 if val and val not in btn_parts:
@@ -347,33 +389,46 @@ def _peek_map_button_details(
             pass
 
     if short_cls == 'LHSMenuButton':
-        try:
-            mbpl = _find_ancestor(ancestors, classes=('MenuButtonsAndPanelListComponent',))
-            if mbpl is not None:
-                mbpl_node, _ = mbpl
-                mbpl_obj = _safe_from_display(graph, mbpl_node)
-                p_obj, p_node = _find_active_lhs_panel(
-                    graph, None, None, cache, mbpl_obj=mbpl_obj, mbpl_node=mbpl_node,
-                )
-                if p_obj is not None or p_node is not None:
-                    hdr = _read_lhs_header_texts(graph, p_obj, p_node, cache, prefer_main=False)
-                    if hdr:
-                        return hdr, None
-            if toggled is True:
-                lhp_anc = _find_ancestor(ancestors, classes=('LeftHandPanel',), names=('leftHandPanel',))
-                lhp_node = lhp_anc[0] if lhp_anc is not None else None
-                lhp_obj = _safe_from_display(graph, lhp_node) if lhp_node is not None else (
-                    _read_reference_fast(graph, content_obj, 'leftHandPanel', cache) if content_obj is not None else None
-                )
-                p_obj, p_node = _find_active_lhs_panel(graph, lhp_obj, lhp_node, cache)
-                if p_obj is not None or p_node is not None:
-                    hdr = _read_lhs_header_texts(graph, p_obj, p_node, cache, prefer_main=True)
-                    if hdr:
-                        return hdr, None
-        except (NativeReadError, UIReadAborted, PacketAnchorChanged):
-            raise
-        except Exception:
-            pass
+        # Prefer the button's own icon identity before falling back to an open drawer header
+        # so untoggled/sibling Map mode buttons are never overwritten by the active ViewStack panel.
+        if btn_obj is not None:
+            hum = _humanize_map_icon_token(data_icon)
+            if hum:
+                return (hum,), None
+            icon_vals = _read_string_fields_fast(graph, btn_obj, ('_icon', '_imageStream'), cache)
+            for cand in (icon_vals['_icon'], icon_vals['_imageStream']):
+                hum = _humanize_map_icon_token(cand)
+                if hum:
+                    return (hum,), None
+        if toggled is True:
+            try:
+                mbpl = _find_ancestor(ancestors, classes=('MenuButtonsAndPanelListComponent',))
+                if mbpl is not None:
+                    mbpl_node, _ = mbpl
+                    mbpl_obj = _safe_from_display(graph, mbpl_node)
+                    p_obj, p_node = _find_active_lhs_panel(
+                        graph, None, None, cache, mbpl_obj=mbpl_obj, mbpl_node=mbpl_node,
+                    )
+                    if p_obj is not None or p_node is not None:
+                        hdr = _read_lhs_header_texts(graph, p_obj, p_node, cache, prefer_main=False)
+                        if hdr:
+                            return hdr, None
+                else:
+                    lhp_anc = _find_ancestor(ancestors, classes=('LeftHandPanel',), names=('leftHandPanel',))
+                    lhp_node = lhp_anc[0] if lhp_anc is not None else None
+                    lhp_obj = _safe_from_display(graph, lhp_node) if lhp_node is not None else (
+                        _read_reference_fast(graph, content_obj, 'leftHandPanel', cache) if content_obj is not None else None
+                    )
+                    p_obj, p_node = _find_active_lhs_panel(graph, lhp_obj, lhp_node, cache)
+                    if p_obj is not None or p_node is not None:
+                        hdr = _read_lhs_header_texts(graph, p_obj, p_node, cache, prefer_main=True)
+                        if hdr:
+                            return hdr, None
+            except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+                raise
+            except Exception:
+                pass
+        return (), None
 
     # Final fallback: icon string from _data.iconString or _icon / _imageStream slots.
     if btn_obj is not None:
@@ -405,5 +460,5 @@ def _peek_map_rhs_summary(
             break
     if target_node is None:
         return (), None
-    texts, desc = _collect_structured_texts(graph, target_node, max_nodes=180)
+    texts, desc = _collect_structured_texts(graph, target_node, max_nodes=96)
     return texts[:10], desc

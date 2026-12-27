@@ -168,6 +168,9 @@ def _read_dialog_box_focus(
     }
 
 
+_FM_AUTHORITATIVE_NULL_ROOTS = frozenset({'MapUIApp'})
+
+
 def _read_active_ui_focus_once(
     session,
     *,
@@ -306,12 +309,15 @@ def _read_active_ui_focus_once(
                         hit = dlg_hit
                         dialog_structured = True
             if hit is None and start_node is not None:
-                if callable(check_abort):
-                    check_abort()
-                hit = _walk_focus_tree(
-                    graph, start_node, cache=cache, root_class=cls,
-                    section_seen=section_seen, hud_popup_seen=hud_popup_seen,
-                )
+                if cls in _FM_AUTHORITATIVE_NULL_ROOTS and getattr(io, '_focus_manager_verified_null', False) is True:
+                    pass
+                else:
+                    if callable(check_abort):
+                        check_abort()
+                    hit = _walk_focus_tree(
+                        graph, start_node, cache=cache, root_class=cls,
+                        section_seen=section_seen, hud_popup_seen=hud_popup_seen,
+                    )
             if hit is None and hud_popup_seen:
                 for hp_entry in hud_popup_seen:
                     fb_hit = hp_entry.get('fallback_hit')

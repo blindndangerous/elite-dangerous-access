@@ -38,11 +38,11 @@ class GalaxyMapFocusController:
 
     MAX_PULSES = 16
     MAX_RETARGET_PULSES = 32
-    PULSE_HOLD_S = 0.042
-    SETTLE_POLL_S = 0.015
+    PULSE_HOLD_S = 0.032
+    SETTLE_POLL_S = 0.010
     SETTLE_WAIT_S = 0.28
-    POST_PULSE_MIN_WAIT_S = 0.020
-    SAME_KEY_COOLDOWN_S = 0.035
+    POST_PULSE_MIN_WAIT_S = 0.012
+    SAME_KEY_COOLDOWN_S = 0.024
 
     def __init__(
         self,

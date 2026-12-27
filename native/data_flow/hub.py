@@ -649,6 +649,8 @@ class DataFlowHub:
         game: dict[str, Any] | None,
         *,
         max_stars: int | None = None,
+        monitor_mode: bool = False,
+        should_abort=None,
     ) -> GalaxyMapSnapshot | None:
         """Read current Galaxy Map camera state and emitted stars (fail-closed by build)."""
         ok, bid = self._ensure_identity(session, game)
@@ -658,6 +660,8 @@ class DataFlowHub:
             session,
             {'build_id': bid, **(game or {})},
             max_stars=max_stars,
+            monitor_mode=monitor_mode,
+            should_abort=should_abort,
         )
 
     def read_galaxy_map_camera(
