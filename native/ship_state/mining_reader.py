@@ -46,6 +46,8 @@ _MAX_DRONE_MODES = 8
 _MAX_ACTIVE_LIMPETS = 32
 _MAX_CONTROLLERS = 16
 _MODE_STRUCT_STRIDE = 0x48
+_POOL_BUCKET_OFFSETS = (0x00, 0x10, 0x20)
+_MAX_POOL_SLABS = 8
 
 
 @dataclass(frozen=True)
@@ -257,6 +259,145 @@ def _read_controller_modes(
     return tuple(modes)
 
 
+def _read_pool_bucket_heads(
+    session,
+    mb: int,
+    sp: CobraComponentPoolSpec,
+) -> tuple[str, list[tuple[int, int]]]:
+    """Read Cobra component pool slab buckets (+0x30, +0x40, +0x50) in one module_batch read."""
+    if not callable(getattr(session, 'module_batch', None)):
+        return 'error', []
+    base_rva = sp.pool_rva + sp.slab_offset
+    try:
+        try:
+            blobs = session.module_batch([(base_rva + d, 8) for d in _POOL_BUCKET_OFFSETS])
+        except ValueError:
+            blobs = session.module_batch([(base_rva, 8)])
+    except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
+        _rethrow_if_packet_dead(session, exc)
+        return 'error', []
+    if not blobs or len(blobs[0]) < 8:
+        return 'error', []
+    heads: list[tuple[int, int]] = []
+    seen: set[int] = set()
+    any_nonzero = False
+    for delta, raw in zip(_POOL_BUCKET_OFFSETS, blobs):
+        if len(raw) < 8:
+            continue
+        slab = struct.unpack_from('<Q', raw, 0)[0]
+        if slab == 0:
+            continue
+        any_nonzero = True
+        if not _is_plausible_user_ptr(slab):
+            return 'error', []
+        if slab not in seen:
+            seen.add(slab)
+            heads.append((int(slab), mb + base_rva + delta))
+    if not any_nonzero:
+        return 'empty', []
+    return 'ok', heads
+
+
+def _collect_pool_slabs(
+    session,
+    mb: int,
+    sp: CobraComponentPoolSpec,
+    read_slab_size: Callable[[Any, int, CobraComponentPoolSpec, int], int],
+    *,
+    heads: list[tuple[int, int]] | None = None,
+) -> tuple[str, list[tuple[int, int, int]]]:
+    """Return ``(state, [(slab_va, owner_slot_va, slab_size), ...])`` across all pool buckets and chains."""
+    if heads is None:
+        state, heads = _read_pool_bucket_heads(session, mb, sp)
+        if state != 'ok':
+            return state, []
+    out: list[tuple[int, int, int]] = []
+    seen: set[int] = set()
+    for head_slab, head_owner in heads:
+        cur = head_slab
+        cur_owner = head_owner
+        while cur and cur not in seen and len(out) < _MAX_POOL_SLABS:
+            seen.add(cur)
+            try:
+                hdr = session.read(cur, 0x50, cur_owner, cur, 0x200)
+            except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
+                _rethrow_if_packet_dead(session, exc)
+                return 'error', []
+            if len(hdr) < 0x50:
+                return 'error', []
+            raw_sz = struct.unpack_from('<Q', hdr, 0x48)[0]
+            slab_sz = int(raw_sz) if 0x1000 <= raw_sz <= 0x20000 else read_slab_size(session, mb, sp, cur)
+            out.append((cur, cur_owner, slab_sz))
+            nxt = struct.unpack_from('<Q', hdr, 0)[0]
+            if nxt == 0 or nxt == cur or nxt in seen or not _is_plausible_user_ptr(nxt):
+                break
+            cur_owner = cur
+            cur = int(nxt)
+    return ('ok', out) if out else ('empty', [])
+
+
+def _read_smc_across_buckets(
+    session,
+    *,
+    mb: int,
+    smc_sp: CobraComponentPoolSpec,
+    layout: _MiningStructLayout,
+    _entity_matches: Callable[[bytes], bool],
+    read_slab_size: Callable[[Any, int, CobraComponentPoolSpec, int], int],
+    comp_slot_cache: dict[str, tuple[int, int]],
+    skip_slab: int = 0,
+) -> tuple[int, bytes] | None:
+    """Find player's ShipMiningComponent across multi-slab Cobra pool buckets (+0x30/+0x40/+0x50)."""
+    if smc_sp.vtable_rva is None:
+        return None
+    expected_vt = mb + smc_sp.vtable_rva
+    state, heads = _read_pool_bucket_heads(session, mb, smc_sp)
+    if state != 'ok' or not heads:
+        return None
+
+    # O(1) fast path: check cached secondary-bucket slot before scanning any slab
+    cached = comp_slot_cache.get('ShipMiningComponent')
+    if cached is not None:
+        c_slab, c_off = cached
+        owner_map = {s: own for s, own in heads}
+        c_owner = owner_map.get(c_slab)
+        if c_owner is not None and c_slab != skip_slab:
+            try:
+                buf = _read_chunked(
+                    session, c_slab + c_off, layout.smc_read_size,
+                    c_owner, c_slab, c_off + layout.smc_read_size + 0x200,
+                )
+                if (
+                    len(buf) >= layout.smc_read_size
+                    and struct.unpack_from('<Q', buf, 0)[0] == expected_vt
+                    and _entity_matches(buf)
+                ):
+                    return c_slab + c_off, buf
+            except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
+                _rethrow_if_packet_dead(session, exc)
+
+    c_state, slabs = _collect_pool_slabs(session, mb, smc_sp, read_slab_size, heads=heads)
+    if c_state != 'ok':
+        return None
+    for slab, owner_slot, slab_sz in slabs:
+        if slab == skip_slab:
+            continue
+        try:
+            sbuf = _read_chunked(session, slab, slab_sz, owner_slot, slab, slab_sz + 0x200)
+        except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
+            _rethrow_if_packet_dead(session, exc)
+            continue
+        limit = len(sbuf) - layout.smc_read_size
+        for off in range(smc_sp.instance_offset, max(smc_sp.instance_offset, limit + 1), 8):
+            if struct.unpack_from('<Q', sbuf, off)[0] != expected_vt:
+                continue
+            cand = sbuf[off:off + layout.smc_read_size]
+            if _entity_matches(cand):
+                comp_slot_cache['ShipMiningComponent'] = (slab, off)
+                return slab + off, cand
+    return None
+
+
 def read_ship_mining_view_in_packet(
     session,
     *,
@@ -268,6 +409,7 @@ def read_ship_mining_view_in_packet(
     read_slab_size: Callable[[Any, int, CobraComponentPoolSpec, int], int],
     comp_slot_cache: dict[str, tuple[int, int]],
     null_slab_names: set[str] | frozenset[str] = frozenset(),
+    specs: dict[str, CobraComponentPoolSpec] | None = None,
 ) -> ShipMiningView | None:
     """Read player's ShipMiningComponent + DroneControlModuleComponents inside an open watch packet."""
     layout = _MINING_LAYOUT_BY_BUILD.get(str(build_id))
@@ -276,7 +418,37 @@ def read_ship_mining_view_in_packet(
 
     has_smc = False
     prospected_ids: tuple[tuple[int, int], ...] = ()
-    smc = _read_verified('ShipMiningComponent', layout.smc_read_size)
+    smc_entry = resolved_slabs.get('ShipMiningComponent')
+    smc_sp = smc_entry[0] if smc_entry is not None else (specs.get('ShipMiningComponent') if specs else None)
+    primary_smc_slab = smc_entry[1] if smc_entry is not None else 0
+    cached_smc = comp_slot_cache.get('ShipMiningComponent')
+    smc = None
+    # When ShipMiningComponent is cached in a secondary bucket (+0x40/+0x50), hit the O(1)
+    # secondary cache first instead of scanning an unrelated primary bucket (+0x30) slab every tick.
+    if cached_smc is not None and cached_smc[0] != primary_smc_slab and smc_sp is not None:
+        smc = _read_smc_across_buckets(
+            session,
+            mb=mb,
+            smc_sp=smc_sp,
+            layout=layout,
+            _entity_matches=_entity_matches,
+            read_slab_size=read_slab_size,
+            comp_slot_cache=comp_slot_cache,
+            skip_slab=primary_smc_slab,
+        )
+    if smc is None or not _entity_matches(smc[1]):
+        smc = _read_verified('ShipMiningComponent', layout.smc_read_size)
+    if (smc is None or not _entity_matches(smc[1])) and smc_sp is not None:
+        smc = _read_smc_across_buckets(
+            session,
+            mb=mb,
+            smc_sp=smc_sp,
+            layout=layout,
+            _entity_matches=_entity_matches,
+            read_slab_size=read_slab_size,
+            comp_slot_cache=comp_slot_cache,
+            skip_slab=primary_smc_slab,
+        )
     if smc is not None and _entity_matches(smc[1]):
         has_smc = True
         prospected_ids = _read_prospected_ids(session, smc[0], smc[1], layout)
@@ -292,21 +464,24 @@ def read_ship_mining_view_in_packet(
         comp_slot_cache=comp_slot_cache,
     )
     dcm_entry = resolved_slabs.get('DroneControlModuleComponent')
-    if player_mm_if and dcm_entry is None and 'DroneControlModuleComponent' in null_slab_names:
-        scanned_dcm = True
-    elif player_mm_if and dcm_entry is not None:
-        dcm_sp, dcm_slab = dcm_entry
-        if dcm_sp.vtable_rva is not None:
+    dcm_sp = dcm_entry[0] if dcm_entry is not None else (specs.get('DroneControlModuleComponent') if specs else None)
+    if player_mm_if and dcm_sp is not None and dcm_sp.vtable_rva is not None:
+        dcm_state, dcm_slabs = _collect_pool_slabs(session, mb, dcm_sp, read_slab_size)
+        if dcm_state == 'empty':
+            scanned_dcm = True
+        elif dcm_state == 'ok':
             expected_dcm_vt = mb + dcm_sp.vtable_rva
-            dcm_slot = mb + dcm_sp.pool_rva + dcm_sp.slab_offset
-            slab_size = read_slab_size(session, mb, dcm_sp, dcm_slab)
-            try:
-                sbuf = _read_chunked(session, dcm_slab, slab_size, dcm_slot, dcm_slab, slab_size + 0x200)
-                scanned_dcm = len(sbuf) >= slab_size
-            except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
-                _rethrow_if_packet_dead(session, exc)
-                sbuf = b''
-            if scanned_dcm:
+            all_slabs_read = True
+            for dcm_slab, dcm_owner, slab_size in dcm_slabs:
+                try:
+                    sbuf = _read_chunked(session, dcm_slab, slab_size, dcm_owner, dcm_slab, slab_size + 0x200)
+                except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
+                    _rethrow_if_packet_dead(session, exc)
+                    all_slabs_read = False
+                    break
+                if len(sbuf) < slab_size:
+                    all_slabs_read = False
+                    break
                 limit = len(sbuf) - layout.dcm_read_size
                 for off in range(dcm_sp.instance_offset, max(dcm_sp.instance_offset, limit + 1), 8):
                     if struct.unpack_from('<Q', sbuf, off)[0] != expected_dcm_vt:
@@ -330,6 +505,11 @@ def read_ship_mining_view_in_packet(
                     )
                     if len(controllers) >= _MAX_CONTROLLERS:
                         break
+                if len(controllers) >= _MAX_CONTROLLERS:
+                    break
+            scanned_dcm = all_slabs_read
+    elif player_mm_if and dcm_entry is None and 'DroneControlModuleComponent' in null_slab_names:
+        scanned_dcm = True
 
     if not has_smc and not scanned_dcm:
         return None

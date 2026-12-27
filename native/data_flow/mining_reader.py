@@ -201,34 +201,62 @@ class NativeMiningDataReader:
         self.pool_registry.invalidate()
 
     @staticmethod
-    def _read_slab_bytes(
+    def _read_pool_slabs_bytes(
         session,
         mb: int,
         sp: CobraComponentPoolSpec,
-    ) -> tuple[str, int, bytes]:
-        """Return ``('empty', 0, b'')`` on null pool slab, ``('ok', slab, buf)`` on complete read, else ``('error', 0, b'')``."""
-        slot_va = mb + sp.pool_rva + sp.slab_offset
+    ) -> tuple[str, list[tuple[int, bytes]]]:
+        """Return ``('empty', [])`` on all-null pool buckets, ``('ok', [(slab, buf), ...])``, or ``('error', [])``."""
         try:
-            raw_slab = session.module_batch([(sp.pool_rva + sp.slab_offset, 8)])[0]
-            if len(raw_slab) < 8:
-                return 'error', 0, b''
-            slab = struct.unpack('<Q', raw_slab)[0]
-            if slab == 0:
-                return 'empty', 0, b''
-            if not _is_plausible_user_ptr(slab):
-                return 'error', 0, b''
-            hdr = session.read(slab, 0x50, slot_va, slab, 0x200)
-            if len(hdr) < 0x50:
-                return 'error', 0, b''
-            raw_sz = struct.unpack_from('<Q', hdr, _SLAB_SIZE_HDR_OFFSET)[0]
-            slab_size = int(raw_sz) if _MIN_SLAB_BYTES <= raw_sz <= _MAX_SLAB_BYTES else _MAX_SLAB_BYTES
-            sbuf = _read_chunked(session, slab, slab_size, slot_va, slab, slab_size + 0x200)
-            if len(sbuf) < slab_size:
-                return 'error', 0, b''
-            return 'ok', slab, sbuf
+            base_rva = sp.pool_rva + sp.slab_offset
+            try:
+                blobs = session.module_batch([(base_rva + d, 8) for d in (0x00, 0x10, 0x20)])
+            except ValueError:
+                blobs = session.module_batch([(base_rva, 8)])
+            if not blobs or len(blobs[0]) < 8:
+                return 'error', []
+            heads: list[tuple[int, int]] = []
+            seen: set[int] = set()
+            any_nonzero = False
+            for delta, raw in zip((0x00, 0x10, 0x20), blobs):
+                if len(raw) < 8:
+                    continue
+                slab = struct.unpack_from('<Q', raw, 0)[0]
+                if slab == 0:
+                    continue
+                any_nonzero = True
+                if not _is_plausible_user_ptr(slab):
+                    return 'error', []
+                if slab not in seen:
+                    seen.add(slab)
+                    heads.append((int(slab), mb + base_rva + delta))
+            if not any_nonzero:
+                return 'empty', []
+            slabs_out: list[tuple[int, bytes]] = []
+            visited: set[int] = set()
+            for head_slab, head_owner in heads:
+                cur = head_slab
+                cur_owner = head_owner
+                while cur and cur not in visited and len(slabs_out) < 8:
+                    visited.add(cur)
+                    hdr = session.read(cur, 0x50, cur_owner, cur, 0x200)
+                    if len(hdr) < 0x50:
+                        return 'error', []
+                    raw_sz = struct.unpack_from('<Q', hdr, _SLAB_SIZE_HDR_OFFSET)[0]
+                    slab_size = int(raw_sz) if _MIN_SLAB_BYTES <= raw_sz <= _MAX_SLAB_BYTES else _MAX_SLAB_BYTES
+                    sbuf = _read_chunked(session, cur, slab_size, cur_owner, cur, slab_size + 0x200)
+                    if len(sbuf) < slab_size:
+                        return 'error', []
+                    slabs_out.append((cur, sbuf))
+                    nxt = struct.unpack_from('<Q', hdr, 0)[0]
+                    if nxt == 0 or nxt == cur or nxt in visited or not _is_plausible_user_ptr(nxt):
+                        break
+                    cur_owner = cur
+                    cur = int(nxt)
+            return ('ok', slabs_out) if slabs_out else ('empty', [])
         except (NativeReadError, PacketAnchorChanged, ValueError, struct.error) as exc:
             _rethrow_if_packet_dead(session, exc)
-            return 'error', 0, b''
+            return 'error', []
 
     def _resolve_player_mm_if(
         self,
@@ -283,42 +311,45 @@ class NativeMiningDataReader:
     ) -> RefineryView | None:
         if not player_mm_if or ref_sp.vtable_rva is None:
             return None
-        state, slab, sbuf = self._read_slab_bytes(session, mb, ref_sp)
+        state, slabs = self._read_pool_slabs_bytes(session, mb, ref_sp)
         if state == 'empty':
             return RefineryView(installed=False)
-        if state != 'ok' or not slab or len(sbuf) < _REF_READ_SIZE:
+        if state != 'ok' or not slabs:
             return None
         expected_vt = mb + ref_sp.vtable_rva
-        limit = len(sbuf) - _REF_READ_SIZE
-        for off in range(ref_sp.instance_offset, max(ref_sp.instance_offset, limit + 1), 8):
-            if struct.unpack_from('<Q', sbuf, off)[0] != expected_vt:
+        for slab, sbuf in slabs:
+            if len(sbuf) < _REF_READ_SIZE:
                 continue
-            cand = sbuf[off:off + _REF_READ_SIZE]
-            if struct.unpack_from('<Q', cand, _REF_OWNER_MM_OFF)[0] != player_mm_if:
-                continue
-            ref_inst = slab + off
-            switch_27c = cand[_REF_SWITCH_27C_OFF] != 0
-            h_ok, _hcap, hopper = _read_refinery_vector(
-                session, ref_inst, cand, _REF_HOPPER_VEC_OFF, keep_empty=False, desc_cache=desc_cache,
-            )
-            unalloc_off = _REF_UNALLOC_TRUE_OFF if switch_27c else _REF_UNALLOC_FALSE_OFF
-            u_ok, _ucap, unallocated = _read_refinery_vector(
-                session, ref_inst, cand, unalloc_off, keep_empty=False, desc_cache=desc_cache,
-            )
-            bins_off = _REF_BINS_TRUE_OFF if switch_27c else _REF_BINS_FALSE_OFF
-            b_ok, bcap, bins = _read_refinery_vector(
-                session, ref_inst, cand, bins_off, keep_empty=True, desc_cache=desc_cache,
-            )
-            if not (h_ok and u_ok and b_ok):
-                return None
-            capacity = bcap if bcap > 0 else len(bins)
-            return RefineryView(
-                installed=True,
-                capacity=capacity,
-                bins=bins,
-                hopper=hopper,
-                unallocated=unallocated,
-            )
+            limit = len(sbuf) - _REF_READ_SIZE
+            for off in range(ref_sp.instance_offset, max(ref_sp.instance_offset, limit + 1), 8):
+                if struct.unpack_from('<Q', sbuf, off)[0] != expected_vt:
+                    continue
+                cand = sbuf[off:off + _REF_READ_SIZE]
+                if struct.unpack_from('<Q', cand, _REF_OWNER_MM_OFF)[0] != player_mm_if:
+                    continue
+                ref_inst = slab + off
+                switch_27c = cand[_REF_SWITCH_27C_OFF] != 0
+                h_ok, _hcap, hopper = _read_refinery_vector(
+                    session, ref_inst, cand, _REF_HOPPER_VEC_OFF, keep_empty=False, desc_cache=desc_cache,
+                )
+                unalloc_off = _REF_UNALLOC_TRUE_OFF if switch_27c else _REF_UNALLOC_FALSE_OFF
+                u_ok, _ucap, unallocated = _read_refinery_vector(
+                    session, ref_inst, cand, unalloc_off, keep_empty=False, desc_cache=desc_cache,
+                )
+                bins_off = _REF_BINS_TRUE_OFF if switch_27c else _REF_BINS_FALSE_OFF
+                b_ok, bcap, bins = _read_refinery_vector(
+                    session, ref_inst, cand, bins_off, keep_empty=True, desc_cache=desc_cache,
+                )
+                if not (h_ok and u_ok and b_ok):
+                    return None
+                capacity = bcap if bcap > 0 else len(bins)
+                return RefineryView(
+                    installed=True,
+                    capacity=capacity,
+                    bins=bins,
+                    hopper=hopper,
+                    unallocated=unallocated,
+                )
         return RefineryView(installed=False)
 
     def _read_ignore_list_in_packet(
