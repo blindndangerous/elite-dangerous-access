@@ -5,7 +5,7 @@ import math
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import BUILD_ID
+from native.scaleform_constants import BUILD_ID, is_scaleform_build_supported
 from native.packet_session import Limits, identity_key, number
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
@@ -123,7 +123,7 @@ def read_ship_computer_hud(
     strings are never surfaced, and scans only ``CockpitInfoPanelApp``, ``HeadlockedTextApp``,
     and ``TutorialApp`` on steady-state cached polls.
     """
-    if identity_key(session.game) != identity_key(game) or session.build_id != BUILD_ID:
+    if identity_key(session.game) != identity_key(game) or not is_scaleform_build_supported(session.build_id):
         raise ValueError('scaleform_ship_computer_identity_mismatch')
 
     if cache is not None and cache.module_base != session.module_base:
@@ -372,7 +372,7 @@ def read_ship_computer_hud(
                         _read_info_panel_root(graph_t, root_t)
             else:
                 registry = read_ui_scheduler_components(
-                    io.read, io.module_read, build_id=BUILD_ID, module_base=session.module_base,
+                    io.read, io.module_read, build_id=session.build_id, module_base=session.module_base,
                     recheck=False,
                 )
                 seen: set[int] = set()

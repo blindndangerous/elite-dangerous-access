@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 import struct
+
+from native.profile_resolvers import resolve_pool_specs, snapshot_baseline
 from typing import Any
 
 from elite_access.native_client import NativeReadError
@@ -44,6 +46,7 @@ KNOWN_MISSION_POOLS_BY_BUILD: dict[str, tuple[CobraComponentPoolSpec, ...]] = {
         CobraComponentPoolSpec('CharacterMissionsComponent', 0x604FCD0, vtable_rva=0x53114E8),
     ),
 }
+_MISSION_POOLS_BASELINE = snapshot_baseline(KNOWN_MISSION_POOLS_BY_BUILD)
 
 _CMC_MAP_COUNT_OFF = 0xC0
 _CMC_MAP_CAP_OFF = 0xC8
@@ -160,7 +163,10 @@ class NativeActiveMissionsReader:
         self._pools_by_build = (
             pools_by_build if pools_by_build is not None else KNOWN_MISSION_POOLS_BY_BUILD
         )
-        self.pool_registry = CobraPoolRegistry(self._pools_by_build)
+        self.pool_registry = CobraPoolRegistry(
+            self._pools_by_build,
+            pool_group='mission' if pools_by_build is None else None,
+        )
 
     def invalidate(self) -> None:
         self.pool_registry.invalidate()
@@ -173,7 +179,11 @@ class NativeActiveMissionsReader:
         build_id: str,
     ) -> tuple[MissionItemView, ...] | None:
         """Read all live active missions from ``CharacterMissionsComponent`` in an open packet."""
-        specs = self._pools_by_build.get(build_id)
+        specs = (
+            resolve_pool_specs(build_id, 'mission', legacy_map=self._pools_by_build, baseline_map=_MISSION_POOLS_BASELINE)
+            if self._pools_by_build is KNOWN_MISSION_POOLS_BY_BUILD
+            else self._pools_by_build.get(build_id)
+        )
         if not specs:
             return None
         mb = getattr(session, 'module_base', None)

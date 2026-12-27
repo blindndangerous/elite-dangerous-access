@@ -65,8 +65,9 @@ def _read_hud_popup_focused_ref(
             fi_off = None
         else:
             read_many_fn = getattr(graph.io, 'read_many', None)
+            _bid = getattr(getattr(graph.io, 'session', None), 'build_id', None) or BUILD_ID
             cat = catalog_slots(
-                graph.io.read, build_id=BUILD_ID, instance=ih_ptr,
+                graph.io.read, build_id=_bid, instance=ih_ptr,
                 instance_owner_slot=ih_slot, traits=ih_traits,
                 max_depth=12, max_slots=256, read_values=False,
                 read_many=read_many_fn if callable(read_many_fn) else None,

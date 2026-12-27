@@ -40,14 +40,18 @@ import struct
 import time
 from typing import Callable
 
-from native.as3_catalog import BUILD_ID, IMAGE_SIZE
+from native.scaleform_constants import (
+    BUILD_ID,
+    CALLBACK_RVA,
+    COMPONENT_VTABLES,
+    DESCRIPTOR_RVA,
+    DESCRIPTOR_VTABLE_RVA,
+    IMAGE_SIZE,
+    REGISTRY_LOCKS_REQUEST,
+    REGISTRY_RVA,
+    resolve_scaleform_profile,
+)
 
-REGISTRY_RVA = 0x05FC60B0
-REGISTRY_LOCKS_REQUEST = (REGISTRY_RVA + 0x60, 8)
-DESCRIPTOR_RVA = 0x0610D070
-DESCRIPTOR_VTABLE_RVA = 0x056BD1C0
-CALLBACK_RVA = 0x047A5850
-COMPONENT_VTABLES = {0: 0x056C1DD0, 8: 0x056C1E00, 0x58: 0x056C1F00}
 MANAGER_VTABLE_RVA = 0x05695230
 MAX_GROUPS, MAX_PAIRS, MAX_VECTOR = 64, 128, 128
 MAX_USER_ADDRESS = 0x00007FFFFFFFFFFF
@@ -110,8 +114,9 @@ def _same_unlocked_registry_locks(previous, current):
 
 
 class _Reads:
-    def __init__(self, read, module_read, base, max_reads, max_seconds):
+    def __init__(self, read, module_read, base, max_reads, max_seconds, *, image_size=IMAGE_SIZE):
         self.read, self.module_read, self.base = read, module_read, base
+        self.image_size = image_size
         self.max_reads, self.max_seconds = max_reads, max_seconds
         self.started, self.count = time.monotonic(), 0
         self.dependencies, self.bytes_seen = {}, {}
@@ -144,7 +149,7 @@ class _Reads:
         return raw
 
     def module(self, rva, size):
-        if not _integer(rva) or not _integer(size) or rva < 0 or not 1 <= size <= 4096 or rva + size > IMAGE_SIZE:
+        if not _integer(rva) or not _integer(size) or rva < 0 or not 1 <= size <= 4096 or rva + size > self.image_size:
             _fail('module_range_invalid')
         return self.call('module', (rva, size))
 
@@ -155,7 +160,7 @@ class _Reads:
         _range(owner, span, 'owner')
         if size > 4096 or span > 1048576 or address < owner or address + size > owner + span:
             _fail('read_outside_owner')
-        if self.base <= address < self.base + IMAGE_SIZE:
+        if self.base <= address < self.base + self.image_size:
             _fail('module_bytes_require_module_reader')
         return self.call('read', (address, size, owner_slot, owner, span))
 
@@ -180,10 +185,11 @@ def read_ui_scheduler_registry(read: Reader, module_read: ModuleReader, *,
     Callback failures propagate; malformed/unsupported values raise the error
     type above. The count includes this helper's complete dependency recheck.
     """
-    if build_id != BUILD_ID:
+    profile = resolve_scaleform_profile(build_id)
+    if profile is None:
         _fail('unsupported_build')
     _pointer(module_base, 'module_base')
-    if module_base & 0xffff or module_base + IMAGE_SIZE - 1 > MAX_USER_ADDRESS:
+    if module_base & 0xffff or module_base + profile.image_size - 1 > MAX_USER_ADDRESS:
         _fail('module_base_invalid')
     _pointer(component, 'component')
     _pointer(component_owner_slot, 'component_owner_slot')
@@ -192,13 +198,13 @@ def read_ui_scheduler_registry(read: Reader, module_read: ModuleReader, *,
         _fail('limits_invalid')
     if not callable(read) or not callable(module_read):
         _fail('reader_not_callable')
-    io = _Reads(read, module_read, module_base, max_reads, max_seconds)
+    io = _Reads(read, module_read, module_base, max_reads, max_seconds, image_size=profile.image_size)
     c, c_slot, c_span = component, component_owner_slot, 0x158
-    for offset, expected in COMPONENT_VTABLES.items():
+    for offset, expected in profile.component_vtables.items():
         if _q(io.heap(c + offset, 8, c_slot, c, c_span)) != module_base + expected:
             _fail('component_vtable_mismatch')
     manager = _pointer(_q(io.heap(c + 0x150, 8, c_slot, c, c_span)), 'manager')
-    if _q(io.heap(manager, 8, c + 0x150, manager, 0x798)) != module_base + MANAGER_VTABLE_RVA:
+    if _q(io.heap(manager, 8, c + 0x150, manager, 0x798)) != module_base + profile.manager_vtable_rva:
         _fail('manager_vtable_mismatch')
     if (_q(io.heap(manager + 0x760, 8, c + 0x150, manager, 0x798)) != c or
             _q(io.heap(manager + 0x790, 8, c + 0x150, manager, 0x798)) != c + 0x58):
@@ -209,12 +215,12 @@ def read_ui_scheduler_registry(read: Reader, module_read: ModuleReader, *,
     if handle['update_lock_raw'] or handle['state_raw'] not in (1, 2):
         _fail('current_handle_state_busy_or_unsupported')
 
-    g, descriptor = module_base + REGISTRY_RVA, module_base + DESCRIPTOR_RVA
-    if (_q(io.module(DESCRIPTOR_RVA - 8, 8)) != module_base + DESCRIPTOR_VTABLE_RVA or
-            _q(io.module(DESCRIPTOR_VTABLE_RVA, 8)) != module_base + CALLBACK_RVA):
+    g, descriptor = module_base + profile.registry_rva, module_base + profile.descriptor_rva
+    if (_q(io.module(profile.descriptor_rva - 8, 8)) != module_base + profile.descriptor_vtable_rva or
+            _q(io.module(profile.descriptor_vtable_rva, 8)) != module_base + profile.callback_rva):
         _fail('descriptor_callback_type_mismatch')
-    group_count, group_array = struct.unpack('<2Q', io.module(REGISTRY_RVA + 0x30, 16))
-    fast_lock, slow_lock = struct.unpack('<2I', io.module(*REGISTRY_LOCKS_REQUEST))
+    group_count, group_array = struct.unpack('<2Q', io.module(profile.registry_rva + 0x30, 16))
+    fast_lock, slow_lock = struct.unpack('<2I', io.module(*profile.registry_locks_request))
     locks = {'registry_fast': _lock(fast_lock, 'registry_fast', readers_allowed=True),
              'registry_slow': _lock(slow_lock, 'registry_slow', readers_allowed=False)}
     if not 1 <= group_count <= MAX_GROUPS:
@@ -312,15 +318,15 @@ def read_ui_scheduler_registry(read: Reader, module_read: ModuleReader, *,
     io.recheck()
     io.deadline()
     result = {
-        'schema': 1, 'kind': 'ui_scheduler_registry_candidate', 'build_id': BUILD_ID,
+        'schema': 1, 'kind': 'ui_scheduler_registry_candidate', 'build_id': profile.build_id,
         'status': 'pending_packet_validation', 'source': 'native_research',
         'component': hex(c), 'component_owner_slot': hex(c_slot), 'manager': hex(manager),
         'component_type_and_manager_backlinks_verified': True,
         'handle_address': hex(handle_address), 'handle': handle,
         'registration_state': registration, 'registration_membership_verified': True,
         'dispatch_membership_verified': registration == 'dispatch',
-        'registry_rva': hex(REGISTRY_RVA), 'descriptor_rva': hex(DESCRIPTOR_RVA),
-        'callback_rva': hex(CALLBACK_RVA), 'group_count': group_count,
+        'registry_rva': hex(profile.registry_rva), 'descriptor_rva': hex(profile.descriptor_rva),
+        'callback_rva': hex(profile.callback_rva), 'group_count': group_count,
         'group_ids': [row['group_id'] for row in groups],
         'selected_group_row': hex(group['row_address']), 'pair_count': pair_count,
         'record': hex(record), 'record_owner_slot': hex(record_slot),

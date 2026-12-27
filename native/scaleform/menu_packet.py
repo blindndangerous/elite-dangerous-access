@@ -14,6 +14,7 @@ from native.scaleform_constants import (
     VECTOR_OBJECT_VTABLE,
     VECTOR_STORAGE_VTABLE,
     VT,
+    resolve_scaleform_profile,
 )
 
 
@@ -309,10 +310,12 @@ class MenuPacket:
             traits_vtable = u64(self.io.read(traits, 8, instance + 0x28, traits, 0xe8)) - self.base
             self.classes[traits] = {'qualified_name': None, 'vtable_rva': hex(traits_vtable),
                                     'reason': 'qualified_name_layout_unverified_for_traits_type'}
-            if traits_vtable == 0x04eaa590:
-                self.classes[traits] = qualified_class_name(self.io.read, build_id=BUILD_ID,
+            _bid = getattr(getattr(self.io, 'session', None), 'build_id', None) or BUILD_ID
+            _profile = resolve_scaleform_profile(_bid) or resolve_scaleform_profile(BUILD_ID)
+            if traits_vtable == _profile.as3_traits_vtable:
+                self.classes[traits] = qualified_class_name(self.io.read, build_id=_bid,
                     module_base=self.base, traits=traits, traits_owner_slot=instance + 0x28)
-            self.catalogs[traits] = catalog_slots(self.io.read, build_id=BUILD_ID, instance=instance,
+            self.catalogs[traits] = catalog_slots(self.io.read, build_id=_bid, instance=instance,
                 instance_owner_slot=owner_slot, traits=traits, read_values=False, max_depth=depth)
         named = {}
         for container in self.catalogs[traits]['containers']:
@@ -555,7 +558,8 @@ class HelpPacket:
                 'instance_vtable_rva': vt, 'own_visible': node['own_visible']}
         if wanted_class:
             if traits not in self.classes:
-                self.classes[traits] = qualified_class_name(self.io.read, build_id=BUILD_ID,
+                _bid = getattr(getattr(self.io, 'session', None), 'build_id', None) or BUILD_ID
+                self.classes[traits] = qualified_class_name(self.io.read, build_id=_bid,
                     module_base=self.base, traits=traits, traits_owner_slot=s + 0x28)
             if self.classes[traits]['qualified_name'] != wanted_class:
                 raise ValueError('current_class_not_expected_help_type')

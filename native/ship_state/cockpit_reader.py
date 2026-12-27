@@ -13,6 +13,9 @@ from .constants import (
     LOCATION_TARGET_TYPE_NAMES,
     _COCKPIT_HUD_VT_BY_BUILD,
     _COCKPIT_INFO_CTRL_VT_BY_BUILD,
+    resolve_cockpit_hud_vt,
+    resolve_cockpit_info_ctrl_vt,
+    resolve_info_bridge_vt,
     _HUD_COMPASS_MODE_OFF,
     _HUD_CRUISE_APPROACH_OFF,
     _HUD_CRUISE_DIST_MAX_OFF,
@@ -170,9 +173,9 @@ class CockpitTelemetryMixin:
             bool(getattr(session, 'supports_read_batch', False))
             and callable(getattr(session, 'read_batch', None))
         )
-        hud_vt_rva = _COCKPIT_HUD_VT_BY_BUILD.get(str(build_id))
-        info_vt_rva = _COCKPIT_INFO_CTRL_VT_BY_BUILD.get(str(build_id))
-        info_bridge_vt_rva = _INFO_BRIDGE_VT_BY_BUILD.get(str(build_id))
+        hud_vt_rva = resolve_cockpit_hud_vt(str(build_id))
+        info_vt_rva = resolve_cockpit_info_ctrl_vt(str(build_id))
+        info_bridge_vt_rva = resolve_info_bridge_vt(str(build_id))
         hud_va = 0
         hud_buf: bytes | None = None
         cd_buf_shared: bytes | None = None

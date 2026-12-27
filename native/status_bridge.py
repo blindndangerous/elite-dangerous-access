@@ -86,6 +86,19 @@ KNOWN_STATUS_PROFILES_BY_BUILD: dict[str, StatusManagerBuildProfile] = {
         vtable_rva=0x53EE170,
     ),
 }
+_STATUS_PROFILE_BASELINE: dict[str, StatusManagerBuildProfile] = dict(KNOWN_STATUS_PROFILES_BY_BUILD)
+
+
+def resolve_status_profile_for_build(build_id: str | None) -> StatusManagerBuildProfile | None:
+    """Resolve ``StatusManagerBuildProfile`` for ``build_id`` (BuildProfile-first)."""
+    from native.profile_resolvers import resolve_status_profile  # noqa: PLC0415
+
+    return resolve_status_profile(
+        build_id,
+        cls=StatusManagerBuildProfile,
+        legacy_map=KNOWN_STATUS_PROFILES_BY_BUILD,
+        baseline_map=_STATUS_PROFILE_BASELINE,
+    )
 
 
 @dataclass(frozen=True)
@@ -223,7 +236,7 @@ def resolve_status_manager_offsets(
             min_read_size=min_read_size,
             read_size=read_size,
         )
-    if isinstance(build_id, str) and build_id in KNOWN_STATUS_PROFILES_BY_BUILD:
+    if isinstance(build_id, str) and resolve_status_profile_for_build(build_id) is not None:
         return _LEGACY_UNVERIFIED_ALTITUDE_OFFSETS
     return None
 
@@ -365,7 +378,7 @@ class NativeStatusBridge:
         mb = getattr(session, 'module_base', None)
         if not isinstance(build_id, str) or type(pid) is not int or not creation or not isinstance(mb, int) or mb <= 0:
             return None
-        profile = KNOWN_STATUS_PROFILES_BY_BUILD.get(build_id)
+        profile = resolve_status_profile_for_build(build_id)
         if profile is None:
             return None
         offsets = resolve_status_manager_offsets(build_id)

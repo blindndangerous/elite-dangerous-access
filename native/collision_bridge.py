@@ -37,6 +37,8 @@ from elite_access.native_client import NativeReadError
 from native.packet_session import number
 from native.datastore_bridge import _packet_invalidated, _read_chunked
 from native.packet_session import PacketAnchorChanged
+from collections.abc import Mapping
+from native.profile_resolvers import resolve_collision_warning_pool, resolve_singleton_vtables, snapshot_baseline
 from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 
 CW_IMPACT_STATE_OFFSET = 0x60
@@ -72,6 +74,7 @@ KNOWN_COLLISION_WARNING_POOLS_BY_BUILD: dict[str, tuple[int, int, int]] = {
     'ab682e9ac14c595729e260b7ee952b396672b0865a4a841f6782c51ed26d229e': (0x606D260, 0x30, 0x80),
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': (0x606D270, 0x30, 0x80),
 }
+_COLLISION_BASELINE = snapshot_baseline(KNOWN_COLLISION_WARNING_POOLS_BY_BUILD)
 
 _USER_ADDR_MIN = 0x10000
 _USER_ADDR_MAX = 1 << 47
@@ -434,7 +437,9 @@ def _try_resolve_cw_1hop(
     ``outer_proximity_body`` is NULL on every slot), callers MUST NOT fall back
     to a 3-second full-heap ``scan_vtable``.
     """
-    pool_spec = KNOWN_COLLISION_WARNING_POOLS_BY_BUILD.get(build_id)
+    pool_spec = resolve_collision_warning_pool(
+        build_id, legacy_map=KNOWN_COLLISION_WARNING_POOLS_BY_BUILD, baseline_map=_COLLISION_BASELINE,
+    )
     if pool_spec is None:
         return None, None, False
     module_batch = getattr(session, 'module_batch', None)
@@ -574,11 +579,16 @@ def read_collision_spatial(
     ok, build_id, pid, creation = _session_identity_matches(session, game)
     if not ok or build_id is None:
         return None
-    has_1hop_pool = build_id in KNOWN_COLLISION_WARNING_POOLS_BY_BUILD and callable(getattr(session, 'module_batch', None))
+    has_1hop_pool = (
+        resolve_collision_warning_pool(
+            build_id, legacy_map=KNOWN_COLLISION_WARNING_POOLS_BY_BUILD, baseline_map=_COLLISION_BASELINE,
+        ) is not None
+        and callable(getattr(session, 'module_batch', None))
+    )
     if not has_1hop_pool and not getattr(session, 'supports_vtable_scan', False):
         return None
-    vtables = KNOWN_SINGLETON_VTABLES_BY_BUILD.get(build_id)
-    if not isinstance(vtables, dict):
+    vtables = resolve_singleton_vtables(build_id, legacy_map=KNOWN_SINGLETON_VTABLES_BY_BUILD)
+    if not isinstance(vtables, Mapping):
         return None
     cw_vt = vtables.get('CollisionWarning')
     if not isinstance(cw_vt, int) or cw_vt <= 0:

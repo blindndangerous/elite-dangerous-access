@@ -204,8 +204,9 @@ def _resolve_singleton_manager(
     ))
     if struct.unpack('<Q', it_vt_raw)[0] != module_base + _FM_DOMAIN_VT['instance_traits']:
         return None, False
+    _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
     qname = _qualified_class_name(
-        io.read, build_id=BUILD_ID, module_base=module_base,
+        io.read, build_id=_bid, module_base=module_base,
         traits=it_ptr, traits_owner_slot=desc + 0xd8,
     )
     if qname.get('qualified_name') != qtarget:
@@ -225,7 +226,7 @@ def _resolve_singleton_manager(
     if not callable(read_many_fn):
         read_many_fn = None
     cls_cat = _catalog_slots(
-        io.read, build_id=BUILD_ID, instance=cls_ptr, instance_owner_slot=cls_slot,
+        io.read, build_id=_bid, instance=cls_ptr, instance_owner_slot=cls_slot,
         traits=desc, instance_span=4096, max_depth=8, max_slots=128, read_values=False,
         read_many=read_many_fn,
     )
@@ -237,7 +238,7 @@ def _resolve_singleton_manager(
     if not inst_ptr or (inst_ptr & 7):
         return None, False
     inst_cat = _catalog_slots(
-        io.read, build_id=BUILD_ID, instance=inst_ptr, instance_owner_slot=cls_ptr + inst_offset,
+        io.read, build_id=_bid, instance=inst_ptr, instance_owner_slot=cls_ptr + inst_offset,
         traits=it_ptr, instance_span=4096, max_depth=8, max_slots=128, read_values=False,
         read_many=read_many_fn,
     )

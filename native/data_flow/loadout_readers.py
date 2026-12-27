@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import logging
 import struct
+
+from native.profile_resolvers import resolve_pool_specs, resolve_scalar, snapshot_baseline
 from typing import Any
 
 from elite_access.native_client import NativeReadError
@@ -53,6 +55,7 @@ KNOWN_LOADOUT_POOLS_BY_BUILD: dict[str, tuple[CobraComponentPoolSpec, ...]] = {
         CobraComponentPoolSpec('CargoBayComponent', 0x606AC50, vtable_rva=0x53BE150),
     ),
 }
+_LOADOUT_POOLS_BASELINE = snapshot_baseline(KNOWN_LOADOUT_POOLS_BY_BUILD)
 
 _MM_IF_VT_BY_BUILD: dict[str, int] = {
     'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63': 0x559CF58,
@@ -60,6 +63,7 @@ _MM_IF_VT_BY_BUILD: dict[str, int] = {
     'ab682e9ac14c595729e260b7ee952b396672b0865a4a841f6782c51ed26d229e': 0x5655708,
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': 0x56557E8,
 }
+_MM_IF_VT_BASELINE = snapshot_baseline(_MM_IF_VT_BY_BUILD)
 
 # Verified offsets on build ed5a8f8c...
 _CDC_MODULE_MGR_OFF = 0xBE8
@@ -147,7 +151,10 @@ class NativeLoadoutCargoReader:
         self._pools_by_build = (
             pools_by_build if pools_by_build is not None else KNOWN_LOADOUT_POOLS_BY_BUILD
         )
-        self.pool_registry = CobraPoolRegistry(self._pools_by_build)
+        self.pool_registry = CobraPoolRegistry(
+            self._pools_by_build,
+            pool_group='loadout' if pools_by_build is None else None,
+        )
         # Signature cache: (mm_if, mod_arr, tuple_of_non_zero_(idx, mod_if)) -> tuple[ModuleItemView, ...]
         self._module_sig: tuple[Any, ...] | None = None
         self._cached_modules: tuple[ModuleItemView, ...] = ()
@@ -166,8 +173,14 @@ class NativeLoadoutCargoReader:
         build_id: str,
     ) -> tuple[ModuleItemView, ...] | None:
         """Read all installed gameplay ship modules inside an ALREADY-OPEN watch packet."""
-        specs = self._pools_by_build.get(build_id)
-        expected_mm_vt = _MM_IF_VT_BY_BUILD.get(build_id)
+        specs = (
+            resolve_pool_specs(build_id, 'loadout', legacy_map=self._pools_by_build, baseline_map=_LOADOUT_POOLS_BASELINE)
+            if self._pools_by_build is KNOWN_LOADOUT_POOLS_BY_BUILD
+            else self._pools_by_build.get(build_id)
+        )
+        expected_mm_vt = resolve_scalar(
+            build_id, 'mm_if_vt', legacy_map=_MM_IF_VT_BY_BUILD, baseline_map=_MM_IF_VT_BASELINE,
+        )
         if not specs or expected_mm_vt is None:
             return None
         mb = getattr(session, 'module_base', None)
@@ -321,7 +334,11 @@ class NativeLoadoutCargoReader:
         player_ship_entity: int | None = None,
     ) -> tuple[CargoItemView, ...] | None:
         """Read per-commodity cargo canister items from CargoBayComponent inside an open packet."""
-        specs = self._pools_by_build.get(build_id)
+        specs = (
+            resolve_pool_specs(build_id, 'loadout', legacy_map=self._pools_by_build, baseline_map=_LOADOUT_POOLS_BASELINE)
+            if self._pools_by_build is KNOWN_LOADOUT_POOLS_BY_BUILD
+            else self._pools_by_build.get(build_id)
+        )
         if not specs:
             return None
         cb_off = resolve_cargo_bay_offsets(build_id)

@@ -549,8 +549,9 @@ def _read_galaxy_map_labels_overlay(
         return _read_galaxy_map_labels_from_root(tgt['graph'], tgt['root'], cache)
 
     try:
+        _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
         registry = read_ui_scheduler_components(
-            io.read, io.module_read, build_id=BUILD_ID, module_base=module_base,
+            io.read, io.module_read, build_id=_bid, module_base=module_base,
             recheck=False,
         )
     except (NativeReadError, UIReadAborted, PacketAnchorChanged):

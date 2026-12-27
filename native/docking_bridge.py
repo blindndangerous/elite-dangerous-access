@@ -26,6 +26,8 @@ from elite_access.native_client import NativeReadError
 from native.packet_session import number
 from native.datastore_bridge import _packet_invalidated, _read_chunked
 from native.packet_session import PacketAnchorChanged
+from collections.abc import Mapping
+from native.profile_resolvers import resolve_ship_docking_pool, resolve_singleton_vtables, snapshot_baseline
 from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 
 # Verified native offsets for DockingHudCtrl and ShipDockingComponent.
@@ -62,6 +64,7 @@ KNOWN_SHIP_DOCKING_POOLS_BY_BUILD: dict[str, tuple[int, int, int, int, int]] = {
     'ab682e9ac14c595729e260b7ee952b396672b0865a4a841f6782c51ed26d229e': (0x6070620, 0x30, 0x80, 0x58, 0x53C8660),
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': (0x6070630, 0x30, 0x80, 0x58, 0x53C8710),
 }
+_SHIP_DOCKING_BASELINE = snapshot_baseline(KNOWN_SHIP_DOCKING_POOLS_BY_BUILD)
 _SLAB_SIZE_HDR_OFFSET = 0x48
 _MIN_SLAB_SCAN_BYTES = 0x1000
 _MAX_SLAB_SCAN_BYTES = 0x10000
@@ -277,7 +280,9 @@ def read_docking_component_1hop(
     <=64KB slab (cached per entity) so NPC ships occupying slot 0 after star-system jumps
     never shadow the player's own ShipDockingComponent.
     """
-    pool_spec = KNOWN_SHIP_DOCKING_POOLS_BY_BUILD.get(build_id)
+    pool_spec = resolve_ship_docking_pool(
+        build_id, legacy_map=KNOWN_SHIP_DOCKING_POOLS_BY_BUILD, baseline_map=_SHIP_DOCKING_BASELINE,
+    )
     if pool_spec is None:
         return None, False
     module_batch = getattr(session, 'module_batch', None)
@@ -287,8 +292,8 @@ def read_docking_component_1hop(
     if mb is None:
         return None, False
     if comp_vt is None:
-        vtables = KNOWN_SINGLETON_VTABLES_BY_BUILD.get(build_id)
-        comp_vt = vtables.get('ShipDockingComponent') if isinstance(vtables, dict) else None
+        vtables = resolve_singleton_vtables(build_id, legacy_map=KNOWN_SINGLETON_VTABLES_BY_BUILD)
+        comp_vt = vtables.get('ShipDockingComponent') if isinstance(vtables, Mapping) else None
     if type(comp_vt) is not int or comp_vt <= 0:
         return None, False
     pool_rva, slab_off, first_inst_off, sub_off, primary_vt_rva = pool_spec
@@ -464,14 +469,19 @@ def read_docking_pad_state(
     ok, build_id, pid, creation = _session_identity_matches(session, game)
     if not ok or build_id is None:
         return None
-    has_1hop_pool = build_id in KNOWN_SHIP_DOCKING_POOLS_BY_BUILD and callable(getattr(session, 'module_batch', None))
+    has_1hop_pool = (
+        resolve_ship_docking_pool(
+            build_id, legacy_map=KNOWN_SHIP_DOCKING_POOLS_BY_BUILD, baseline_map=_SHIP_DOCKING_BASELINE,
+        ) is not None
+        and callable(getattr(session, 'module_batch', None))
+    )
     if not has_1hop_pool and not getattr(session, 'supports_vtable_scan', False):
         return None
     if getattr(session, 'packet_id', None) is not None:
         return None
 
-    vtables = KNOWN_SINGLETON_VTABLES_BY_BUILD.get(build_id)
-    if not isinstance(vtables, dict):
+    vtables = resolve_singleton_vtables(build_id, legacy_map=KNOWN_SINGLETON_VTABLES_BY_BUILD)
+    if not isinstance(vtables, Mapping):
         return None
     ctrl_vt = vtables.get('DockingHudCtrl')
     comp_vt = vtables.get('ShipDockingComponent')

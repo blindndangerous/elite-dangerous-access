@@ -12,8 +12,13 @@ import struct
 from typing import Any, Callable, Sequence
 
 
-BUILD_ID = 'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae'
-IMAGE_SIZE = 105_758_720
+from native.scaleform_constants import (
+    BUILD_ID,
+    IMAGE_SIZE,
+    is_scaleform_build_supported,
+    resolve_scaleform_profile,
+)
+
 USER_LIMIT = 1 << 47
 Reader = Callable[[int, int, int, int, int], bytes]
 
@@ -41,7 +46,8 @@ def _namespace_uri_header(read: Reader, node: int, slot: int, *, with_hash: bool
 def qualified_class_name(read: Reader, *, build_id: str, module_base: int,
                          traits: int, traits_owner_slot: int, max_bytes: int = 512) -> dict:
     """Read the verified custom InstanceTraits name/namespace without a VM call."""
-    if build_id != BUILD_ID:
+    profile = resolve_scaleform_profile(build_id)
+    if profile is None:
         raise ValueError('unsupported_build')
     if not 1 <= max_bytes <= 4096:
         raise ValueError('classname_limit_invalid')
@@ -71,7 +77,7 @@ def qualified_class_name(read: Reader, *, build_id: str, module_base: int,
         return value
 
     vtable = block(traits, 8, traits_owner_slot, traits, 0xe8)
-    if struct.unpack('<Q', vtable)[0] != module_base + 0x04eaa590:
+    if struct.unpack('<Q', vtable)[0] != module_base + profile.as3_traits_vtable:
         raise ValueError('classname_traits_type_unverified')
     links = block(traits + 0xd8, 16, traits_owner_slot, traits, 0xe8)
     namespace, name_node = struct.unpack('<2Q', links)
@@ -124,7 +130,8 @@ def catalog_slots(read: Reader, *, build_id: str, instance: int, instance_owner_
     is used as-is; it is not assumed to be a complete Traits object address.
     Method indices and unsupported reference wrappers are never field offsets.
     """
-    if build_id != BUILD_ID:
+    profile = resolve_scaleform_profile(build_id)
+    if profile is None:
         raise ValueError('unsupported_build')
     if not 1 <= max_depth <= 32 or not 1 <= max_slots <= 4096:
         raise ValueError('catalog_limits_invalid')

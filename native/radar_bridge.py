@@ -35,6 +35,7 @@ from __future__ import annotations
 import math
 import struct
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from elite_access.native_client import NativeReadError
@@ -79,6 +80,7 @@ from native.radar_models import (
     radar_local_to_compass_vector,
     radar_visible_offset,
 )
+from native.profile_resolvers import resolve_singleton_vtables
 from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 from native.sensor_transforms import _read_batch_chunked
 
@@ -759,8 +761,8 @@ def read_radar_snapshot(
         return None
     if not getattr(session, 'supports_vtable_scan', False):
         return None
-    vtables = KNOWN_SINGLETON_VTABLES_BY_BUILD.get(build_id)
-    if not isinstance(vtables, dict):
+    vtables = resolve_singleton_vtables(build_id, legacy_map=KNOWN_SINGLETON_VTABLES_BY_BUILD)
+    if not isinstance(vtables, Mapping):
         return None
     radar_vt = vtables.get('RadarRenderSystem')
     if not isinstance(radar_vt, int) or radar_vt <= 0:

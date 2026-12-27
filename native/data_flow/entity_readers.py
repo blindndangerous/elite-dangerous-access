@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import struct
+
+from native.profile_resolvers import resolve_pool_specs, snapshot_baseline
 from typing import Any
 
 from elite_access.native_client import NativeReadError
@@ -56,6 +58,7 @@ KNOWN_DATA_FLOW_POOLS_BY_BUILD: dict[str, tuple[CobraComponentPoolSpec, ...]] = 
         CobraComponentPoolSpec('PlayerManager', 0x5FF2F40, vtable_rva=0x53524E8),
     ),
 }
+_DATA_FLOW_POOLS_BASELINE = snapshot_baseline(KNOWN_DATA_FLOW_POOLS_BY_BUILD)
 
 # Verified 1-hop field offsets on build ed5a8f8c...
 _CSA_STATION_NAME_OFF = 0x4D0
@@ -153,7 +156,10 @@ class NativeEntityContextReader:
         self._pools_by_build = (
             pools_by_build if pools_by_build is not None else KNOWN_DATA_FLOW_POOLS_BY_BUILD
         )
-        self.pool_registry = CobraPoolRegistry(self._pools_by_build)
+        self.pool_registry = CobraPoolRegistry(
+            self._pools_by_build,
+            pool_group='data_flow' if pools_by_build is None else None,
+        )
 
     def invalidate(self) -> None:
         self.pool_registry.invalidate()
@@ -166,7 +172,11 @@ class NativeEntityContextReader:
         build_id: str,
     ) -> NativeEntityContext | None:
         """Read verified always-on Cobra singletons inside an ALREADY-OPEN packet."""
-        specs_tuple = self._pools_by_build.get(build_id)
+        specs_tuple = (
+            resolve_pool_specs(build_id, 'data_flow', legacy_map=self._pools_by_build, baseline_map=_DATA_FLOW_POOLS_BASELINE)
+            if self._pools_by_build is KNOWN_DATA_FLOW_POOLS_BY_BUILD
+            else self._pools_by_build.get(build_id)
+        )
         if not specs_tuple:
             return None
         mb = getattr(session, 'module_base', None)

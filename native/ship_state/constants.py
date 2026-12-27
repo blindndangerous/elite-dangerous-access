@@ -7,6 +7,7 @@ import struct
 
 from elite_access.native_client import NativeReadError
 from native.build_profiles import resolve_cargo_bay_offsets, resolve_location_targeting_offsets
+from native.profile_resolvers import resolve_pool_specs, resolve_scalar, snapshot_baseline
 from native.datastore_bridge import _is_plausible_user_ptr, _packet_invalidated
 from native.packet_session import PacketAnchorChanged
 from native.sensor_transforms import _read_batch_chunked
@@ -167,6 +168,7 @@ KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD: dict[str, tuple[CobraComponentPoolSpec, ...
         CobraComponentPoolSpec('DroneControlModuleComponent', 0x606E080, vtable_rva=0x53ECB50),
     ),
 }
+_SHIP_POOLS_BASELINE = snapshot_baseline(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD)
 
 # Verified component domain-interface offset (+0x58 on Cobra ship components)
 _COMP_ENTITY_OFFSET = 0x38
@@ -192,6 +194,11 @@ _HEAT_MGR_VT_BY_BUILD = {
     'ab682e9ac14c595729e260b7ee952b396672b0865a4a841f6782c51ed26d229e': 0x55C6980,
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': 0x55C69E0,
 }
+_HEAT_MGR_VT_BASELINE = snapshot_baseline(_HEAT_MGR_VT_BY_BUILD)
+
+
+def resolve_heat_mgr_vt(build_id: str | None) -> int | None:
+    return resolve_scalar(build_id, 'heat_mgr_vt', legacy_map=_HEAT_MGR_VT_BY_BUILD, baseline_map=_HEAT_MGR_VT_BASELINE)
 
 _CARGO_CAP_OFF = _SUB_OFF + 0x288
 _CARGO_USED_OFF = _SUB_OFF + 0x28C
@@ -262,6 +269,11 @@ _MM_IF_VT_BY_BUILD: dict[str, int] = {
     'ab682e9ac14c595729e260b7ee952b396672b0865a4a841f6782c51ed26d229e': 0x5655708,
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': 0x56557E8,
 }
+_MM_IF_VT_BASELINE = snapshot_baseline(_MM_IF_VT_BY_BUILD)
+
+
+def resolve_mm_if_vt(build_id: str | None) -> int | None:
+    return resolve_scalar(build_id, 'mm_if_vt', legacy_map=_MM_IF_VT_BY_BUILD, baseline_map=_MM_IF_VT_BASELINE)
 
 # Verified from DroneControlModuleComponent mode jump table (0x2ea4154 on build 337337)
 DRONE_MODE_NAMES: dict[int, str] = {
@@ -293,6 +305,21 @@ _INFO_BRIDGE_VT_BY_BUILD = {
     'ab682e9ac14c595729e260b7ee952b396672b0865a4a841f6782c51ed26d229e': 0x56A1650,
     'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae': 0x56A1730,
 }
+_COCKPIT_HUD_VT_BASELINE = snapshot_baseline(_COCKPIT_HUD_VT_BY_BUILD)
+_COCKPIT_INFO_CTRL_VT_BASELINE = snapshot_baseline(_COCKPIT_INFO_CTRL_VT_BY_BUILD)
+_INFO_BRIDGE_VT_BASELINE = snapshot_baseline(_INFO_BRIDGE_VT_BY_BUILD)
+
+
+def resolve_cockpit_hud_vt(build_id: str | None) -> int | None:
+    return resolve_scalar(build_id, 'cockpit_hud_vt', legacy_map=_COCKPIT_HUD_VT_BY_BUILD, baseline_map=_COCKPIT_HUD_VT_BASELINE)
+
+
+def resolve_cockpit_info_ctrl_vt(build_id: str | None) -> int | None:
+    return resolve_scalar(build_id, 'cockpit_info_ctrl_vt', legacy_map=_COCKPIT_INFO_CTRL_VT_BY_BUILD, baseline_map=_COCKPIT_INFO_CTRL_VT_BASELINE)
+
+
+def resolve_info_bridge_vt(build_id: str | None) -> int | None:
+    return resolve_scalar(build_id, 'info_bridge_vt', legacy_map=_INFO_BRIDGE_VT_BY_BUILD, baseline_map=_INFO_BRIDGE_VT_BASELINE)
 _INFO_CTRL_READ_SIZE = 0x1F0
 # The active cockpit's info controller lies within 0x3000 of its HUD on 4.5.0.2;
 # older inactive cockpits retain stale warning flags. Other builds keep first match.
@@ -576,14 +603,14 @@ def _prefetch_ship_components(
     if 'CockpitDataComponent' in resolved_slabs:
         cd_sp, cd_slab = resolved_slabs['CockpitDataComponent']
         cd_owner = mb + cd_sp.pool_rva + cd_sp.slab_offset
-        hud_vt = _COCKPIT_HUD_VT_BY_BUILD.get(str(build_id))
+        hud_vt = resolve_cockpit_hud_vt(str(build_id))
         c_hud = comp_slot_cache.get('CockpitHUD')
         if hud_vt is not None and c_hud is not None and c_hud[0] == cd_slab:
             h_off = c_hud[1]
             for off, sz in _HUD_SUBSPANS:
                 w1_reqs.append((cd_slab + h_off + off, sz, cd_owner, cd_slab, h_off + _HUD_READ_SIZE + 0x200))
             w1_meta.append(('CockpitHUD', cd_slab, h_off, _HUD_READ_SIZE, _HUD_SUBSPANS, mb + hud_vt, False))
-        info_vt = _COCKPIT_INFO_CTRL_VT_BY_BUILD.get(str(build_id))
+        info_vt = resolve_cockpit_info_ctrl_vt(str(build_id))
         c_info = comp_slot_cache.get('CockpitInfoPanelController')
         if info_vt is not None and c_info is not None and c_info[0] == cd_slab:
             i_off = c_info[1]
@@ -680,7 +707,10 @@ def _clean_opt_float(value: float | None, *, min_v: float = -1e15, max_v: float 
 
 
 def _spec_map_for_build(build_id: str | None) -> dict[str, CobraComponentPoolSpec]:
-    if not isinstance(build_id, str):
-        return {}
-    specs = KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD.get(build_id, ())
+    specs = resolve_pool_specs(
+        build_id,
+        'ship_component',
+        legacy_map=KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD,
+        baseline_map=_SHIP_POOLS_BASELINE,
+    ) or ()
     return {spec.name: spec for spec in specs}

@@ -5,7 +5,7 @@ import math
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import BUILD_ID
+from native.scaleform_constants import BUILD_ID, is_scaleform_build_supported
 from native.packet_session import Limits, identity_key, number
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
@@ -277,7 +277,7 @@ def read_survival_hud(
 ) -> SurvivalHudSnapshot | None:
     """Read live Interdiction, Fuel Scoop, Toast Notifications, and Hyperspace SystemInfo in one packet."""
     resolved_game = _resolve_game_arg(session, context, game)
-    if identity_key(session.game) != identity_key(resolved_game) or session.build_id != BUILD_ID:
+    if identity_key(session.game) != identity_key(resolved_game) or not is_scaleform_build_supported(session.build_id):
         raise ValueError('scaleform_survival_hud_identity_mismatch')
 
     if cache is not None and cache.module_base != session.module_base:
@@ -362,7 +362,7 @@ def read_survival_hud(
                 _apply_survival_root(tgt['cls'], tgt['graph'], tgt['root'])
         else:
             registry = read_ui_scheduler_components(
-                io.read, io.module_read, build_id=BUILD_ID, module_base=session.module_base,
+                io.read, io.module_read, build_id=session.build_id, module_base=session.module_base,
                 recheck=False,
             )
             seen: set[int] = set()

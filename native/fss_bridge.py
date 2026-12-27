@@ -24,6 +24,7 @@ from native.scaleform.models import UIReadAborted, UISessionCache
 from native.scaleform.resources import (
     _finish_packet, _read_registered_resources_fast, _read_resource_chain_fast,
 )
+from native.profile_resolvers import resolve_singleton_vtables
 from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 from native.ui_scheduler_discovery import read_ui_scheduler_components
 
@@ -214,7 +215,8 @@ def _discard(session: Any) -> None:
 
 def read_fss_state(session: Any, signals: FssSignals | None = None) -> FssSnapshot | None:
     recipe = KNOWN_FSS_RECIPES_BY_BUILD.get(session.build_id)
-    ctrl_vt = KNOWN_SINGLETON_VTABLES_BY_BUILD.get(session.build_id, {}).get('FSSCtrl')
+    _svt = resolve_singleton_vtables(session.build_id, legacy_map=KNOWN_SINGLETON_VTABLES_BY_BUILD)
+    ctrl_vt = _svt.get('FSSCtrl') if _svt is not None else None
     if recipe is None or ctrl_vt is None or session.packet_id is not None:
         return None
     base = session.module_base

@@ -5,7 +5,7 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.scaleform_constants import BUILD_ID, VT
+from native.scaleform_constants import BUILD_ID, VT, resolve_scaleform_profile
 from native.packet_session import number
 from native.scaleform.discovery_packet import DiscoveryPacket
 from native.packet_session import PacketAnchorChanged
@@ -37,7 +37,6 @@ from native.scaleform.resources import (
 )
 from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
 from native.ui_scheduler_discovery import read_ui_scheduler_components
-from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
 
 def _is_chat_overlay_active(
@@ -99,7 +98,9 @@ def _try_select_active_root_fast(
         return None
     try:
         io.phase = 'registry_collection'
-        hdr = io.module_read(_SCHEDULER_REGISTRY_RVA + 0x30, 16)
+        _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
+        _reg_rva = (resolve_scaleform_profile(_bid) or resolve_scaleform_profile(BUILD_ID)).registry_rva
+        hdr = io.module_read(_reg_rva + 0x30, 16)
         g_count, g_array = struct.unpack('<2Q', hdr)
         if g_count != fast['group_count'] or g_array != fast['group_array']:
             cache.active_root_fast = None
@@ -287,8 +288,9 @@ def _select_active_root(io: ModuleWatchReads, module_base: int, *,
         return fast_chosen
 
     io.phase = 'registry_collection'
+    _bid = getattr(getattr(io, 'session', None), 'build_id', None) or BUILD_ID
     registry = read_ui_scheduler_components(
-        io.read, io.module_read, build_id=BUILD_ID, module_base=module_base,
+        io.read, io.module_read, build_id=_bid, module_base=module_base,
         recheck=False,
     )
     io.phase = 'discovery'

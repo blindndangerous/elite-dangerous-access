@@ -34,7 +34,7 @@ from native.ui_scheduler_registry import (
     DESCRIPTOR_VTABLE_RVA, IMAGE_SIZE, MANAGER_VTABLE_RVA, MAX_GROUPS,
     MAX_PAIRS, MAX_USER_ADDRESS, MAX_VECTOR, REGISTRY_LOCKS_REQUEST, REGISTRY_RVA,
     ModuleReader, Reader, UISchedulerRegistryError, _Reads, _handle,
-    _integer, _lock, _pointer, _q, _range,
+    _integer, _lock, _pointer, _q, _range, resolve_scaleform_profile,
 )
 
 MAX_READS = 4096
@@ -49,13 +49,14 @@ def _fail(reason):
     raise UISchedulerDiscoveryError('ui_scheduler_discovery_' + reason)
 
 
-def _component(io, base, handle_address, handle_slot, handle, group, record):
+def _component(io, base, handle_address, handle_slot, handle, group, record, *,
+               manager_vtable_rva=MANAGER_VTABLE_RVA, component_vtables=COMPONENT_VTABLES):
     # Only reads at or AFTER the anchored H pointer are allowed here.
     manager_slot = handle_address + 0xd0
     manager = _pointer(_q(io.heap(manager_slot, 8, handle_slot,
                                   handle_address, 0xd8)), 'manager')
     manager_span = 0x798
-    if _q(io.heap(manager, 8, manager_slot, manager, manager_span)) != base + MANAGER_VTABLE_RVA:
+    if _q(io.heap(manager, 8, manager_slot, manager, manager_span)) != base + manager_vtable_rva:
         _fail('manager_vtable_mismatch')
     component_slot = manager + 0x760
     component = _pointer(_q(io.heap(component_slot, 8, manager_slot,
@@ -63,7 +64,7 @@ def _component(io, base, handle_address, handle_slot, handle, group, record):
     # This is a relationship comparison, never an owner for a backward read.
     if component + 0x80 != handle_address:
         _fail('component_handle_address_mismatch')
-    for offset, expected in COMPONENT_VTABLES.items():
+    for offset, expected in component_vtables.items():
         if _q(io.heap(component + offset, 8, component_slot, component, 0x158)) != base + expected:
             _fail('component_vtable_mismatch')
     if (_q(io.heap(component + 0x150, 8, component_slot, component, 0x158)) != manager or
@@ -100,10 +101,11 @@ def read_ui_scheduler_components(read: Reader, module_read: ModuleReader, *,
     UISchedulerRegistryError; discovery-specific failures use its subclass.
     A successful result is still pending native end/coordinator validation.
     """
-    if build_id != BUILD_ID:
+    profile = resolve_scaleform_profile(build_id)
+    if profile is None:
         _fail('unsupported_build')
     _pointer(module_base, 'module_base')
-    if module_base & 0xffff or module_base + IMAGE_SIZE - 1 > MAX_USER_ADDRESS:
+    if module_base & 0xffff or module_base + profile.image_size - 1 > MAX_USER_ADDRESS:
         _fail('module_base_invalid')
     if (not _integer(max_reads) or not 1 <= max_reads <= MAX_READS or
             type(max_seconds) not in (int, float) or not math.isfinite(max_seconds) or
@@ -111,13 +113,13 @@ def read_ui_scheduler_components(read: Reader, module_read: ModuleReader, *,
         _fail('limits_invalid')
     if not callable(read) or not callable(module_read):
         _fail('reader_not_callable')
-    io = _Reads(read, module_read, module_base, max_reads, max_seconds)
-    g, descriptor = module_base + REGISTRY_RVA, module_base + DESCRIPTOR_RVA
-    if (_q(io.module(DESCRIPTOR_RVA - 8, 8)) != module_base + DESCRIPTOR_VTABLE_RVA or
-            _q(io.module(DESCRIPTOR_VTABLE_RVA, 8)) != module_base + CALLBACK_RVA):
+    io = _Reads(read, module_read, module_base, max_reads, max_seconds, image_size=profile.image_size)
+    g, descriptor = module_base + profile.registry_rva, module_base + profile.descriptor_rva
+    if (_q(io.module(profile.descriptor_rva - 8, 8)) != module_base + profile.descriptor_vtable_rva or
+            _q(io.module(profile.descriptor_vtable_rva, 8)) != module_base + profile.callback_rva):
         _fail('descriptor_callback_type_mismatch')
-    group_count, group_array = struct.unpack('<2Q', io.module(REGISTRY_RVA + 0x30, 16))
-    fast, slow = struct.unpack('<2I', io.module(*REGISTRY_LOCKS_REQUEST))
+    group_count, group_array = struct.unpack('<2Q', io.module(profile.registry_rva + 0x30, 16))
+    fast, slow = struct.unpack('<2I', io.module(*profile.registry_locks_request))
     locks = {'registry_fast': _lock(fast, 'registry_fast', readers_allowed=True),
              'registry_slow': _lock(slow, 'registry_slow', readers_allowed=False)}
     if not 1 <= group_count <= MAX_GROUPS:
@@ -211,7 +213,11 @@ def read_ui_scheduler_components(read: Reader, module_read: ModuleReader, *,
                     continue
                 if len(components) >= MAX_COMPONENTS:
                     _fail('component_count_exceeded')
-                component = _component(io, module_base, address, slot, handle, group, row)
+                component = _component(
+                    io, module_base, address, slot, handle, group, row,
+                    manager_vtable_rva=profile.manager_vtable_rva,
+                    component_vtables=profile.component_vtables,
+                )
                 if component['component'] in components_seen or component['manager'] in managers_seen:
                     _fail('component_or_manager_duplicated')
                 components_seen.add(component['component']); managers_seen.add(component['manager'])
@@ -223,10 +229,10 @@ def read_ui_scheduler_components(read: Reader, module_read: ModuleReader, *,
     io.deadline()
     result = {
         'schema': 1, 'kind': 'ui_scheduler_components_candidate',
-        'source': 'native_research', 'build_id': BUILD_ID,
+        'source': 'native_research', 'build_id': profile.build_id,
         'module_base': hex(module_base), 'status': 'pending_packet_validation',
-        'registry_rva': hex(REGISTRY_RVA), 'descriptor_rva': hex(DESCRIPTOR_RVA),
-        'callback_rva': hex(CALLBACK_RVA), 'group_count': group_count,
+        'registry_rva': hex(profile.registry_rva), 'descriptor_rva': hex(profile.descriptor_rva),
+        'callback_rva': hex(profile.callback_rva), 'group_count': group_count,
         'group_ids': [group['group_id'] for group in groups],
         'groups': [{'group_id': group['group_id'], 'row_address': hex(group['row']),
                     'pair_count': group['pair_count'], 'pair_array': hex(group['pair_array'])}
