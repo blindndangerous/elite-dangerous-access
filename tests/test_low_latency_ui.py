@@ -9,14 +9,15 @@ from types import SimpleNamespace
 import unittest
 
 from elite_access.input_observation import InputEpochGate
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext
 from elite_access.protocol import SpeechLease, SpeechMessage
 from elite_access.speech_service import PrismBackend, SpeechService
 from elite_access.ui import UIProvider
-from native.current_menu_probe import BUILD_ID, Limits, VT
+from native.scaleform_constants import BUILD_ID, VT
+from native.packet_session import Limits
 from native.scaleform import focus as focus_mod, root_select as root_select_mod
-from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
 from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 from native.scaleform.models import UIFocusSnapshot, UISessionCache
 from native.scaleform.resources import _scaleform_hash24
@@ -394,7 +395,7 @@ class LowLatencyUITests(unittest.TestCase):
 
     def test_fast_packet_anchor_race_retries_in_place_without_killing_collector(self) -> None:
         from unittest.mock import patch
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
 
         game = {'pid': 1234, 'creation': 5678, 'path': 'C:/Game/EliteDangerous64.exe'}
 

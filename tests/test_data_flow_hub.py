@@ -944,14 +944,6 @@ class DataFlowHubTests(unittest.TestCase):
             h._on_post_jump_abort = lambda *_a, **_kw: None
             h._bootstrap_ship_from_latest_journal = lambda _jdir: setattr(h, '_bootstrapped_journal', True)
 
-            class _FakeAcq:
-                def start(self, *_a, **_kw):
-                    pass
-
-                def status(self):
-                    return {'run_id': 'acq-1'}
-
-            h.acquisition_factory = lambda _proj: _FakeAcq()
             h.acquisition_host_check = lambda *_a, **_kw: None
 
             with tempfile.TemporaryDirectory() as tmpdir:

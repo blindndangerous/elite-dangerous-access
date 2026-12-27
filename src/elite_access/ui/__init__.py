@@ -1,15 +1,11 @@
 """Modular Scaleform UI observation package."""
 from .collector_loader import (
-    COLLECTOR_RELATIVE,
-    FAST_COLLECTOR_RELATIVE,
-    FAST_COLLECTOR_SHA256,
     STANDARD_COLLECTOR_RELATIVE,
     _accepts_kwarg,
     _collision_bridge,
     _default_collector_path,
     _docking_bridge,
     _file_sha256,
-    _load_expected_collector_sha,
     _radar_bridge,
     _resolve_collector_binary,
     _resolve_contained_collector,
@@ -27,9 +23,6 @@ from .snapshots import SnapshotsMixin
 from .transitions import TransitionsMixin
 
 __all__ = [
-    'COLLECTOR_RELATIVE',
-    'FAST_COLLECTOR_RELATIVE',
-    'FAST_COLLECTOR_SHA256',
     'MessagesMixin',
     'MonitorPollingMixin',
     'PollingMixin',
@@ -44,7 +37,6 @@ __all__ = [
     '_default_collector_path',
     '_docking_bridge',
     '_file_sha256',
-    '_load_expected_collector_sha',
     '_radar_bridge',
     '_resolve_collector_binary',
     '_resolve_contained_collector',

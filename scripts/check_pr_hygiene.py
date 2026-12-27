@@ -18,7 +18,7 @@ import sys
 
 MAX_PROD_MODULE_LINES = 800
 LEGACY_GROWTH_TOLERANCE = 20
-ROOT_ENTRY_SCRIPTS: frozenset[str] = frozenset({'access.py', 'access_gui.py', 'research.py'})
+ROOT_ENTRY_SCRIPTS: frozenset[str] = frozenset({'access.py', 'access_gui.py'})
 
 BILINGUAL_DOC_PAIRS: tuple[tuple[str, str], ...] = (
     ('README.md', 'README-kr.md'),
@@ -35,6 +35,11 @@ BILINGUAL_DOC_PAIRS: tuple[tuple[str, str], ...] = (
 _FORBIDDEN_MEM_WRITE_RE = re.compile(
     r'\b(?:WriteProcessMemory|VirtualAllocEx|CreateRemoteThread|NtWriteVirtualMemory)\b'
 )
+_FORBIDDEN_DEBUG_API_RE = re.compile(
+    r'\b(?:DebugActiveProcess|DebugActiveProcessStop|WaitForDebugEvent|WaitForDebugEventEx|'
+    r'ContinueDebugEvent|SetThreadContext|THREAD_SET_CONTEXT)\b'
+)
+_FORBIDDEN_CODEX_PATH_RE = re.compile(r'(?<![A-Za-z0-9_])\.codex\b', re.IGNORECASE)
 _FORBIDDEN_OCR_IMPORT_RE = re.compile(
     r'^\s*(?:import|from)\s+(?:pytesseract|easyocr|paddleocr|cv2|torch|onnxruntime)\b'
 )
@@ -49,7 +54,7 @@ _FORBIDDEN_PRIVATE_RE_IMPORT_RE = re.compile(
     r')'
 )
 
-_MEM_WRITE_EXTS = frozenset({'.py', '.cpp', '.c', '.h', '.hpp', '.ps1'})
+_MEM_WRITE_EXTS = frozenset({'.py', '.cpp', '.c', '.h', '.hpp', '.ps1', '.asm'})
 _USER_PATH_EXTS = frozenset({'.py', '.md', '.ps1', '.yml', '.yaml', '.json'})
 
 
@@ -152,7 +157,7 @@ def check_hygiene_report(
     """Return ``(violations, warnings)`` for blocking gates and non-blocking advisories."""
     repo_root = repo_root.resolve()
     if is_public is None:
-        is_public = not (repo_root / 'research.py').exists()
+        is_public = not (repo_root / 'native' / 're_native_recipes.py').exists()
 
     merge_base = _git_merge_base(repo_root, base, head)
     diff_spec = _diff_range(repo_root, base, head)
@@ -236,10 +241,14 @@ def check_hygiene_report(
         for line in added_lines:
             if ext in _MEM_WRITE_EXTS and _FORBIDDEN_MEM_WRITE_RE.search(line):
                 violations.append(f'[read-only-violation] {rel}: forbidden memory-write API in added line: {line.strip()}')
+            if ext in _MEM_WRITE_EXTS and _FORBIDDEN_DEBUG_API_RE.search(line):
+                violations.append(f'[read-only-violation] {rel}: forbidden debugger/context API in added line: {line.strip()}')
             if ext == '.py' and _FORBIDDEN_OCR_IMPORT_RE.search(line):
                 violations.append(f'[no-ocr-violation] {rel}: forbidden OCR/vision import in added line: {line.strip()}')
             if ext in _USER_PATH_EXTS and _HARDCODED_USER_PATH_RE.search(line):
                 violations.append(f'[personal-path] {rel}: hardcoded Windows user path in added line: {line.strip()}')
+            if ext in _USER_PATH_EXTS and _FORBIDDEN_CODEX_PATH_RE.search(line):
+                violations.append(f'[personal-path] {rel}: personal .codex path reference in added line: {line.strip()}')
             if is_public and ext == '.py' and _FORBIDDEN_PRIVATE_RE_IMPORT_RE.search(line):
                 violations.append(f'[public-export-safety] {rel}: private RE import in added line: {line.strip()}')
 

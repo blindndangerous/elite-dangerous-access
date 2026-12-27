@@ -762,7 +762,7 @@ class NativeRootHubTests(unittest.TestCase):
         import time
         from types import SimpleNamespace
         from elite_access.input_observation import InputEpochGate
-        from elite_access.menu_acquisition import HostContextProof
+        from elite_access.product_provider import HostContextProof
         from elite_access.product_provider import ProductContext, ProviderStopProof
         from elite_access.ui import UIProvider
         from native.scaleform.models import UIFocusSnapshot
@@ -1566,7 +1566,7 @@ class NativeRootHubTests(unittest.TestCase):
         from elite_access.accessibility import AccessibilityEngine
         from elite_access.dashboard import ShipDashboard
         from elite_access.input_observation import InputEpochGate
-        from elite_access.menu_acquisition import HostContextProof
+        from elite_access.product_provider import HostContextProof
         from elite_access.product_provider import ProductContext, ProviderStopProof
         from elite_access.ui import _DefaultScaleformReader
         from elite_access.ui import UIProvider
@@ -1735,7 +1735,7 @@ class NativeRootHubTests(unittest.TestCase):
         import threading
         import time
         from elite_access.input_observation import InputEpochGate
-        from elite_access.menu_acquisition import HostContextProof
+        from elite_access.product_provider import HostContextProof
         from elite_access.product_provider import ProductContext, ProviderStopProof
         from elite_access.ui import UIProvider
         from native.scaleform.models import UIFocusSnapshot
@@ -2132,7 +2132,7 @@ class NativeRootHubTests(unittest.TestCase):
 
     def test_lightweight_outfitting_single_node_table_capture_and_packet_anchor_propagation(self) -> None:
         from unittest.mock import patch
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
 
         # 1. Lightweight Outfitting read (include_outfitting_items=False) must capture the 768KB
         # DataStore node table ONCE even when /outfitting/loadout resolves leaves from /outfitting/items.
@@ -2534,7 +2534,7 @@ class NativeRootHubTests(unittest.TestCase):
 
     def test_localisation_batch_lookup_prefetch_memo_and_error_contracts(self) -> None:
         from types import SimpleNamespace
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
 
         class _CountingSession(FakeMemorySession):
             def __init__(self, *args, **kwargs) -> None:

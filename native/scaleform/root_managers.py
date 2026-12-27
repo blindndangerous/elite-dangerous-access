@@ -9,14 +9,10 @@ from native.as3_catalog import (
     catalog_slots as _catalog_slots,
     qualified_class_name as _qualified_class_name,
 )
-from native.current_menu_probe import BUILD_ID
-from native.focus_manager_domain import VT as _FM_DOMAIN_VT
-from native.focus_manager_static import (
-    VT_CLASS as _FM_VT_CLASS,
-    VT_GLOBAL as _FM_VT_GLOBAL,
-    VT_GLOBAL_TRAITS as _FM_VT_GLOBAL_TRAITS,
-)
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform_constants import BUILD_ID
+from native.scaleform_constants import FOCUS_DOMAIN_VT as _FM_DOMAIN_VT
+from native.scaleform_constants import VT_CLASS as _FM_VT_CLASS, VT_GLOBAL as _FM_VT_GLOBAL, VT_GLOBAL_TRAITS as _FM_VT_GLOBAL_TRAITS
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.memory import _io_read_many
 from native.scaleform.models import UIReadAborted
 from native.scaleform.resources import _scaleform_hash24

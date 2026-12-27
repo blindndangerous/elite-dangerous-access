@@ -39,7 +39,7 @@ from typing import Any
 from elite_access.native_client import NativeReadError
 from native.build_profiles import BuildProfile, get_cached_build_profile, is_valid_build_id
 from native.datastore_bridge import _is_plausible_user_ptr, _packet_invalidated, _read_chunked
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 
 _LOGGER = logging.getLogger(__name__)
 _WARNED_UNVERIFIED_ALTITUDE_BUILDS: set[str] = set()

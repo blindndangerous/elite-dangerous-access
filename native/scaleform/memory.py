@@ -6,8 +6,8 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.focus_format import _clean_text_token
 from native.scaleform.labels import _short_class_name
 from native.scaleform.models import UIReadAborted, UISessionCache

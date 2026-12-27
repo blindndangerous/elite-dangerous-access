@@ -5,17 +5,12 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import VT, number
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform_constants import VT
+from native.packet_session import number
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.memory import _io_read_many, _valid_ptr
 from native.scaleform.models import UIReadAborted, UISessionCache
-from native.ui_button_ownership import (
-    BUTTON_GROUP_VTABLE_RVA,
-    COMPONENT_VTABLE_RVAS,
-    MANAGER_VTABLE_RVA,
-    MAX_NODES as MAX_BUTTON_NODES,
-    RESOURCE_VTABLE_RVA,
-)
+from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA, COMPONENT_VTABLE_RVAS, MANAGER_VTABLE_RVA, MAX_NODES as MAX_BUTTON_NODES, RESOURCE_VTABLE_RVA
 
 
 def _scaleform_hash24(data: bytes) -> int:

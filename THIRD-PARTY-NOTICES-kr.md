@@ -90,8 +90,6 @@ Windows x64 포터블 릴리스에는 아래 두 개의 컴파일된 C++ 도우�
 
 ---
 
-## 5. 선택적 레거시 NVDA Controller Client (`vendor/nvda-controller/`)
+## 5. 음성 출력 백엔드
 
-- **라이선스:** `LGPL-2.1` (Copyright NV Access Limited and contributors)
-- **동봉 여부:** 현재 기본 음성 출력 백엔드는 Prism(`prismatoid`)이므로 `nvdaControllerClient.dll` 및 NVDA 소스 아카이브는 저장소와 기본 포터블 릴리스에 포함되지 않습니다.
-- 레거시 폴백 용도로 공식 x64 컨트롤러 클라이언트 DLL을 직접 내려받아 배치하려는 경우, 공식 바이너리·전체 대응 소스 다운로드 주소와 SHA-256 검증 해시를 [vendor/nvda-controller/NOTICE.md](vendor/nvda-controller/NOTICE.md) 및 [vendor/nvda-controller/LICENSE.txt](vendor/nvda-controller/LICENSE.txt)에서 확인할 수 있습니다.
+이 프로젝트는 Prism(`prismatoid`)을 유일한 스크린 리더 음성 출력 백엔드로 사용합니다. 레거시 `nvdaControllerClient.dll`이나 `vendor/nvda-controller/` 폴더는 포함되거나 필요하지 않습니다.

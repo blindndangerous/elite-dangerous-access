@@ -13,10 +13,10 @@ import unittest
 from unittest.mock import patch
 
 from elite_access.i18n import use_language
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
-from native.current_menu_probe import BUILD_ID
+from native.scaleform_constants import BUILD_ID
 from native.scaleform.focus import read_active_ui_focus
 from native.scaleform.focus_format import format_ui_focus
 from native.scaleform.labels import CONTROL_FALLBACK_LABELS, _control_role_label

@@ -9,8 +9,8 @@ first location text at node 49 of 52, budget 48).
 from __future__ import annotations
 
 from elite_access.native_client import NativeReadError
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform._i18n import _position_text, _t
 from native.scaleform.dom import (
     _display_node_for_ref,

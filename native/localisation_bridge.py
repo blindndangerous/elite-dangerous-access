@@ -36,7 +36,7 @@ from native.frontier_tokens import (
     resolve_frontier_text,
     substitute_frontier_params as _substitute_params,
 )
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 
 
 def djb2_lower(text: str) -> int:

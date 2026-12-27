@@ -23,9 +23,9 @@ import time
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import number
+from native.packet_session import number
 from native.datastore_bridge import _packet_invalidated, _read_chunked
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 
 # Verified native offsets for DockingHudCtrl and ShipDockingComponent.

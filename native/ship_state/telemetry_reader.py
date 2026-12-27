@@ -9,7 +9,7 @@ from elite_access.native_client import NativeReadError
 from native.build_profiles import resolve_cargo_bay_offsets
 from native.collision_bridge import _is_orthonormal_basis
 from native.datastore_bridge import _is_plausible_user_ptr, _read_chunked
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.status_bridge import LiveStatusSnapshot
 from native.ui_root import CobraComponentPoolSpec
 from .constants import (

@@ -5,9 +5,9 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import number
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import number
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.memory import (
     _cached_class_name,
     _read_field_fast,
@@ -19,7 +19,7 @@ from native.scaleform.memory import (
 )
 from native.scaleform.models import UIReadAborted, UISessionCache
 from native.scaleform.resources import _read_resource_chain_fast
-from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
 from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
 

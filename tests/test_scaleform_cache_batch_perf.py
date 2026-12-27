@@ -6,9 +6,10 @@ import unittest
 
 from elite_access.native_client import NativeReadError
 from native.as3_catalog import BUILD_ID, catalog_slots
-from native.current_menu_probe import Limits, VT
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import Limits
+from native.scaleform_constants import VT
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.memory import (
     _AS3_DYNAMIC_OBJECT_VTABLE_RVA,
     _bulk_cache_catalog,

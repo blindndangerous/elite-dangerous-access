@@ -1,4 +1,4 @@
-"""Deterministic offline unit tests for the pure in-memory UniverseHub (PR 1, Refs #83)."""
+"""Deterministic offline unit tests for the pure in-memory UniverseHub (PR 1, Refs #134)."""
 from __future__ import annotations
 
 import ast
@@ -7,7 +7,7 @@ from pathlib import Path
 import struct
 import unittest
 
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.universe import (
     BUILD_337337,
     BUILD_4502,
@@ -1479,6 +1479,7 @@ class TestMacroSystemReaderAndHub(unittest.TestCase):
         self.assertEqual(hub_rb.macro_reader._ssdc_registries, {})
         self.assertIsNone(hub_rb.macro_reader._lts_slot_cache)
         self.assertEqual(hub_rb.macro_reader._ssdc_meta_cache, {})
+
 
 if __name__ == '__main__':
     unittest.main()

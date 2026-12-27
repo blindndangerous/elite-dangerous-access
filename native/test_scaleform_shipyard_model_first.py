@@ -259,7 +259,7 @@ class TestShipyardModelFirst(unittest.TestCase):
 
     def test_plain_textfield_panel_slot_reads_menu_text_and_propagates_read_errors(self) -> None:
         from elite_access.native_client import NativeReadError
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
         from native.scaleform.models import UIReadAborted
 
         plain_node = _n(0x80, 'storedShipText', kind='text')

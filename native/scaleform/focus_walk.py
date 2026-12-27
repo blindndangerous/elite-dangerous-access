@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.focus_extract import _extract_focused_node_hit
 from native.scaleform.focus_format import _resolve_section_or_popup_with_keys
 from native.scaleform.focus_popups import (

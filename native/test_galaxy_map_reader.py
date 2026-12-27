@@ -343,7 +343,7 @@ class NativeGalaxyMapReaderIntegrationTests(unittest.TestCase):
 
     def test_unvalidated_packet_does_not_commit_naming_caches_before_retry(self) -> None:
         from native.data_flow.galaxy_map_reader import NativeGalaxyMapReader
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
 
         mem, _ = self._build_synthetic_galaxy_map()
         sess = _FakeGalMapSession(mem, fail_first_swap=False)

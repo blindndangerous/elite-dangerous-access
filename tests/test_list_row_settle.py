@@ -7,7 +7,7 @@ import time
 import unittest
 
 from elite_access.i18n import use_language
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.ui import UIProvider
 from native.scaleform.models import UIFocusSnapshot
 from test_ui_provider import CLOSED, CONTEXT

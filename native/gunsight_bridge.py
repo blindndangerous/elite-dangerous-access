@@ -27,7 +27,7 @@ import time
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.sensor_transforms import _read_batch_chunked
 
 _USER_ADDR_MIN = 0x10000

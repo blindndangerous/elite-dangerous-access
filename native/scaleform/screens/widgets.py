@@ -5,8 +5,8 @@ import math
 import re
 
 from elite_access.native_client import NativeReadError
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform._i18n import _ordinal_text
 from native.scaleform.hud._fast_root import _batch_fields
 from native.scaleform.dom import (

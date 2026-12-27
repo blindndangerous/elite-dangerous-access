@@ -4,7 +4,7 @@ import math
 import struct
 import unittest
 
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.radar_bridge import RadarBlip, RadarBridgeCache, RadarSnapshot
 from native.radar_fusion import affiliation_from_standing, enrich_radar_snapshot_with_sensors
 from native.sensor_bridge import (

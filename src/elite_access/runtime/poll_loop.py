@@ -263,7 +263,6 @@ class PollLoopMixin:
                 '제품 관측 중 게임 실행파일이 변경됐습니다.',
                 'Game executable changed during product observation.',
             ))
-        self.poll_acquisition()
         self.state['menus'] = self.provider.status()
         menu_reason = self.state['menus'].get('reason') if isinstance(self.state['menus'], dict) else None
         self._announce_access_limits(menu_reason)

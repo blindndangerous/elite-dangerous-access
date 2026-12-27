@@ -472,7 +472,7 @@ class _DefaultScaleformReader:
         handler = _loader._scaleform_handler()
         session, cache = self._ensure_session(context)
         game = {'pid': context.pid, 'creation': context.creation, 'path': context.executable}
-        from native.menu_watch_probe import PacketAnchorChanged as _default_anchor_exc
+        from native.packet_session import PacketAnchorChanged as _default_anchor_exc
         anchor_exc = getattr(handler, 'PacketAnchorChanged', None) or _default_anchor_exc
         retry_excs = (anchor_exc,) if isinstance(anchor_exc, type) and issubclass(anchor_exc, Exception) else ()
         for _attempt in range(max(1, int(max_attempts))):
@@ -629,7 +629,7 @@ class _DefaultScaleformReader:
         timeout_ms: int = 3000,
     ):
         """Read unified direct-memory UIRootSnapshot inside one bounded collector packet."""
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
         from ..native_client import NativeReadError
 
         game = {

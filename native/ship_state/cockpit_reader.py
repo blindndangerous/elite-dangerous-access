@@ -7,7 +7,7 @@ import time
 from elite_access.native_client import NativeReadError
 from native.build_profiles import resolve_location_targeting_offsets
 from native.datastore_bridge import _is_plausible_user_ptr, _read_chunked
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from .constants import (
     COMPASS_MODE_NAMES,
     LOCATION_TARGET_TYPE_NAMES,

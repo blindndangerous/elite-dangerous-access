@@ -195,26 +195,16 @@ try {
         Where-Object { $_.Name -notlike 'test_*' -and $_.Name -notlike 're_*' } |
         ForEach-Object { Copy-Item -Path $_.FullName -Destination (Join-Path $stageNativeDir $_.Name) -Force }
 
-    foreach ($subDir in @('research-contracts', 'scaleform', 'ui_root', 'ship_state', 'data_flow', 'profiles', 'universe')) {
+    foreach ($subDir in @('scaleform', 'ui_root', 'ship_state', 'data_flow', 'profiles', 'universe')) {
         $srcSub = Join-Path $repoRoot "native\$subDir"
         if (Test-Path $srcSub) {
             Copy-CleanTree -Source $srcSub -Destination (Join-Path $stageNativeDir $subDir)
         }
     }
 
-    if (Test-Path (Join-Path $repoRoot 'config')) {
-        Copy-CleanTree -Source (Join-Path $repoRoot 'config') -Destination (Join-Path $stageRoot 'config')
-    }
-
     if (Test-Path (Join-Path $repoRoot 'docs')) {
         Copy-CleanTree -Source (Join-Path $repoRoot 'docs') -Destination (Join-Path $stageRoot 'docs') `
             -ExcludeDirs @('__pycache__', '.pytest_cache', '_local')
-    }
-
-    $vendorNvda = Join-Path $repoRoot 'vendor\nvda-controller'
-    if (Test-Path $vendorNvda) {
-        Copy-CleanTree -Source $vendorNvda -Destination (Join-Path $stageRoot 'vendor\nvda-controller') `
-            -ExcludeFiles @('*.pyc', '*.pyo', '*.dll', '*.gz', '*.zip')
     }
 
     $stageCollectorDir = Join-Path $stageRoot 'native\build'
@@ -440,10 +430,17 @@ for forbidden_tk in ("tcl86t.dll", "tk86t.dll", "_tkinter.pyd"):
     assert not (root / "python" / "DLLs" / forbidden_tk).exists(), (
         f"Unused Tcl/Tk binary leaked into bundle: {forbidden_tk}"
     )
-nvda_dir = root / "vendor" / "nvda-controller"
-if nvda_dir.is_dir():
-    leaked_nvda = [p.name for p in nvda_dir.rglob("*") if p.suffix.lower() in {".dll", ".gz", ".zip"}]
-    assert not leaked_nvda, f"Unexpected binary/archive leaked into vendor/nvda-controller: {leaked_nvda}"
+for forbidden_rel in (
+    "src/elite_access/ui_events.py",
+    "src/elite_access/nvda.py",
+    "src/elite_access/speech_output.py",
+    "vendor/nvda-controller",
+    "native/research-contracts",
+    "config",
+):
+    assert not (root / forbidden_rel).exists(), f"Forbidden legacy artifact leaked into bundle: {forbidden_rel}"
+leaked_asm = [p.name for p in root.rglob("*.asm")]
+assert not leaked_asm, f"Unexpected assembly fixture leaked into bundle: {leaked_asm}"
 print("SMOKE_OK", pkg, collector.name, sha[:12], prism_dll.name)
 '@
                     $smokeScriptPath = Join-Path $smokeDir '_smoke_check.py'

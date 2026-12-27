@@ -19,7 +19,6 @@ from elite_access.runtime import game_attach, lifecycle, official_readers, sessi
 from elite_access.ui import UIProvider
 from elite_access.i18n import use_language
 from elite_access.product_provider import ProductContext, MenuObservation, ProviderStopProof, UnavailableMenuProvider
-from elite_access.menu_acquisition import MenuAcquisition, AcquisitionEvent
 from elite_access.protocol import Observation, SpeechMessage
 from elite_access.trace import FileLease, TraceBusyError
 from input_fakes import FakeObserver
@@ -57,7 +56,6 @@ class ProductWorkerTests(unittest.TestCase):
         self.controller_class.return_value.consume_official.return_value = []
         self.controller_class.return_value.message_is_current.return_value = True
         self.worker = product.ProductWorker(self.config, provider_factory=UnavailableMenuProvider,
-                                            acquisition_factory=lambda _: MenuAcquisition(),
                                             input_observer_factory=FakeObserver)
         self.worker.session.mkdir(parents=True)
         self.worker.install = {'build_id': hashlib.sha256(self.exe.read_bytes()).hexdigest(),
@@ -414,9 +412,6 @@ class ProductWorkerTests(unittest.TestCase):
             sequence += 1
             return Observation(build, session, sequence, observed_at or common.now(), source, kind, payload)
         self.worker.store.append.side_effect = append
-        # Drain the host's initial unavailable-acquisition gap before creating
-        # this separately enrolled fixture producer's fresh observations.
-        self.worker.poll_acquisition()
         fixture_now += timedelta(milliseconds=1)
         observed = fixture_now.isoformat()
         def menu(label, focused=True):
@@ -460,90 +455,7 @@ class ProductWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'game_unverified'):
             self.worker.acquisition_host_check(context, self.handle)
         self.handle.close.assert_not_called()
-
-    def test_acquisition_diagnostics_never_fill_semantics_and_gap_invalidates(self):
-        self.worker.start_cycle()
-        self.worker.poll_acquisition()
-        engine = self.worker.engine
-        engine.invalidate_menu_observation_gap.reset_mock()
-        events = [AcquisitionEvent(self.worker.context, self.worker.acquisition_run_id,
-                    self.worker.acquisition_revision + i, 'fixture-capture', kind, common.now(),
-                    reason='fixture_' + kind, diagnostics={'label': 'untrusted research label'})
-                  for i, kind in enumerate(('captured', 'invalidated'), 1)]
-        acquisition = Mock()
-        acquisition.poll.return_value = events
-        acquisition.status.return_value = {'ready': False, 'local_fields_ready': [], 'state': 'invalidated'}
-        self.worker.acquisition = acquisition
-        self.worker.poll_acquisition()
-        self.worker.controller.consume.assert_not_called()
-        engine.invalidate_menu_observation_gap.assert_called_once_with('fixture_invalidated')
-        self.assertEqual(self.worker.state['menu_acquisition']['state'], 'invalidated')
-        self.assertTrue(all(r['source'] == 'system' for r in self.records
-                            if r['kind'] == 'menu_acquisition_diagnostic'))
-        with self.assertRaisesRegex(RuntimeError, 'context_or_order_invalid'):
-            self.worker.poll_acquisition()  # The same revisions cannot replay.
-
-    def test_acquisition_cleanup_pending_keeps_host_and_prevents_resume(self):
-        self.worker.start_cycle()
-        acquisition = Mock()
-        acquisition.status.return_value = {'ready': False, 'state': 'stopping'}
-        acquisition.stop.side_effect = [ProviderStopProof(pending_jobs=1, detail='fixture_busy'),
-            ProviderStopProof(no_attach_verified=True, recovery_required=False)]
-        self.worker.acquisition = acquisition
-        self.assertFalse(self.worker.pause())
-        self.assertEqual(self.worker.state['phase'], product.PRODUCT_RECOVERY)
-        self.assertIs(self.worker.acquisition, acquisition)
-        self.assertIs(self.worker.owned_handle, self.handle)
-        self.handle.close.assert_not_called()
-        with self.assertRaisesRegex(RuntimeError, '복원'):
-            self.worker.start_cycle()
-        self.assertTrue(self.worker.pause(reason='recovery_retry'))
-        self.assertIsNone(self.worker.acquisition)
-        self.handle.close.assert_not_called()
         self.desktop.assert_not_called()
-
-    def test_read_only_acquisition_cannot_claim_cleanup_by_instrumentation_restoration(self):
-        self.worker.start_cycle()
-        self.worker.acquisition = Mock()
-        self.worker.acquisition.status.return_value = {'ready': False}
-        self.worker.acquisition.stop.return_value = ProviderStopProof(
-            instrumentation_used=True, restoration_verified=True, recovery_required=False)
-        self.assertFalse(self.worker.pause())
-        self.assertEqual(self.worker.state['menu_acquisition_cleanup']['detail'], 'invalid_acquisition_stop_proof')
-        self.handle.close.assert_not_called()
-
-    def test_normal_acquisition_stop_pending_is_not_reported_as_a_new_failure(self):
-        self.worker.start_cycle()
-        acquisition = Mock()
-        acquisition.status.return_value = {'ready': False, 'worker_alive': True, 'reason': 'stop_requested',
-                                           'cleanup': {'detail': 'worker_still_running'}}
-        acquisition.stop.side_effect = [ProviderStopProof(pending_jobs=1, detail='worker_still_running'),
-            ProviderStopProof(no_attach_verified=True, recovery_required=False)]
-        self.worker.acquisition = acquisition
-        transport = self.worker.transport = Mock()
-        self.assertFalse(self.worker.pause())
-        self.assertTrue(self.worker.state['cleanup_pending'])
-        self.assertEqual(self.worker.state['cleanup_state'], 'pending')
-        self.assertIs(self.worker.transport, transport)
-        self.assertIsNone(self.worker.state['last_error'])
-        self.assertIs(self.worker.owned_handle, self.handle)
-        self.assertTrue(self.worker.pause(reason='recovery_retry'))
-        self.assertFalse(self.worker.state['cleanup_pending'])
-        self.assertEqual(self.worker.state['cleanup_state'], 'complete')
-        self.assertIsNone(self.worker.state['last_error'])
-        self.assertIsNone(self.worker.transport)
-        self.assertEqual(transport.speak.call_count, 2)
-
-    def test_cleanup_error_after_stop_proof_is_not_hidden_by_normal_stop_reason(self):
-        self.worker.start_cycle()
-        self.worker.acquisition = Mock()
-        self.worker.acquisition.stop.return_value = ProviderStopProof(pending_jobs=1, detail='worker_still_running')
-        self.worker.acquisition.status.return_value = {'worker_alive': True, 'reason': 'stop_requested',
-                                                      'cleanup': {'detail': 'fixture_close_failed'}}
-        self.assertFalse(self.worker.pause())
-        self.assertFalse(self.worker.state['cleanup_pending'])
-        self.assertEqual(self.worker.state['cleanup_state'], 'failed')
-        self.assertEqual(self.worker.state['last_error'], 'product_cleanup_unverified')
 
     def test_stop_receipt_separates_accepted_pending_from_failed_cleanup(self):
         for pending in (True, False):
@@ -562,16 +474,6 @@ class ProductWorkerTests(unittest.TestCase):
             self.assertIs(receipt['cleanup_pending'], pending)
             self.handle.close.assert_not_called()
             self.desktop.assert_not_called()
-
-    def test_cleanup_failure_preserves_original_runtime_error(self):
-        self.worker.start_cycle()
-        self.worker.state['last_error'] = 'fixture_original_runtime_error'
-        self.worker.acquisition = Mock()
-        self.worker.acquisition.status.return_value = {'ready': False, 'worker_alive': True, 'reason': 'cleanup_failure'}
-        self.worker.acquisition.stop.return_value = ProviderStopProof(pending_jobs=1, detail='fixture_cleanup_failure')
-        self.assertFalse(self.worker.pause())
-        self.assertEqual(self.worker.state['last_error'], 'fixture_original_runtime_error')
-        self.assertFalse(self.worker.state['cleanup_pending'])
 
     def test_recovery_retains_handle_after_receipt_error_and_hotkey_only_failure(self):
         self.worker.cleanup_proof = UnavailableMenuProvider().stop()
@@ -984,13 +886,12 @@ class ProductWorkerTests(unittest.TestCase):
         boot.assert_not_called()
 
     def attach_current_provider(self):
-        from elite_access.current_menu_provider import CurrentMenuProvider
-        class SyntheticCurrent(CurrentMenuProvider):
+        class SyntheticCurrent(UIProvider):
             def start(inner, context, *, owned_handle, stop):
                 inner._context, inner._owned_handle, inner._host_stop = context, owned_handle, stop
                 inner.allowed, inner.marked, inner.messages = [], [], []
                 inner.pending = False
-                inner._host()  # Host token must be established before start.
+                inner._host_check(context, owned_handle)  # Host token must be established before start.
             def message_is_current(inner, message):
                 return any(item is message for item in inner.allowed)
             def message_started(inner, message):
@@ -1010,8 +911,8 @@ class ProductWorkerTests(unittest.TestCase):
                         else ProviderStopProof(no_attach_verified=True, recovery_required=False))
         provider = SyntheticCurrent(self.root, host_check=self.worker.acquisition_host_check)
         self.worker.provider_factory = lambda: provider
-        self.worker.acquisition_factory = Mock(side_effect=AssertionError('second collector forbidden'))
         self.assertTrue(self.worker.start_cycle())
+        self.worker._build_support_announced = True
         self.addCleanup(self.worker.pause)
         return provider
 
@@ -1025,7 +926,7 @@ class ProductWorkerTests(unittest.TestCase):
 
     def test_current_provider_owns_only_collector_and_foreign_message_cannot_use_engine(self):
         provider = self.attach_current_provider()
-        self.worker.acquisition_factory.assert_not_called()
+        self.assertEqual(self.worker.state['menu_acquisition']['separate_diagnostic_worker'], False)
         message = self.current_message()
         self.assertFalse(self.worker.message_is_current(message))
         provider.allowed.append(message)

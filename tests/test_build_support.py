@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from elite_access.build_support_speech import build_support_notice
 from elite_access.i18n import use_language
 from elite_access.input_observation import InputEpochGate
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.runtime.poll_loop import PollLoopMixin
 from elite_access.ui import UIProvider

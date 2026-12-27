@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from native.menu_discovery import DiscoveryPacket
+from native.scaleform.discovery_packet import DiscoveryPacket
 from native.scaleform._i18n import _pick
 from native.scaleform.dom import (
     _collect_structured_texts,

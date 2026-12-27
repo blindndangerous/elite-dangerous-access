@@ -30,6 +30,21 @@ class ProductContext:
 
 
 @dataclass(frozen=True)
+class HostContextProof:
+    """Host-created checkpoint of its original retained game capability."""
+    context: ProductContext
+    owner_token: str
+    running: bool
+    owned_handle_retained: bool
+
+    def validate(self, context: ProductContext) -> None:
+        if (self.context != context or type(self.running) is not bool or not self.running
+                or type(self.owned_handle_retained) is not bool or not self.owned_handle_retained
+                or not isinstance(self.owner_token, str) or not 1 <= len(self.owner_token) <= 256):
+            raise RuntimeError('host_context_unverified')
+
+
+@dataclass(frozen=True)
 class MenuObservation:
     context: ProductContext
     kind: str

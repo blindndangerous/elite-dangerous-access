@@ -16,8 +16,7 @@ import uuid
 
 from ..i18n import pick
 from ..input_observation import InputEpochGate, _UIInputStamp
-from ..menu_acquisition import HostContextProof
-from ..product_provider import ProductContext, ProviderStopProof
+from ..product_provider import HostContextProof, ProductContext, ProviderStopProof
 from ..protocol import SpeechMessage
 from .fss_polling import FssPollingMixin
 from .messages import MessagesMixin

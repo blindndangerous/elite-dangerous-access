@@ -1,4 +1,4 @@
-"""Standalone product-mode worker entrypoint (independent of research.py)."""
+"""Standalone product-mode worker entrypoint."""
 from __future__ import annotations
 
 from pathlib import Path

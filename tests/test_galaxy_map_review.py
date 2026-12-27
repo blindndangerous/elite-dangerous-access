@@ -525,7 +525,7 @@ class GalaxyMapReviewTests(unittest.TestCase):
         import time
         from pathlib import Path
 
-        from elite_access.menu_acquisition import HostContextProof
+        from elite_access.product_provider import HostContextProof
         from elite_access.product_provider import ProductContext
         from elite_access.ui import UIProvider
 

@@ -1,7 +1,7 @@
 """Shared pure runtime helpers used by both product and research coordinators.
 
 Kept free of research-only imports (captures, scenario, progress, visual
-evidence, ui_events) so product runtime pin closures only cover product code.
+evidence) so product runtime pin closures only cover product code.
 """
 from __future__ import annotations
 

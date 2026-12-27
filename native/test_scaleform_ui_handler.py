@@ -806,8 +806,8 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
     def test_ui_read_aborted_is_exception_and_uses_discard_or_end_retry_fallback(self):
         from pathlib import Path
         from unittest.mock import patch
-        from native.current_menu_probe import BUILD_ID
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.scaleform_constants import BUILD_ID
+        from native.packet_session import PacketAnchorChanged
         from native.scaleform.models import UIReadAborted
         from native.scaleform.focus import read_active_ui_focus
 
@@ -1069,8 +1069,9 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         self.assertEqual(icon_visits[0], 1, 'Icon subtree must only be walked once (single-pass BFS)')
 
     def test_large_list_over_64_children_and_batched_menu_children(self):
-        from native.current_menu_probe import Limits, MenuPacket, PacketReads
-        from native.test_current_menu_probe import MemoryFixture
+        from native.packet_session import Limits, PacketReads
+        from native.scaleform.menu_packet import MenuPacket
+        from native.test_fixtures_scaleform import MemoryFixture
 
         # 1. MenuPacket.children with 90 children (>64) using read_batch.
         memory = MemoryFixture()
@@ -1146,10 +1147,10 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             DiscoveryMemory().run(recheck=0)
 
     def test_help_packet_from_display_skips_redundant_s88_rereads_and_uses_read_batch(self):
-        from native.current_menu_probe import Limits
-        from native.help_menu_probe import HelpPacket
-        from native.menu_watch_probe import WatchReads
-        from native.test_help_menu_probe import HelpMemory
+        from native.packet_session import Limits
+        from native.scaleform.menu_packet import HelpPacket
+        from native.packet_session import WatchReads
+        from native.test_fixtures_scaleform import HelpMemory
 
         mem = HelpMemory()
         batch_calls = [0]
@@ -1187,7 +1188,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
     def test_packet_reads_skips_utc_when_emit_is_noop(self):
         from unittest.mock import patch
-        from native.current_menu_probe import Limits, PacketReads
+        from native.packet_session import Limits, PacketReads
 
         class _TinySession:
             command_id = 0
@@ -1199,7 +1200,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             utc_calls[0] += 1
             return '2026-11-28T00:00:00+00:00'
 
-        with patch('native.current_menu_probe.utc', side_effect=_count_utc):
+        with patch('native.packet_session.utc', side_effect=_count_utc):
             io_none = PacketReads(_TinySession(), Limits(), emit=None)
             io_none.read(0x100, 8, 0x80, 0x100, 0x10)
             io_lambda = PacketReads(_TinySession(), Limits(), emit=lambda record: None)
@@ -1342,13 +1343,13 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             self.assertNotIn(0x1000, probed)
 
     def test_read_registered_resources_fast_and_chain_fast_match_layout_and_batch(self):
-        from native.current_menu_probe import Limits
-        from native.menu_watch_probe import WatchReads
+        from native.packet_session import Limits
+        from native.packet_session import WatchReads
         from native.scaleform.resources import (
             _read_registered_resources_fast,
             _read_resource_chain_fast,
         )
-        from native.test_registered_ui import GroupMemory, RegisteredOptionsMemory
+        from native.test_fixtures_scaleform import GroupMemory, RegisteredOptionsMemory
 
         # 1. _read_registered_resources_fast skips gates (+0x478), metadata (+0x108), and
         #    redundant manager re-reads via resource+0x100, and uses span 0x3b0 + read_batch.
@@ -1445,12 +1446,12 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
     def test_help_packet_and_resource_chain_verify_vtable_before_deep_reads(self):
         import struct
-        from native.current_menu_probe import Limits
-        from native.help_menu_probe import HelpPacket
-        from native.menu_watch_probe import WatchReads
+        from native.packet_session import Limits
+        from native.scaleform.menu_packet import HelpPacket
+        from native.packet_session import WatchReads
         from native.scaleform.resources import _read_resource_chain_fast
-        from native.test_help_menu_probe import HelpMemory
-        from native.test_registered_ui import RegisteredOptionsMemory
+        from native.test_fixtures_scaleform import HelpMemory
+        from native.test_fixtures_scaleform import RegisteredOptionsMemory
 
         # 1. HelpPacket.display must NOT touch +0x38 or +0x6a when vtable is invalid.
         mem = HelpMemory()
@@ -1729,8 +1730,9 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             self.assertEqual(cache.class_names.get(0x1000), 'DialogBoxApp')
 
     def test_menu_packet_children_does_not_leak_partial_nodes_when_wave2_fails(self):
-        from native.current_menu_probe import Limits, MenuPacket, PacketReads
-        from native.test_current_menu_probe import MemoryFixture
+        from native.packet_session import Limits, PacketReads
+        from native.scaleform.menu_packet import MenuPacket
+        from native.test_fixtures_scaleform import MemoryFixture
 
         memory = MemoryFixture()
         parent = memory.node('parentList')
@@ -1765,7 +1767,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         self.assertNotIn('children', parent_node)
 
     def test_is_noop_emit_rejects_bound_methods_kwonly_and_special_callables(self):
-        from native.current_menu_probe import _is_noop_emit, _noop_emit
+        from native.packet_session import _is_noop_emit, _noop_emit
 
         class _ZeroArgHolder:
             def zero_arg(self):
@@ -1800,7 +1802,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
     def test_readers_discard_packet_on_non_abort_exceptions(self):
         from pathlib import Path
         from unittest.mock import patch
-        from native.current_menu_probe import BUILD_ID
+        from native.scaleform_constants import BUILD_ID
         from native.scaleform.hud.compass import read_compass_state
         from native.scaleform.hud.telemetry import read_hud_telemetry
         from native.scaleform.focus import read_active_ui_focus
@@ -2782,7 +2784,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         # while 85% MUST preserve heat_warning=True; hullWarningLabel at 95% suppressed, at 20% preserved.
         class _FakeSession:
             game = {'pid': 1234, 'creation': 133000000000000000, 'path': r'C:\Games\EliteDangerous64.exe'}
-            build_id = __import__('native.current_menu_probe', fromlist=['BUILD_ID']).BUILD_ID
+            build_id = __import__('native.scaleform_constants', fromlist=['BUILD_ID']).BUILD_ID
             module_base = 0x1000
             def begin(self, *a, **k): pass
 
@@ -2842,7 +2844,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
         class _FakeSession:
             game = {'pid': 1234, 'creation': 133000000000000000, 'path': r'C:\Games\EliteDangerous64.exe'}
-            build_id = __import__('native.current_menu_probe', fromlist=['BUILD_ID']).BUILD_ID
+            build_id = __import__('native.scaleform_constants', fromlist=['BUILD_ID']).BUILD_ID
             module_base = 0x1000
             def begin(self, *a, **k): pass
 
@@ -2927,7 +2929,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
         class _FakeSession:
             game = {'pid': 1234, 'creation': 133000000000000000, 'path': r'C:\Games\EliteDangerous64.exe'}
-            build_id = __import__('native.current_menu_probe', fromlist=['BUILD_ID']).BUILD_ID
+            build_id = __import__('native.scaleform_constants', fromlist=['BUILD_ID']).BUILD_ID
             module_base = 0x1000
             def begin(self, *a, **k): pass
 
@@ -3073,7 +3075,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
         class _FakeSession:
             game = {'pid': 1234, 'creation': 133000000000000000, 'path': r'C:\Games\EliteDangerous64.exe'}
-            build_id = __import__('native.current_menu_probe', fromlist=['BUILD_ID']).BUILD_ID
+            build_id = __import__('native.scaleform_constants', fromlist=['BUILD_ID']).BUILD_ID
             module_base = 0x1000
             def begin(self, *a, **k): pass
 
@@ -3217,7 +3219,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
         class _FakeSession:
             game = {'pid': 2222, 'creation': 133000000000000000, 'path': r'C:\Games\EliteDangerous64.exe'}
-            build_id = __import__('native.current_menu_probe', fromlist=['BUILD_ID']).BUILD_ID
+            build_id = __import__('native.scaleform_constants', fromlist=['BUILD_ID']).BUILD_ID
             module_base = 0x2000
             def begin(self, *a, **k): pass
 
@@ -3427,7 +3429,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
         class _FakeSession:
             game = {'pid': 3333, 'creation': 133000000000000000, 'path': r'C:\Games\EliteDangerous64.exe'}
-            build_id = __import__('native.current_menu_probe', fromlist=['BUILD_ID']).BUILD_ID
+            build_id = __import__('native.scaleform_constants', fromlist=['BUILD_ID']).BUILD_ID
             module_base = 0x3000
             def begin(self, *a, **k): pass
 
@@ -4367,7 +4369,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
     def test_combat_hud_skips_builtin_flash_traits_and_propagates_anchor_change(self):
         from unittest.mock import Mock, patch
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
         from native.scaleform.hud.combat import (
             _read_cockpit_hud_ring,
             _read_target_sights,
@@ -4541,12 +4543,13 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
 
     def test_direct_info_res_chain_manager_none_and_unseeded_overlay_scan(self):
         from unittest.mock import Mock, patch
-        from native.current_menu_probe import BUILD_ID, Limits
-        from native.menu_watch_probe import WatchReads
+        from native.scaleform_constants import BUILD_ID
+        from native.packet_session import Limits
+        from native.packet_session import WatchReads
         from native.scaleform.hud.ship_computer import read_ship_computer_hud
         from native.scaleform.models import UISessionCache
         from native.scaleform.resources import _read_resource_chain_fast
-        from native.test_registered_ui import RegisteredOptionsMemory
+        from native.test_fixtures_scaleform import RegisteredOptionsMemory
 
         # 1. Real byte-fixture _read_resource_chain_fast(..., manager=None) must NOT crash on hex(None).
         rom = RegisteredOptionsMemory()
@@ -4632,7 +4635,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         # 2a. skip_overlay_scan=True: 1-hop direct_info_res succeeds without touching scheduler!
         sched_mock = Mock(side_effect=AssertionError('scheduler should not be scanned when direct_info_res succeeds with skip_overlay_scan=True'))
         with patch('native.scaleform.hud.ship_computer.read_ui_scheduler_components', sched_mock), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
              patch('native.scaleform.hud.ship_computer._cached_class_name', side_effect=_fake_cls), \
              patch('native.scaleform.hud.ship_computer._read_reference_fast', side_effect=_fake_ref), \
              patch('native.scaleform.hud.ship_computer._read_field_fast', return_value=0), \
@@ -4686,7 +4689,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         with patch('native.scaleform.hud.ship_computer.read_ui_scheduler_components', return_value={'components': fake_comps}), \
              patch('native.scaleform.hud.ship_computer._read_registered_resources_fast', side_effect=_fake_reg_resources), \
              patch('native.scaleform.hud.ship_computer._read_resource_chain_fast', side_effect=_chain_dispatch), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
              patch('native.scaleform.hud.ship_computer._cached_class_name', side_effect=_fake_cls), \
              patch('native.scaleform.hud.ship_computer._read_reference_fast', side_effect=_fake_ref), \
              patch('native.scaleform.hud.ship_computer._read_field_fast', return_value=0), \
@@ -4957,7 +4960,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
     def test_h19_hud_batch_holder_precheck_skips_matching_and_probes_changed(self):
         import struct
         from unittest.mock import patch
-        from native.current_menu_probe import BUILD_ID
+        from native.scaleform_constants import BUILD_ID
         from native.scaleform.hud.compass import read_compass_state
         from native.scaleform.hud.orbital import read_orbital_hud
 
@@ -5030,7 +5033,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         with patch('native.scaleform.hud.orbital.read_ui_scheduler_components', return_value={'components': [{}]}), \
              patch('native.scaleform.hud.orbital._read_registered_resources_fast', return_value=group), \
              patch('native.scaleform.hud.orbital._read_resource_chain_fast', side_effect=_fake_chain), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
              patch('native.scaleform.hud.orbital._cached_class_name', side_effect=lambda _g, o, _c: cls_by_res[o['traits']]):
             read_orbital_hud(_BatchSess(batch=True), game=game, cache=cache)
             self.assertEqual(batch_owners, [(0x1000, 0x2000)])
@@ -5064,7 +5067,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         with patch('native.scaleform.hud.compass.read_ui_scheduler_components', return_value={'components': [{}]}), \
              patch('native.scaleform.hud.compass._read_registered_resources_fast', return_value=group), \
              patch('native.scaleform.hud.compass._read_resource_chain_fast', side_effect=_fake_chain), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
              patch('native.scaleform.hud.compass._cached_class_name', side_effect=lambda _g, o, _c: cls_by_res[o['traits']]), \
              patch('native.scaleform.hud.compass._read_reference_fast', side_effect=lambda _g, _o, fld, _c: {'as3': 0x9} if fld == '_content' else None), \
              patch('native.scaleform.hud.compass._read_target_panel_summary', return_value=(None, None, None)):
@@ -5222,7 +5225,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
         from elite_access.i18n import use_language
-        from native.current_menu_probe import BUILD_ID
+        from native.scaleform_constants import BUILD_ID
         from native.scaleform.focus import read_active_ui_focus
 
         game = {'pid': 123, 'creation': 456, 'path': str(Path(__file__).resolve())}
