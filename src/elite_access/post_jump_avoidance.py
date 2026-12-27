@@ -16,8 +16,11 @@ Safety & agency guarantees:
   (never sends `SetSpeedZero` over the pilot's manual input).
 - Never runs while docked, interdicted, in a panel (`GuiFocus != 0`), in the `/` dashboard,
   when unfocused, or while `Escape Vector` FSD charging is active.
-- Uses `InputGuard` (`ED_SYNTHETIC_EXTRA_INFO`) so synthetic keys never cancel NVDA speech
-  or corrupt human key tracking.
+- Uses `InputGuard` (`ED_SYNTHETIC_EXTRA_INFO`) so our own `WindowsInputObserver` ignores
+  synthetic keys (preventing false speech cancellation or human-input corruption inside
+  the mod). Note that NVDA's global keyboard hook does not inspect `ED_SYNTHETIC_EXTRA_INFO`
+  and can still cancel queued speech on injected character keys when `handleInjectedKeys`
+  is enabled, so `ProductWorker` defers the post-jump system overview until avoidance finishes.
 - Hard duration caps prevent any ship class from over-pitching back toward the star or
   cruising indefinitely.
 """

@@ -285,6 +285,7 @@ class ProductWorker(
         self._hyperspace_tunnel_ts_ns = 0
         self._pja_native_trigger_ts_ns = 0
         self._pending_fsd_jump_arrival: tuple[str | None, str | None] | None = None
+        self._deferred_post_jump_overview: dict | None = None
         self._pending_jump_star_class: tuple[str | None, str] | None = None
         self._current_system_star_class: tuple[str | None, str] | None = None
         self._current_ship_name: str | None = None
