@@ -95,6 +95,7 @@ class PollLoopMixin:
         self._pja_native_trigger_ts_ns = 0
         self._pending_fsd_jump_arrival = None
         self._deferred_post_jump_overview = None
+        self._native_sc_ready_for_pja = False
         self._pending_jump_star_class = None
         self._current_system_star_class = None
         self._near_body_for_escape = False
@@ -422,6 +423,7 @@ class PollLoopMixin:
                         if ev_payload.get('JumpType') == 'Hyperspace':
                             self._hyperspace_jump_in_progress = True
                             self._deferred_post_jump_overview = None
+                            self._native_sc_ready_for_pja = False
                             self._current_system_star_class = None
                             self._current_star_body_id = None
                             self._current_star_body_name = None
@@ -452,6 +454,7 @@ class PollLoopMixin:
                     elif ev_kind == 'SupercruiseExit':
                         self._hyperspace_jump_in_progress = False
                         self._deferred_post_jump_overview = None
+                        self._native_sc_ready_for_pja = False
                         self._pending_jump_star_class = None
                         self._last_generic_hud_message = None
                         self._record_star_body_meta(ev_payload, clear_first=False)
@@ -481,6 +484,7 @@ class PollLoopMixin:
                             note_jdep(ev_payload)
                     elif ev_kind == 'Interdicted':
                         self._deferred_post_jump_overview = None
+                        self._native_sc_ready_for_pja = False
                     elif ev_kind == 'ApproachBody':
                         self._near_body_for_escape = True
                         self._star_neighborhood_active = False
@@ -500,6 +504,7 @@ class PollLoopMixin:
                             self._star_blocks_forward_path = False
                             if ev_kind in ('FSDJump', 'Docked'):
                                 self._deferred_post_jump_overview = None
+                                self._native_sc_ready_for_pja = False
                             if ev_kind == 'Docked':
                                 self._ship_destroyed = False
                                 self._star_neighborhood_active = False
@@ -754,7 +759,7 @@ class PollLoopMixin:
         non_pending_attempts = 0
         while (not self.cleanup_proof.complete or self.hotkeys is not None or self.speech is not None
                 or self.input_observer is not None) and (
-                self.owned_handle is not None or self.provider is not None or self.acquisition is not None
+                self.owned_handle is not None or self.provider is not None
                 or self.hotkeys is not None or self.speech is not None or self.input_observer is not None):
             attempts += 1
             try:

@@ -15,9 +15,11 @@ import re
 from typing import Any
 
 
+from . import __version__
+
 EDDN_GATEWAY_URL = 'https://eddn.edcd.io:4430/upload/'
 EDDN_SOFTWARE_NAME = 'EliteDangerousAccess'
-EDDN_SOFTWARE_VERSION = '1.0.0-beta.1'
+EDDN_SOFTWARE_VERSION = __version__
 
 SCHEMA_JOURNAL_V1 = 'https://eddn.edcd.io/schemas/journal/1'
 SCHEMA_COMMODITY_V3 = 'https://eddn.edcd.io/schemas/commodity/3'

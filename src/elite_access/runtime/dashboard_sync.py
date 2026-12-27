@@ -566,6 +566,7 @@ class DashboardSyncMixin:
                 trig_ts=trig_ts,
             )
         )
+        self._native_sc_ready_for_pja = native_sc_ready
         if self.post_jump_avoidance is not None:
             pja_in_game = in_game or native_sc_ready
             n_gui = native_raw.get('GuiFocus') if native_sc_ready else None

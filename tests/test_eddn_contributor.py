@@ -185,6 +185,13 @@ class EddnContributorTests(unittest.TestCase):
         self.assertNotIn('SecretCmdrName', json.dumps(env0))
         self.assertEqual(env0['header']['softwareName'], EDDN_SOFTWARE_NAME)
         self.assertEqual(env0['header']['softwareVersion'], EDDN_SOFTWARE_VERSION)
+        import re
+        import elite_access
+        pyproject_text = (Path(__file__).resolve().parents[1] / 'pyproject.toml').read_text(encoding='utf-8')
+        m_ver = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject_text)
+        self.assertIsNotNone(m_ver)
+        self.assertEqual(elite_access.__version__, m_ver.group(1))
+        self.assertEqual(EDDN_SOFTWARE_VERSION, elite_access.__version__)
         self.assertEqual(env0['header']['gameversion'], '4.4.2.1')
         self.assertEqual(env0['header']['gamebuild'], 'r305123/r0')
 

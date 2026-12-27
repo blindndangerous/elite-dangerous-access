@@ -705,6 +705,59 @@ class SystemOverviewTests(unittest.TestCase):
                 self.assertEqual(len(h_q.delivered), 1)
                 self.assertNotIn('ship:fsd_system_overview', [m.key for m in h_q.delivered[0]])
 
+    def test_post_jump_overview_survives_native_sc_ready_flags_zero_gap_ko_en(self) -> None:
+        """Issue #290: retain overview and completion when native_sc_ready leads Flags=0."""
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                ov_msg = SimpleNamespace(key='ship:fsd_system_overview', priority=FOCUS + 1, text='Class K scoopable')
+
+                # Path A: fast completion arrives while Status.json is still Flags=0 and pending arrival was popped.
+                h_a = self._make_defer_host()
+                h_a._maybe_defer_post_jump_overview([ov_msg])
+                h_a._in_game = False
+                h_a._pending_fsd_jump_arrival = None
+                h_a.post_jump_avoidance.active = False
+                h_a._native_sc_ready_for_pja = True
+                h_a._post_jump_complete_queue.put('seamless_ready')
+                h_a._poll_post_jump_complete()
+                self.assertEqual(len(h_a.delivered), 1)
+                keys_a = [m.key for m in h_a.delivered[0]]
+                self.assertEqual(keys_a[0], 'ship:fsd_system_overview')
+                self.assertTrue(any(k.startswith('flight:post_jump_avoidance_complete:') for k in keys_a))
+
+                # Path B: on_hyperspace_arrival() returned False (ineligible/dedup) while Flags=0.
+                h_b = self._make_defer_host()
+                h_b._maybe_defer_post_jump_overview([ov_msg])
+                h_b._in_game = False
+                h_b._pending_fsd_jump_arrival = None
+                h_b.post_jump_avoidance.active = False
+                h_b._native_sc_ready_for_pja = True
+                h_b._poll_post_jump_complete()
+                self.assertEqual(len(h_b.delivered), 1)
+                self.assertEqual([m.key for m in h_b.delivered[0]], ['ship:fsd_system_overview'])
+
+                # Hard exit guards still discard overview even if _native_sc_ready_for_pja is stale True.
+                for mode in ('ship_destroyed', 'frontend_blocked', 'stream_ended', 'reset_state'):
+                    h_exit = self._make_defer_host()
+                    h_exit._maybe_defer_post_jump_overview([ov_msg])
+                    h_exit._in_game = False
+                    h_exit._pending_fsd_jump_arrival = None
+                    h_exit.post_jump_avoidance.active = False
+                    h_exit._native_sc_ready_for_pja = True
+                    if mode == 'ship_destroyed':
+                        h_exit._ship_destroyed = True
+                        h_exit._poll_post_jump_complete()
+                    elif mode == 'frontend_blocked':
+                        h_exit._frontend_blocked = True
+                        h_exit._poll_post_jump_complete()
+                    elif mode == 'stream_ended':
+                        h_exit.engine._official_stream_ended = True
+                        h_exit._poll_post_jump_complete()
+                    else:
+                        h_exit._reset_session_runtime_state(awaiting_cockpit_location=True, ship_destroyed=False)
+                        self.assertFalse(h_exit._native_sc_ready_for_pja)
+                    self.assertIsNone(h_exit._deferred_post_jump_overview, msg=mode)
+
 
 if __name__ == '__main__':
     unittest.main()

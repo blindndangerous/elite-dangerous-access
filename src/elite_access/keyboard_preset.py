@@ -327,7 +327,7 @@ KEYBOARD_PRESET_SPECS: tuple[PresetBindingSpec, ...] = (
         unbind=True,
         label_en='Unbind SRV Eject All Cargo (safety guard)',
     ),
-    # --- General FSS / DSS mouse-only blocker fixes (IJKL camera; in the FSS, I looks down and K up, like the ship's nose) ---
+    # --- General FSS / DSS mouse-only blocker fixes (IJKL camera; I looks up and K looks down) ---
     PresetBindingSpec(
         'ExplorationFSSDiscoveryScan', 'Key_Space', 'FSS 탐색 스캔 (마우스3 대체)', 'Space',
         preserve_primary_as_secondary=True,

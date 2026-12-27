@@ -486,6 +486,7 @@ class SpeechDeliveryMixin:
         self._pja_native_trigger_ts_ns = 0
         self._pending_fsd_jump_arrival = None
         self._deferred_post_jump_overview = None
+        self._native_sc_ready_for_pja = False
         self._current_ship_name = None
         self._docking_computer_active = False
         self._near_body_for_escape = False
