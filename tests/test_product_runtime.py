@@ -1201,7 +1201,10 @@ class ProductWorkerTests(unittest.TestCase):
 
         # Main thread poll() drains the queue, delivers speech, and records event.
         self.worker.readers = []
-        self.worker.poll()
+        self.worker.engine._official_stream_ended = False
+        self.worker.engine.session_active = True
+        with patch.object(self.worker, '_is_in_game_cockpit', return_value=True):
+            self.worker.poll()
         self.assertTrue(any(call.args[0] == [aligned_msg] for call in speech.enqueue.call_args_list))
         self.assertTrue(any(r['kind'] == 'escape_vector_aligned' for r in self.records))
 
@@ -1774,14 +1777,15 @@ class ProductWorkerTests(unittest.TestCase):
             self.worker._escape_align_is_jump = False
             self.worker._on_escape_aligned()
             self.worker.engine.make_message.side_effect = lambda text, p, k, **kw: SpeechMessage(text, p, k)
-            self.worker._poll_escape_aligned()
-            enqueued = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
-            self.assertIn('Escape vector aligned', enqueued)
+            with patch.object(self.worker, '_is_in_game_cockpit', return_value=True):
+                self.worker._poll_escape_aligned()
+                enqueued = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
+                self.assertIn('Escape vector aligned', enqueued)
 
-            self.worker._on_post_jump_complete('dethrottle_only')
-            self.worker._poll_post_jump_complete()
-            enqueued = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
-            self.assertIn('Auto dethrottle complete', enqueued)
+                self.worker._on_post_jump_complete('dethrottle_only')
+                self.worker._poll_post_jump_complete()
+                enqueued = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
+                self.assertIn('Auto dethrottle complete', enqueued)
 
             with self.assertRaisesRegex(RuntimeError, 'older product observation generation'):
                 product.validate_product_command(self.command('resume', generation=99), self.worker.state)
@@ -3786,6 +3790,93 @@ class ProductPolicyTests(unittest.TestCase):
             worker._poll_companions(1.0)
             self.assertEqual(len(drained), 1)
             reader.drain_diagnostics.assert_called_once()
+
+    def test_pause_and_resume_drain_in_flight_collision_and_radar_samples_ko_en(self):
+        from native.collision_bridge import CollisionSpatialSnapshot
+        from native.radar_bridge import RadarSnapshot
+        from elite_access.ui import UIProvider
+
+        col_snap = CollisionSpatialSnapshot(
+            impact_state=2, proximity_state=1,
+            impact_local_ruf=(0.0, 0.0, 20.0), escape_local_ruf=(1.0, 0.0, 0.0),
+            impact_distance_m=20.0, ship_position=(0.0, 0.0, 0.0),
+            ship_right=(1.0, 0.0, 0.0), ship_up=(0.0, 1.0, 0.0), ship_forward=(0.0, 0.0, 1.0),
+        )
+        rad_snap = RadarSnapshot(visible=True, targeted_position=(0.0, 0.0, 1.0))
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang), tempfile.TemporaryDirectory() as tmpdir:
+                w = product.ProductWorker({
+                    'mode': 'product', 'session_id': f'sess-pause-drain-{lang}', 'project': tmpdir,
+                    'auto_launch': False,
+                })
+                disabled_monitors: list[str] = []
+
+                class _InFlightProvider(UIProvider):
+                    def __init__(self) -> None:
+                        super().__init__(Path(tmpdir), host_check=lambda *_a, **_kw: None)
+
+                    def set_compass_streaming(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('compass')
+
+                    def set_hud_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('hud')
+
+                    def set_ship_computer_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('ship_computer')
+
+                    def set_orbital_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('orbital')
+
+                    def set_docking_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('docking')
+
+                    def set_combat_survival_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('combat_survival')
+
+                    def set_collision_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('collision')
+
+                    def set_radar_monitoring(self, enabled, **_kw):
+                        if not enabled:
+                            disabled_monitors.append('radar')
+
+                    def stop(self):
+                        # Simulate in-flight reader callbacks firing right before thread exits.
+                        w._on_collision_sample(col_snap)
+                        w._on_radar_sample(rad_snap)
+                        return ProviderStopProof(no_attach_verified=True, recovery_required=False, detail='closed')
+
+                w.provider = _InFlightProvider()
+                w.state['product_running'] = True
+                self.assertTrue(w.pause())
+
+                for mon in ('docking', 'combat_survival', 'collision', 'radar'):
+                    self.assertIn(mon, disabled_monitors)
+                self.assertTrue(w._collision_samples.empty())
+                self.assertTrue(w._radar_samples.empty())
+                self.assertIsNone(w._latest_collision_snap)
+                self.assertEqual(w._latest_collision_snap_mono, 0.0)
+                self.assertIsNone(w._latest_radar_snap)
+                self.assertEqual(w._latest_radar_snap_mono, 0.0)
+                self.assertIsNone(w._latest_radar_target_pos)
+                self.assertEqual(w._latest_radar_target_mono, 0.0)
+
+                # Guard on self.stop.is_set() rejects late callbacks immediately.
+                w.stop.set()
+                w._on_collision_sample(col_snap)
+                w._on_radar_sample(rad_snap)
+                self.assertTrue(w._collision_samples.empty())
+                self.assertTrue(w._radar_samples.empty())
+                self.assertIsNone(w._latest_collision_snap)
+                self.assertIsNone(w._latest_radar_snap)
 
 
 if __name__ == '__main__':

@@ -357,8 +357,13 @@ class SessionBootstrapMixin:
         self.ship_computer_monitor.reset()
         self.attitude_monitor.reset()
         self.planetary_monitor.reset()
-        if getattr(self, 'combat_tactical_monitor', None) is not None:
-            self.combat_tactical_monitor.reset()
+        for mon_attr in (
+            'docking_monitor', 'combat_survival_monitor', 'obstacle_advisor',
+            'trajectory_recorder', 'star_avoidance', 'combat_tactical_monitor',
+        ):
+            mon = getattr(self, mon_attr, None)
+            if mon is not None:
+                mon.reset()
         self._fuel_burn.reset()
         self._prev_fuel_main = None
         self._coalesce_last_mono.clear()
@@ -374,6 +379,10 @@ class SessionBootstrapMixin:
         self._drain_queue(self._orbital_samples)
         self._drain_queue(self._docking_samples)
         self._drain_queue(self._combat_survival_samples)
+        for q_attr in ('_collision_samples', '_radar_samples'):
+            q = getattr(self, q_attr, None)
+            if q is not None:
+                self._drain_queue(q)
         self._drain_queue(self._escape_aligned_queue)
         self._drain_queue(self._post_jump_complete_queue)
         self._drain_queue(self._post_jump_abort_queue)

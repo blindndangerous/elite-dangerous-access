@@ -48,14 +48,10 @@ _NON_BRIDGEABLE_STATUS_INVALIDATION_REASONS = frozenset({
     'journal_context_transition:Resurrect',
 })
 _SAMPLE_QUEUE_ATTRS = (
-    '_flight_hud_samples',
-    '_ship_computer_samples',
-    '_orbital_samples',
-    '_docking_samples',
-    '_combat_survival_samples',
-    '_collision_samples',
-    '_radar_samples',
-    '_galaxy_map_samples',
+    '_flight_hud_samples', '_ship_computer_samples', '_orbital_samples',
+    '_docking_samples', '_combat_survival_samples', '_collision_samples',
+    '_radar_samples', '_galaxy_map_samples',
+    '_post_jump_complete_queue', '_post_jump_abort_queue', '_escape_aligned_queue',
 )
 
 

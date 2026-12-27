@@ -733,6 +733,88 @@ class ProductWorkerInGameGateTests(unittest.TestCase):
                     self.assertTrue(w.dashboard.is_open)
                     self.assertTrue(delivered)
 
+    def test_pause_menu_whisper_and_post_shutdown_assist_queues_respect_in_game_gate_ko_en(self) -> None:
+        from native.scaleform.models import CompassSnapshot
+        import time as _time
+
+        active_cmp = CompassSnapshot(
+            active=True, in_front=True, prev_dir=1, vector=(0.5, 0.866, 0.0),
+            azimuth_deg=30.0, elevation_deg=0.0, off_axis_deg=30.0,
+            aligned=False, validated=True, source='compass',
+        )
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang), tempfile.TemporaryDirectory() as tmp:
+                w, _engine, _now_dt, delivered, _recorded, feed = self._build_worker(Path(tmp))
+                prov = UIProvider(Path(tmp), host_check=lambda: None)
+                prov.latest_compass_snapshot = lambda max_age_s=1.0: active_cmp
+                w.provider = prov
+                w.spatial_beacon = SimpleNamespace(
+                    enabled=True,
+                    set_enabled=lambda v: setattr(w.spatial_beacon, 'enabled', bool(v)),
+                    update_context=lambda **_kw: None,
+                    update_compass=lambda *_a, **_kw: None,
+                    status=lambda: {'enabled': w.spatial_beacon.enabled, 'backend_error': None},
+                )
+                w._latest_enhanced_solution = None
+                w._last_whisper_mono = 0.0
+                w._last_whispered_input_ns = 0
+                now_ns = _time.perf_counter_ns()
+                w._human_input_probe = lambda: (False, now_ns - 1_000_000_000)
+
+                with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=4242):
+                    # 1. Pause Menu (in_game_cockpit=False): compass whisper fallback stays silent.
+                    with prov._lock:
+                        prov._current_snapshot = _make_ui_snapshot(
+                            root_class='PauseMenuApp', screen_kind='pause_menu',
+                            screen_label='Pause Menu', texts=('Resume',),
+                        )
+                    w._poll_compass_angle_whisper()
+                    self.assertEqual(delivered, [])
+
+                    # 2. On-foot gameplay (Flags2 & 1): compass whisper fallback stays silent.
+                    with prov._lock:
+                        prov._current_snapshot = None
+                    feed('journal', {'event': 'Location', 'StarSystem': 'Dromi', 'Docked': False})
+                    w.poll(_owner_verified=True)
+                    feed('status', {'event': 'Status', 'Flags': 0, 'Flags2': 1, 'GuiFocus': 0})
+                    w.poll(_owner_verified=True)
+                    delivered.clear()
+                    w._poll_compass_angle_whisper()
+                    self.assertEqual(delivered, [])
+
+                    # 3. In ship but background window (unfocused): compass whisper stays silent.
+                    feed('status', {'event': 'Status', 'Flags': (1 << 24), 'GuiFocus': 0})
+                    w.poll(_owner_verified=True)
+                    delivered.clear()
+                    with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=9999):
+                        w._poll_compass_angle_whisper()
+                    self.assertEqual(delivered, [])
+
+                    # 4. Post-Shutdown: assist queues drained & blocked; _activate_seamless_beacon fails closed.
+                    w.spatial_beacon.enabled = False
+                    w._post_jump_complete_queue.put('seamless_ready')
+                    w._post_jump_abort_queue.put(('timeout', {}))
+                    w._escape_aligned_queue.put(True)
+                    feed('journal', {'event': 'Shutdown'})
+                    w.poll(_owner_verified=True)
+                    self.assertTrue(w._post_jump_complete_queue.empty())
+                    self.assertTrue(w._post_jump_abort_queue.empty())
+                    self.assertTrue(w._escape_aligned_queue.empty())
+
+                    # Even if a worker thread enqueues right after Shutdown, poll methods drop silently.
+                    delivered.clear()
+                    w._post_jump_complete_queue.put('seamless_ready')
+                    w._post_jump_abort_queue.put(('timeout', {}))
+                    w._escape_aligned_queue.put(False)
+                    w._poll_escape_aligned()
+                    w._poll_post_jump_complete()
+                    self.assertFalse(w._activate_seamless_beacon())
+                    self.assertFalse(w.spatial_beacon.enabled)
+                    self.assertEqual(delivered, [])
+                    self.assertTrue(w._post_jump_complete_queue.empty())
+                    self.assertTrue(w._post_jump_abort_queue.empty())
+                    self.assertTrue(w._escape_aligned_queue.empty())
+
 
 if __name__ == '__main__':
     unittest.main()

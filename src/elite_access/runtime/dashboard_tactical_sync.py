@@ -269,12 +269,14 @@ class DashboardTacticalSyncMixin:
             sync_fss(gui_focus=gui_focus, in_game=in_game_now, dash_open=dash_open, foreground=beacons_fg)
 
         # Pure-RPM manual docking pad alignment monitor & audio beacon
+        docking_comp_now = bool(getattr(self, '_docking_computer_active', False))
         want_docking_monitor = (
             in_game_now
             and isinstance(self.provider, UIProvider)
             and vehicle_ctx == 'ship'
             and not docked_now
             and not supercruise_now
+            and not docking_comp_now
             and gui_focus in (None, 0)
             and not dash_open
             and (docking_granted or docking_pad_live or landing_gear_now)
@@ -296,7 +298,7 @@ class DashboardTacticalSyncMixin:
             if not want_docking_monitor:
                 if dock_beacon is not None and callable(getattr(dock_beacon, 'update_pad', None)):
                     dock_beacon.update_pad(None)
-                if docked_now or supercruise_now:
+                if docked_now or supercruise_now or docking_comp_now:
                     self._docking_pad_live = False
                     dock_mon = getattr(self, 'docking_monitor', None)
                     if dock_mon is not None:
@@ -312,7 +314,7 @@ class DashboardTacticalSyncMixin:
                 self.docking_beacon = dock_beacon
             if not dock_beacon.enabled:
                 dock_beacon.set_enabled(True)
-        elif dock_beacon is not None and (not docking_granted or not docking_pad_live) and dock_beacon.enabled:
+        elif dock_beacon is not None and (not want_docking_monitor or not docking_granted or not docking_pad_live) and dock_beacon.enabled:
             dock_beacon.set_enabled(False)
         if dock_beacon is not None:
             dock_beacon.update_context(

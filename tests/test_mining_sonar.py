@@ -1169,6 +1169,65 @@ class TestMiningSonarHotkeySettingsAndRuntime(unittest.TestCase):
             finally:
                 h._close_mining_sonar()
 
+    def test_unlocked_hostile_overrides_background_compass_with_collector_scoop_open_in_ring(self) -> None:
+        # Issue #250: during ring mining with collector-limpet cargo hatch open, an unlocked hostile
+        # must override a background navigation compass, while manual canister scooping and non-mining
+        # scooping stay in navigation.
+        from elite_access.runtime.radar_compass import RadarCompassMixin
+
+        hostile_rad = RadarSnapshot(
+            visible=True,
+            blips=(RadarBlip(
+                shape='triangle', hollow=False, hardpoints=True, targeted=False,
+                affiliation='hostile_red', rgba=(1.0, 0.0, 0.0, 1.0),
+                x=120.0, y=0.0, z=400.0, distance_norm=0.4, clock=12, elevation='level',
+                distance_m=950.0,
+            ),),
+        )
+        bg_compass = CompassSnapshot(
+            active=True, in_front=True, prev_dir=1, vector=(0.0, 1.0, 0.0),
+            azimuth_deg=0.0, elevation_deg=0.0, off_axis_deg=0.0,
+            aligned=True, validated=True, source='compass',
+        )
+        scoop_reticle = CompassSnapshot(
+            active=True, in_front=True, prev_dir=1, vector=(0.1, 0.99, 0.0),
+            azimuth_deg=5.0, elevation_deg=0.0, off_axis_deg=5.0,
+            aligned=True, validated=True, source='cargo_scoop',
+        )
+
+        class _Host(RadarCompassMixin):
+            def __init__(self):
+                self._cached_flight_flags = {
+                    'supercruise': False, 'fsd_jump': False, 'glide_mode': False,
+                    'docked': False, 'landed': False, 'interdicted': False,
+                    'cargo_scoop': True, 'hardpoints': True, 'in_danger': False,
+                }
+                self._mining_sonar_enabled = True
+                self._mining_sonar_in_ring = True
+                self._latest_radar_snap = hostile_rad
+                self._latest_radar_snap_mono = time.monotonic()
+                self._last_radar_contact_sig = None
+
+            def _is_beacon_tracking_active(self) -> bool:
+                return True
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                h = _Host()
+                # 1. Ring mining + collector scoop open + background compass -> overrides to unlocked hostile!
+                resolved = h._resolve_live_compass_snapshot(bg_compass, allow_radar_fallback=True)
+                self.assertIsNotNone(resolved)
+                self.assertEqual(resolved.source, 'radar_contact')
+
+                # 2. Active manual canister scoop reticle stays cargo_scoop!
+                resolved_canister = h._resolve_live_compass_snapshot(scoop_reticle, allow_radar_fallback=True)
+                self.assertIs(resolved_canister, scoop_reticle)
+
+                # 3. Non-mining cargo scoop outside a ring stays navigation compass!
+                h._mining_sonar_in_ring = False
+                resolved_non_mining = h._resolve_live_compass_snapshot(bg_compass, allow_radar_fallback=True)
+                self.assertIs(resolved_non_mining, bg_compass)
+
 
 if __name__ == '__main__':
     unittest.main()
