@@ -64,7 +64,7 @@ def read_state(project: Path) -> dict:
     return state
 
 
-def send_command(project: Path, command: dict, *, mode: str = 'product') -> dict:
+def send_command(project: Path, command: dict, *, mode: str = 'research') -> dict:
     state = read_state(project)
     if not state['running']:
         raise RuntimeError('실행 중인 해당 실행기가 없습니다.')

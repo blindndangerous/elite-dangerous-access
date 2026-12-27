@@ -3789,7 +3789,7 @@ class ProductPolicyTests(unittest.TestCase):
                 w.owned_handle = None
                 w.provider = None
                 w.hotkeys = object()
-                w.cleanup_proof.complete = False
+                w.cleanup_proof = ProviderStopProof(no_attach_verified=False, recovery_required=True, detail='test')
                 w.publish = lambda *_a, **_kw: None
                 w.process_commands = lambda: None
                 w.pause = lambda **_kw: True

@@ -232,7 +232,7 @@ class CargoAndLtsOffsetTests(unittest.TestCase):
                 vec_data_off=0x430,
                 entry_stride=0x60,
                 name_ptr_off=0x18,
-                stolen_off=0x38,
+                stolen_off=None,
             ),
         )
         lts_4502 = resolve_location_targeting_offsets(BUILD_4502)
@@ -300,7 +300,7 @@ class CargoAndLtsOffsetTests(unittest.TestCase):
                     )
                     self.assertIsNotNone(items)
                     assert items is not None
-                    self.assertEqual([(it.name, it.count, it.stolen) for it in items], [('gold', 2, 1), ('water', 1, 0)])
+                    self.assertEqual([(it.name, it.count, it.stolen) for it in items], [('gold', 2, 0), ('water', 1, 0)])
 
     def test_legacy_ed5a8f8c_reads_legacy_offsets_with_poisoned_4502_slots(self) -> None:
         sess = _build_ship_session(

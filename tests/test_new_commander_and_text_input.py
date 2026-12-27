@@ -630,8 +630,10 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
         put(root_as3 + 0x40, b'\x01')  # MainMenuApp stays isOpen=True in background!
         put(root_as3 + 0x41, b'\x00')
 
+        from native.scaleform_constants import BUILD_ID as _SF_BUILD_ID
+
         class _FakeIO:
-            session = SimpleNamespace(supports_read_batch=True)
+            session = SimpleNamespace(supports_read_batch=True, build_id=_SF_BUILD_ID)
             limits = Limits(max_requests=500, max_seconds=3.0)
             phase = ''
 
@@ -1109,8 +1111,10 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
         base = 0x140000000
 
         # 1. _try_select_active_root_fast clears cache.active_root_fast on PacketAnchorChanged!
+        from native.scaleform_constants import BUILD_ID as _SF_BUILD_ID
+
         class _AnchorFailIO:
-            session = SimpleNamespace(supports_read_batch=True)
+            session = SimpleNamespace(supports_read_batch=True, build_id=_SF_BUILD_ID)
             phase = ''
 
             def module_read(self, _rva: int, _size: int) -> bytes:
