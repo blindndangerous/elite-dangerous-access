@@ -13,11 +13,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from elite_access.i18n import use_language
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
 from elite_access.ui.transitions import TransitionsMixin
-from native.current_menu_probe import BUILD_ID
+from native.scaleform_constants import BUILD_ID
 from native.scaleform.dom import _collect_named_texts
 from native.scaleform.focus import read_active_ui_focus
 from native.scaleform.focus_extract import _extract_focused_node_hit

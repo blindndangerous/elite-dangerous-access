@@ -7,7 +7,7 @@ import time
 import unittest
 
 from elite_access.i18n import use_language
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
 from native.scaleform.models import UIFocusSnapshot
@@ -1435,7 +1435,7 @@ class UIProviderTests(unittest.TestCase):
     def test_combat_hud_retries_real_packet_anchor_changed_with_real_scaleform_package(self):
         from unittest.mock import patch
         from elite_access.ui import collector_loader, reader as ui_reader
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
         import native.scaleform as real_scaleform
 
         self.assertIs(real_scaleform.PacketAnchorChanged, PacketAnchorChanged)
@@ -1460,84 +1460,26 @@ class UIProviderTests(unittest.TestCase):
 
 
 class CollectorResolutionTests(unittest.TestCase):
-    def test_prefers_standard_native_build_over_legacy_and_preserves_pinned_fast_v7(self):
+    def test_standard_collector_binary_resolution_and_missing_error(self):
         import hashlib
         import tempfile
-        from unittest.mock import patch
         from elite_access.ui import collector_loader as ui_provider
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            std = root / ui_provider.STANDARD_COLLECTOR_RELATIVE
-            std.parent.mkdir(parents=True, exist_ok=True)
-            payload = b'standard-collector-binary'
-            std.write_bytes(payload)
-            # Legacy v4 with mismatched pin must not override standard build.
-            legacy = root / ui_provider.COLLECTOR_RELATIVE
-            legacy.parent.mkdir(parents=True, exist_ok=True)
-            legacy.write_bytes(b'old-legacy')
-
-            resolved, sha = ui_provider._resolve_collector_binary(root)
-            self.assertEqual(resolved, std.resolve())
-            self.assertEqual(sha, hashlib.sha256(payload).hexdigest())
-
-            # Unpinned fast-v7 with wrong SHA falls through to standard native/build.
-            v7 = root / ui_provider.FAST_COLLECTOR_RELATIVE
-            v7.parent.mkdir(parents=True, exist_ok=True)
-            v7_bytes = b'fast-v7-collector'
-            v7.write_bytes(v7_bytes)
-            resolved_std, _ = ui_provider._resolve_collector_binary(root)
-            self.assertEqual(resolved_std, std.resolve())
-
-            # Standard native/build takes priority over legacy pinned fast-v7 when both exist
-            # so local development runs the same collector contract as portable releases.
-            v7_sha = hashlib.sha256(v7_bytes).hexdigest()
-            with patch.object(ui_provider, 'FAST_COLLECTOR_SHA256', v7_sha):
-                resolved_v7, sha_v7 = ui_provider._resolve_collector_binary(root)
-            self.assertEqual(resolved_v7, std.resolve())
-            self.assertEqual(sha_v7, hashlib.sha256(payload).hexdigest())
-
-    def test_legacy_pinned_fast_and_v4_fallbacks_and_missing_error(self):
-        import hashlib
-        import json
-        import tempfile
-        from unittest.mock import patch
-        from elite_access.ui import collector_loader as ui_provider
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            # Missing all collectors -> clear FileNotFoundError mentioning build.ps1.
+            # Missing collector -> clear FileNotFoundError mentioning build.ps1.
             with self.assertRaises(FileNotFoundError) as ctx:
                 ui_provider._resolve_collector_binary(root)
             self.assertIn('build.ps1', str(ctx.exception))
 
-            # Legacy v4 enforces config/current-menu-observation-pins.json SHA-256.
-            v4 = root / ui_provider.COLLECTOR_RELATIVE
-            v4.parent.mkdir(parents=True, exist_ok=True)
-            v4_bytes = b'legacy-v4-collector'
-            v4.write_bytes(v4_bytes)
-            v4_sha = hashlib.sha256(v4_bytes).hexdigest()
-            cfg = root / 'config' / 'current-menu-observation-pins.json'
-            cfg.parent.mkdir(parents=True, exist_ok=True)
-            cfg.write_text(json.dumps({'collector_sha256': '0' * 64}), encoding='utf-8')
-            with self.assertRaisesRegex(RuntimeError, 'ui_provider_collector_sha256_mismatch'):
-                ui_provider._resolve_collector_binary(root)
+            std = root / ui_provider.STANDARD_COLLECTOR_RELATIVE
+            std.parent.mkdir(parents=True, exist_ok=True)
+            payload = b'standard-collector-binary'
+            std.write_bytes(payload)
 
-            cfg.write_text(json.dumps({'collector_sha256': v4_sha}), encoding='utf-8')
-            resolved_v4, sha_v4 = ui_provider._resolve_collector_binary(root)
-            self.assertEqual(resolved_v4, v4.resolve())
-            self.assertEqual(sha_v4, v4_sha)
-
-            # Pinned fast-v7 takes priority over legacy v4 only when SHA matches.
-            v7 = root / ui_provider.FAST_COLLECTOR_RELATIVE
-            v7.parent.mkdir(parents=True, exist_ok=True)
-            v7_bytes = b'fast-v7-collector'
-            v7.write_bytes(v7_bytes)
-            v7_sha = hashlib.sha256(v7_bytes).hexdigest()
-            with patch.object(ui_provider, 'FAST_COLLECTOR_SHA256', v7_sha):
-                resolved_v7, sha_v7 = ui_provider._resolve_collector_binary(root)
-            self.assertEqual(resolved_v7, v7.resolve())
-            self.assertEqual(sha_v7, v7_sha)
+            resolved, sha = ui_provider._resolve_collector_binary(root)
+            self.assertEqual(resolved, std.resolve())
+            self.assertEqual(sha, hashlib.sha256(payload).hexdigest())
 
     def test_set_verbosity_controls_outfitting_stat_wall_on_publish_ko_and_en(self):
         snap = UIFocusSnapshot(

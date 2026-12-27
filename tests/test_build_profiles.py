@@ -36,6 +36,7 @@ from native.datastore_bridge import KNOWN_DATASTORE_PROFILES_BY_BUILD
 from native.docking_bridge import KNOWN_SHIP_DOCKING_POOLS_BY_BUILD
 from native.localisation_bridge import KNOWN_LOCALISATION_PROFILES_BY_BUILD
 from native.radar_models import RADAR_VISIBLE_OFFSET_BY_BUILD
+from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 from native.scaleform.focus_manager import _DISPLAY_AS3_VTABLES
 from native.scaleform.memory import _CONTAINER_VTABLE_RVA, _MOVIECLIP_BRIDGE_VTABLE_RVA
 from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
@@ -46,7 +47,6 @@ from native.ship_state.constants import (
     _HEAT_MGR_VT_BY_BUILD,
     _INFO_BRIDGE_VT_BY_BUILD,
 )
-from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
 from native.ui_root.views import KNOWN_UI_COMPONENT_POOLS_BY_BUILD
 

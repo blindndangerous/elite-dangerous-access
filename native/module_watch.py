@@ -9,8 +9,8 @@ from functools import partial
 import struct
 import time
 
-from native.focus_manager_domain import VT
-from native.menu_watch_probe import BatchWatchSession, WatchReads, number
+from native.packet_session import BatchWatchSession, WatchReads, number
+from native.scaleform_constants import FOCUS_DOMAIN_VT as VT
 from native.ui_scheduler_registry import BUILD_ID, REGISTRY_LOCKS_REQUEST, _same_unlocked_registry_locks
 from elite_access.native_client import NativeReadError
 
@@ -497,7 +497,7 @@ class ModuleWatchReads(WatchReads):
             return
         super()._recheck_group(kind, keys, read)
 
-    def recheck(self, *, _registered_ui_scheduler=False, _owned_snapshot=False):
+    def recheck(self, *, _registered_ui_scheduler=False):
         # Both sides of the heap recheck use uncached module reads. This is an
         # endpoint consistency check; an unchanged ABA remains unproved.
         self.phase = 'end_recheck'
@@ -507,29 +507,5 @@ class ModuleWatchReads(WatchReads):
         for key in self._abc_namespace_minimum:
             self._check_namespace_count_scope(key)
         self._recheck_group('module', tuple(self.modules), module_read)
-        if _owned_snapshot:
-            from native.current_ui_snapshot import OwnedReadSnapshot
-
-            def read(key, expected):
-                minimum = self._abc_namespace_minimum.get(key)
-                if minimum is not None:
-                    self._recheck_abc_namespace_count(key, expected, minimum)
-                    return
-
-                def checked():
-                    if self.session.read(*key) != expected:
-                        raise ValueError(f'ui_snapshot_owned_bytes_changed:{key[0]:#x}:{key[1]}')
-
-                self.call('read', list(key), checked)
-
-            snapshot = OwnedReadSnapshot.from_reads(self.saved)
-            if not self._abc_namespace_minimum.keys() <= {key for key, _ in snapshot.blocks}:
-                raise ValueError('abc_namespace_count_snapshot_missing')
-            self.snapshot_read_counts = {'original': len(self.saved), 'compacted': len(snapshot.blocks)}
-            self.phase = 'snapshot_end_recheck'
-            snapshot.recheck(read, lambda keys, compare: self._recheck_group('read', keys, compare))
-            self.phase = 'end_recheck'
-            self._recheck_group('object', tuple(self.objects), self.object_fields)
-        else:
-            super().recheck()
+        super().recheck()
         self._recheck_group('module', tuple(self.modules), module_read)

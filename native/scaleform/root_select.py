@@ -5,9 +5,10 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import BUILD_ID, VT, number
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform_constants import BUILD_ID, VT
+from native.packet_session import number
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.module_watch import ModuleWatchReads
 from native.scaleform.focus_manager import _read_focus_via_focus_manager
 from native.scaleform.focus_walk import _walk_focus_tree
@@ -34,7 +35,7 @@ from native.scaleform.resources import (
     _read_resource_chain_fast,
     _validate_cached_resource_holders,
 )
-from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
 from native.ui_scheduler_discovery import read_ui_scheduler_components
 from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 

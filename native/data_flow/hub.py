@@ -7,7 +7,7 @@ from typing import Any
 
 from elite_access.native_client import NativeReadError
 from native.datastore_bridge import DataStoreBridge
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.status_bridge import LiveStatusSnapshot, NativeStatusBridge
 
 from .datastore_views import (

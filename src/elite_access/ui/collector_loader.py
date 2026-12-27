@@ -3,18 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import json
 from pathlib import Path
 
 
 STANDARD_COLLECTOR_RELATIVE = Path('native/build/elite-native-collector.exe')
-COLLECTOR_RELATIVE = Path('native/build-read-format-v4/elite-native-collector.exe')
-FAST_COLLECTOR_RELATIVE = Path('native/build-fast-v7/elite-native-collector.exe')
-FAST_COLLECTOR_SHA256 = 'fcb6db2bb6567c751d6f875863758d46c9daa250d3f34ab83545dedad8b57042'
-_FAST_COLLECTOR_FALLBACKS: tuple[tuple[Path, str], ...] = (
-    (Path('native/build-fast-v6/elite-native-collector.exe'),
-     'cf581b03e73d7e00df2cbc9898577dddfe0b407ccd647902a4fa1542a687614d'),
-)
 _SCALEFORM_HANDLER = None
 _DOCKING_BRIDGE = None
 _COLLISION_BRIDGE = None
@@ -114,23 +106,11 @@ def _accepts_kwarg(cls, name: str) -> bool:
 
 
 def _default_collector_path(project: Path) -> Path:
-    return (Path(project).resolve() / COLLECTOR_RELATIVE).resolve(strict=True)
+    return (Path(project).resolve() / STANDARD_COLLECTOR_RELATIVE).resolve(strict=True)
 
 
 def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _load_expected_collector_sha(project: Path) -> str | None:
-    cfg = Path(project).resolve() / 'config' / 'current-menu-observation-pins.json'
-    if not cfg.is_file():
-        return None
-    try:
-        data = json.loads(cfg.read_text(encoding='utf-8'))
-        sha = data.get('collector_sha256')
-        return sha if isinstance(sha, str) and len(sha) == 64 else None
-    except (OSError, ValueError):
-        return None
 
 
 def _resolve_contained_collector(candidate: Path, native_root: Path) -> Path:
@@ -141,46 +121,13 @@ def _resolve_contained_collector(candidate: Path, native_root: Path) -> Path:
 
 
 def _resolve_collector_binary(project: Path) -> tuple[Path, str]:
-    """Locate the read-only native collector binary under ``native/``.
-
-    Prefers the standard ``./native/build.ps1`` output
-    (``native/build/elite-native-collector.exe``) so local development runs the
-    same collector binary contract as portable releases, then falls back to
-    pinned legacy build directories (``build-fast-v7``, ``build-fast-v6``, and
-    ``build-read-format-v4``).
-    """
+    """Locate the read-only native collector binary at ``native/build/elite-native-collector.exe``."""
     project_root = Path(project).resolve()
     native_root = (project_root / 'native').resolve()
-
     standard = project_root / STANDARD_COLLECTOR_RELATIVE
     if standard.is_file():
         resolved = _resolve_contained_collector(standard, native_root)
         return resolved, _file_sha256(resolved)
-
-    fast = project_root / FAST_COLLECTOR_RELATIVE
-    if fast.is_file():
-        resolved = _resolve_contained_collector(fast, native_root)
-        cand_sha = _file_sha256(resolved)
-        if cand_sha == FAST_COLLECTOR_SHA256:
-            return resolved, cand_sha
-
-    for rel_path, pinned_sha in _FAST_COLLECTOR_FALLBACKS:
-        candidate = project_root / rel_path
-        if candidate.is_file():
-            resolved = _resolve_contained_collector(candidate, native_root)
-            cand_sha = _file_sha256(resolved)
-            if cand_sha == pinned_sha:
-                return resolved, cand_sha
-
-    legacy = project_root / COLLECTOR_RELATIVE
-    if legacy.is_file():
-        resolved = _resolve_contained_collector(legacy, native_root)
-        actual_sha = _file_sha256(resolved)
-        expected_sha = _load_expected_collector_sha(project_root)
-        if expected_sha is not None and actual_sha != expected_sha:
-            raise RuntimeError('ui_provider_collector_sha256_mismatch')
-        return resolved, actual_sha
-
     raise FileNotFoundError(
         f'Native collector binary not found at {standard}; build it with ./native/build.ps1 -Test'
     )

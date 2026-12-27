@@ -29,7 +29,6 @@ from ..launcher_settings import LauncherSettings
 from ..mining_monitor import MiningMonitor
 from ..obstacle_avoidance import FlightTrajectoryRecorder, ObstacleAvoidanceAdvisor
 from ..planetary_monitor import PlanetaryFlightMonitor
-from ..product_menu_acquisition import create_menu_acquisition
 from ..product_provider import ProviderStopProof, UnavailableMenuProvider
 from ..ship_computer_monitor import ShipComputerMonitor
 from ..spatial_beacon import audio_volume_percent_to_gain, set_synthizer_master_gain
@@ -96,7 +95,6 @@ class ProductWorker(
     })
 
     def __init__(self, config: dict, *, provider_factory=None,
-                 acquisition_factory=create_menu_acquisition,
                  input_observer_factory=WindowsInputObserver,
                  on_state_change=None):
         if config.get('mode') != 'product' or config.get('observe_existing'):
@@ -142,11 +140,7 @@ class ProductWorker(
         self.provider_factory = provider_factory
         self.input_observer_factory = input_observer_factory
         self.input_observer = None
-        self.acquisition_factory = acquisition_factory
-        self.acquisition = None
         self.acquisition_owner_token = None
-        self.acquisition_run_id = None
-        self.acquisition_revision = 0
         self.provider = self.context = self.engine = self.controller = None
         self.owned_handle = self.store = self.transport = self.hotkeys = None
         self.speech = None

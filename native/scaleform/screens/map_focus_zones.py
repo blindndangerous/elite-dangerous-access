@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.container_nav import analyze_container_escape, read_list_boundary_info
 from native.scaleform.dom import _find_ancestor, _safe_from_display
 from native.scaleform.labels import _short_class_name

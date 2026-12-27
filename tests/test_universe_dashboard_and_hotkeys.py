@@ -12,7 +12,7 @@ from elite_access.accessibility import AccessibilityEngine
 from elite_access.dashboard import ShipDashboard
 from elite_access.dashboard_input import FLIGHT_HOTKEY_MAP, DashboardKeyGate
 from elite_access.i18n import use_language
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.protocol import Observation
 from elite_access.runtime.hotkeys import HotkeysMixin

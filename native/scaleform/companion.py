@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from elite_access.native_client import NativeReadError
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.dom import (
     _find_ancestor,
     _read_ref_or_child_node,

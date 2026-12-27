@@ -1,0 +1,43 @@
+name: Sync Public Issues
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview sync actions without creating, closing, or reopening internal issues'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sync-public-issues
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync public repository issues into internal tracker
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLIC_READ_TOKEN: ${{ secrets.PUBLIC_READ_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          args=(
+            --public-repo sheldon-im/elite-dangerous-access
+            --internal-repo "${GITHUB_REPOSITORY}"
+            --mirror-label public-mirror
+          )
+          if [ "${DRY_RUN}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/sync_public_issues.py "${args[@]}"

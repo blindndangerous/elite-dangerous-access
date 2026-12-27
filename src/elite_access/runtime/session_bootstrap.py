@@ -259,9 +259,6 @@ class SessionBootstrapMixin:
         self._build_support_announced = False
         if self.provider_factory is not None:
             self.provider = self.provider_factory()
-        elif os.environ.get('ELITE_ACCESS_LEGACY_MENU_PROVIDER') == '1':
-            from ..current_menu_provider import CurrentMenuProvider
-            self.provider = CurrentMenuProvider(self.project, host_check=self.acquisition_host_check)
         else:
             self.provider = UIProvider(self.project, host_check=self.acquisition_host_check)
         if callable(getattr(self.provider, 'set_verbosity', None)):
@@ -468,17 +465,8 @@ class SessionBootstrapMixin:
         self.state['post_jump_avoidance'] = self.post_jump_avoidance.status()
         self.provider.start(self.context, owned_handle=self.owned_handle, stop=self.stop)
         self.state['menus'] = self.provider.status()
-        self.acquisition_revision = 0
-        if self._is_managed_ui_provider(self.provider):
-            self.acquisition = self.acquisition_run_id = None
-            self.state['menu_acquisition'] = {'owner': type(self.provider).__name__,
-                                               'separate_diagnostic_worker': False}
-        else:
-            self.acquisition = self.acquisition_factory(self.project)
-            self.acquisition.start(self.context, owned_handle=self.owned_handle,
-                                   host_check=self.acquisition_host_check, stop=self.stop)
-            self.state['menu_acquisition'] = self.acquisition.status()
-            self.acquisition_run_id = self.state['menu_acquisition']['run_id']
+        self.state['menu_acquisition'] = {'owner': type(self.provider).__name__,
+                                           'separate_diagnostic_worker': False}
         self.state['menu_semantics'] = 'unknown'
         if self.stop.is_set():
             self.pause()

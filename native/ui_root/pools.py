@@ -6,7 +6,7 @@ from typing import Any
 
 from elite_access.native_client import NativeReadError
 from native.datastore_bridge import _is_plausible_user_ptr, _packet_invalidated, _read_chunked
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from .views import CobraComponentPoolSpec, KNOWN_UI_COMPONENT_POOLS_BY_BUILD
 
 

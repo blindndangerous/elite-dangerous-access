@@ -26,7 +26,7 @@ def _git(root: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
-def _init_repo(root: Path, *, with_research: bool = False) -> str:
+def _init_repo(root: Path, *, with_private_re: bool = False) -> str:
     _git(root, 'init', '-b', 'main')
     _git(root, 'config', 'user.email', 'test@example.com')
     _git(root, 'config', 'user.name', 'Test User')
@@ -34,8 +34,8 @@ def _init_repo(root: Path, *, with_research: bool = False) -> str:
     (root / 'native').mkdir(parents=True)
     (root / 'README.md').write_text('# EN\n', encoding='utf-8')
     (root / 'README-kr.md').write_text('# KO\n', encoding='utf-8')
-    if with_research:
-        (root / 'research.py').write_text('# internal marker\n', encoding='utf-8')
+    if with_private_re:
+        (root / 'native' / 're_native_recipes.py').write_text('# internal marker\n', encoding='utf-8')
     _git(root, 'add', '.')
     _git(root, 'commit', '-m', 'init')
     return _git(root, 'rev-parse', 'HEAD')
@@ -213,15 +213,21 @@ class PRHygieneTests(unittest.TestCase):
     def test_forbidden_patterns_and_public_private_re_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            base = _init_repo(root, with_research=False)
+            base = _init_repo(root, with_private_re=False)
             (root / 'src' / 'pkg' / 'bad.py').write_text(
                 'import pytesseract\n'
                 'from native import re_radar_recipes\n'
                 'p = r"C:\\Users\\alice\\notes.txt"\n'
+                'c = Path.home() / ".codex" / "plugins"\n'
                 'ok = r"C:\\Users\\<user>\\notes.txt"\n',
                 encoding='utf-8',
             )
-            (root / 'native' / 'bad.cpp').write_text('WriteProcessMemory(0, 0, 0, 0, 0);\n', encoding='utf-8')
+            (root / 'native' / 'bad.cpp').write_text(
+                'WriteProcessMemory(0, 0, 0, 0, 0);\n'
+                'DebugActiveProcess(123);\n'
+                'SetThreadContext(0, 0);\n',
+                encoding='utf-8',
+            )
             _git(root, 'add', '.')
             _git(root, 'commit', '-m', 'bad')
             head = _git(root, 'rev-parse', 'HEAD')
@@ -231,7 +237,9 @@ class PRHygieneTests(unittest.TestCase):
             self.assertIn('[no-ocr-violation]', joined)
             self.assertIn('[public-export-safety]', joined)
             self.assertIn('[personal-path]', joined)
+            self.assertIn('personal .codex path reference', joined)
             self.assertIn('[read-only-violation]', joined)
+            self.assertIn('forbidden debugger/context API', joined)
             self.assertNotIn('<user>', joined)
             self.assertEqual(check_pr_hygiene.main(['--repo-root', str(root), '--base', base, '--head', head]), 1)
 

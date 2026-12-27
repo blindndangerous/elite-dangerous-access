@@ -10,7 +10,6 @@ import sys
 import time
 
 from . import i18n
-from .cli import wait_receipt as _cli_wait_receipt
 from .keyboard_preset import apply_keyboard_preset, keyboard_preset_status, restore_keyboard_preset
 from .runtime import ProductWorker
 from .runtime_manager import read_json, read_state, send_command, start
@@ -50,8 +49,6 @@ def wait_receipt(
     allow_clean_close: bool = False,
 ) -> dict:
     """Wait for a queued product command receipt, returning promptly on clean broker close for stop."""
-    if not allow_clean_close:
-        return _cli_wait_receipt(project, result, timeout=timeout)
     command_id, session_id = result.get('queued'), result.get('session_id')
     if not command_id:
         return result
@@ -75,29 +72,30 @@ def wait_receipt(
                     'Command receipt does not match the request.',
                 ))
             return {**result, 'acknowledgement': 'processed', 'receipt': receipt}
-        closed_state = _clean_broker_close_state(project, str(session_id))
-        if closed_state is not None:
-            # Prefer a real receipt if it landed just before state.json was observed.
-            try:
-                receipt = read_json(receipt_path)
-            except FileNotFoundError:
-                receipt = None
-            if receipt is not None:
-                if receipt.get('id') != command_id or type(receipt.get('success')) is not bool:
-                    raise ValueError(i18n.pick(
-                        '명령 영수증이 요청과 일치하지 않습니다.',
-                        'Command receipt does not match the request.',
-                    ))
-                return {**result, 'acknowledgement': 'processed', 'receipt': receipt}
-            return {
-                **result,
-                'acknowledgement': 'broker_closed_cleanly',
-                'phase': 'closed',
-                'cleanup_state': 'complete',
-                'cleanup_pending': False,
-                'receipt': {
-                    'id': command_id,
-                    'processed_at': closed_state.get('updated_at'),
+        if allow_clean_close:
+            closed_state = _clean_broker_close_state(project, str(session_id))
+            if closed_state is not None:
+                # Prefer a real receipt if it landed just before state.json was observed.
+                try:
+                    receipt = read_json(receipt_path)
+                except FileNotFoundError:
+                    receipt = None
+                if receipt is not None:
+                    if receipt.get('id') != command_id or type(receipt.get('success')) is not bool:
+                        raise ValueError(i18n.pick(
+                            '명령 영수증이 요청과 일치하지 않습니다.',
+                            'Command receipt does not match the request.',
+                        ))
+                    return {**result, 'acknowledgement': 'processed', 'receipt': receipt}
+                return {
+                    **result,
+                    'acknowledgement': 'broker_closed_cleanly',
+                    'phase': 'closed',
+                    'cleanup_state': 'complete',
+                    'cleanup_pending': False,
+                    'receipt': {
+                        'id': command_id,
+                        'processed_at': closed_state.get('updated_at'),
                     'success': True,
                     'stop_requested': True,
                     'cleanup_complete': True,

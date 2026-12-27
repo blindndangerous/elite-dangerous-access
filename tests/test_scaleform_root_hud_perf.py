@@ -12,13 +12,14 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from native.current_menu_probe import BUILD_ID, Limits
+from native.scaleform_constants import BUILD_ID
+from native.packet_session import Limits
 from native.module_watch import ModuleWatchReads
 from native.scaleform.hud._fast_root import capture_hud_fast_entry, validate_hud_roots_fast
 from native.scaleform.models import UISessionCache
 from native.scaleform.resources import _read_resource_chain_fast
-from native.test_registered_ui import RegisteredOptionsMemory
-from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+from native.test_fixtures_scaleform import RegisteredOptionsMemory
+from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
 from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
 
@@ -400,7 +401,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
                     return {'as3': addr + 0x100, 'traits': 0x777, 'display': addr, 'owner_slot': slot, 'own_visible': False}
 
                 with patch(f'{mod_path}.read_ui_scheduler_components', side_effect=lambda *_a, **_k: mem.registry_dict()), \
-                     patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display), \
+                     patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
                      patch(f'{mod_path}._cached_class_name', return_value=cls_name), \
                      patch(f'{mod_path}._read_field_fast', return_value=False), \
                      patch(f'{mod_path}._read_reference_fast', return_value=None):
@@ -461,7 +462,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
 
                 with patch(f'{mod_path}.read_ui_scheduler_components', side_effect=lambda *_a, **_k: mem.registry_dict()), \
                      patch(f'{mod_path}._read_resource_chain_fast', side_effect=_fake_chain), \
-                     patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display2), \
+                     patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display2), \
                      patch(f'{mod_path}._cached_class_name', side_effect=_cls_map), \
                      patch(f'{mod_path}._read_field_fast', return_value=False), \
                      patch(f'{mod_path}._read_reference_fast', return_value=None):
@@ -808,7 +809,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         with patch('native.scaleform.hud.compass.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem.registry_dict()), \
              patch('native.scaleform.hud.compass._read_resource_chain_fast', side_effect=_fake_chain), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _fake_from_display), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
              patch('native.scaleform.hud.compass._cached_class_name', side_effect=_fake_cls), \
              patch('native.scaleform.hud.compass._read_field_fast', side_effect=_fake_field), \
              patch('native.scaleform.hud.compass._read_reference_fast', side_effect=_fake_ref), \
@@ -861,7 +862,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         with patch('native.scaleform.hud.survival.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem_sv.registry_dict()), \
              patch('native.scaleform.hud.survival._read_resource_chain_fast', side_effect=_sv_chain), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _from_disp), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
              patch('native.scaleform.hud.survival._cached_class_name', side_effect=_sv_cls), \
              patch('native.scaleform.hud.survival._read_field_fast', return_value=False), \
              patch('native.scaleform.hud.survival._read_reference_fast', return_value=None):
@@ -900,7 +901,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         with patch('native.scaleform.hud.combat.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem_cb.registry_dict()), \
              patch('native.scaleform.hud.combat._read_resource_chain_fast', side_effect=_cb_chain), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _from_disp), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
              patch('native.scaleform.hud.combat._cached_class_name', side_effect=_cb_cls), \
              patch('native.scaleform.hud.combat._read_field_fast', return_value=False), \
              patch('native.scaleform.hud.combat._read_reference_fast', return_value=None):
@@ -965,7 +966,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         with patch('native.scaleform.hud.ship_computer.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem.registry_dict()), \
              patch('native.scaleform.hud.ship_computer._read_resource_chain_fast', side_effect=_sc_chain), \
-             patch('native.menu_discovery.DiscoveryPacket.from_display', _from_disp), \
+             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
              patch('native.scaleform.hud.ship_computer._cached_class_name', side_effect=_sc_cls), \
              patch('native.scaleform.hud.ship_computer._read_field_fast', return_value=False), \
              patch('native.scaleform.hud.ship_computer._read_reference_fast', side_effect=_sc_ref), \

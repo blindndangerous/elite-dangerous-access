@@ -56,8 +56,17 @@ class PortableReleasePipelineTests(unittest.TestCase):
         self.assertIn('THIRD-PARTY-NOTICES-kr.md', ps1)
         for excluded_tk in ('tcl86t.dll', 'tk86t.dll', '_tkinter.pyd'):
             self.assertIn(f"'{excluded_tk}'", ps1)
-        for excluded_nvda in ('*.dll', '*.gz', '*.zip'):
-            self.assertIn(f"'{excluded_nvda}'", ps1)
+        for forbidden_legacy in (
+            'src/elite_access/ui_events.py',
+            'src/elite_access/nvda.py',
+            'src/elite_access/speech_output.py',
+            'vendor/nvda-controller',
+            'native/research-contracts',
+            '"config"',
+        ):
+            self.assertIn(forbidden_legacy, ps1)
+        self.assertNotIn("vendor\\nvda-controller", ps1)
+        self.assertNotIn("Join-Path $repoRoot 'config'", ps1)
         self.assertIn('SHA256SUMS.txt', ps1)
         self.assertIn('RELEASE-MANIFEST.json', ps1)
         self.assertIn('content_sha256', ps1)
@@ -111,7 +120,7 @@ class PortableReleasePipelineTests(unittest.TestCase):
             'libffi',
             'SQLite',
             'ElevenLabs',
-            'vendor/nvda-controller',
+            'Prism',
             'https://github.com/sheldon-im/elite-dangerous-access',
         )
         user_path_re = re.compile(r'[A-Za-z]:\\Users\\(?!<user>|<name>|example|test)', re.IGNORECASE)
@@ -125,15 +134,8 @@ class PortableReleasePipelineTests(unittest.TestCase):
                     self.assertIn(token, text, f'{notice_name} missing required disclosure {token}')
                 self.assertIsNone(user_path_re.search(text), f'{notice_name} contains a hardcoded user path')
 
-    def test_nvda_notice_matches_unbundled_default_distribution(self):
-        notice = (REPO_ROOT / 'vendor' / 'nvda-controller' / 'NOTICE.md').read_text(encoding='utf-8')
-        self.assertNotIn('are provided alongside this library in nvda-2026.3-source.tar.gz', notice)
-        self.assertIn('prismatoid', notice.lower())
-        self.assertIn('neither `nvdacontrollerclient.dll` nor `nvda-2026.3-source.tar.gz` is bundled', notice.lower())
-        self.assertIn('https://download.nvaccess.org/releases/2026.3/nvda_2026.3_controllerClient.zip', notice)
-        self.assertIn('https://codeload.github.com/nvaccess/nvda/tar.gz/refs/tags/release-2026.3', notice)
-        self.assertIn('7ef3aaa056c8b3b37db9f8cd82da94ad6254f1726184f5fc17d8c90510f54908', notice)
-        self.assertIn('3522aa927c7824c7d11aac297524bedf9ad219cd2b493aa0f4fdbfa43888da1f', notice)
+    def test_legacy_nvda_vendor_directory_removed(self):
+        self.assertFalse((REPO_ROOT / 'vendor' / 'nvda-controller').exists())
 
     def test_pr_hygiene_tracks_third_party_notices_pair(self):
         hygiene = (REPO_ROOT / 'scripts' / 'check_pr_hygiene.py').read_text(encoding='utf-8')

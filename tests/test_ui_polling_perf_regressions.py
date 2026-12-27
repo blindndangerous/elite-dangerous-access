@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from elite_access.i18n import use_language
 from elite_access.input_observation import InputEpochGate
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import (
     UIProvider,
@@ -763,7 +763,6 @@ class RequestAndMonitorPollingTests(unittest.TestCase):
                 ls.last_data_flow_poll = clock.now_s
                 h._poll_native_status_and_requests(r, ls, False)
                 self.assertEqual(r.status_calls, calls)
-
     def test_request_polling_relaxes_docked_landed_ship_state_and_post_stamps(self) -> None:
         clock = _FakeClock(200.0)
         in_ship = 1 << 24

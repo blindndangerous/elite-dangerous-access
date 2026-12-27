@@ -686,34 +686,11 @@ class SpeechDeliveryMixin:
             and not provider_complete and self.cleanup_proof.detail == 'worker_still_running'
             and self.provider.status().get('worker_alive') is True
             and self.provider.status().get('reason') == 'stop_requested')
-        acquisition_pending = False
-        if self.acquisition is not None:
-            try:
-                acquisition_proof = self.acquisition.stop()
-                if (not isinstance(acquisition_proof, ProviderStopProof)
-                        or acquisition_proof.instrumentation_used is not False
-                        or acquisition_proof.restoration_verified is not False):
-                    acquisition_proof = ProviderStopProof(detail='invalid_acquisition_stop_proof')
-                self.state['menu_acquisition'] = self.acquisition.status()
-                status = self.state['menu_acquisition']
-                acquisition_pending = (not acquisition_proof.complete
-                    and acquisition_proof.detail == 'worker_still_running'
-                    and status.get('worker_alive') is True
-                    and status.get('reason') in {'stop_requested', 'host_cancelled'}
-                    and status.get('cleanup', {}).get('detail') == 'worker_still_running')
-            except Exception as error:
-                acquisition_proof = ProviderStopProof(detail=type(error).__name__)
         self.state['menu_acquisition_cleanup'] = asdict(acquisition_proof)
-        if not acquisition_proof.complete:
-            self.cleanup_proof = ProviderStopProof(
-                instrumentation_used=self.cleanup_proof.instrumentation_used,
-                pending_jobs=max(1, self.cleanup_proof.pending_jobs + acquisition_proof.pending_jobs),
-                detail='menu_acquisition_cleanup_unverified')
         complete = (self.cleanup_proof.complete and not self.state.get('hotkey_cleanup_error')
                     and output_complete and observer_complete)
-        pending_only = ((acquisition_pending or provider_pending or observer_pending)
+        pending_only = ((provider_pending or observer_pending)
                         and (provider_complete or provider_pending)
-                        and (acquisition_proof.complete or acquisition_pending)
                         and not self.state.get('hotkey_cleanup_error') and output_complete
                         and (observer_complete or observer_pending))
         self.state.update(instrumentation_restored=self.cleanup_proof.complete, output_requests_stopped=True,
@@ -760,7 +737,7 @@ class SpeechDeliveryMixin:
                 self.transport = None
         if complete:
             self.provider = self.context = None
-            self.acquisition = self.acquisition_owner_token = self.acquisition_run_id = None
+            self.acquisition_owner_token = None
             if self.state.get('last_error') == 'product_cleanup_unverified':
                 self.state['recovered_cleanup_error'] = self.state['last_error']
                 self.state['last_error'] = None

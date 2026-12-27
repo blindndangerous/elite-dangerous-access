@@ -15,7 +15,7 @@ from elite_access.flight_monitor import format_route_readiness
 from elite_access.i18n import use_language
 from elite_access.input_observation import InputEpochGate
 from elite_access.keyboard_preset import PRESET_FILENAME, apply_keyboard_preset
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.protocol import SpeechLease, SpeechMessage
 from elite_access.runtime.enhanced_beacon_sync import EnhancedBeaconSyncMixin
@@ -29,11 +29,7 @@ from native.as3_catalog import BUILD_ID
 from native.data_flow.hub import DataFlowHub
 from native.scaleform.models import UIFocusSnapshot
 from native.scaleform.resources import _read_registered_resources_fast
-from native.ui_button_ownership import (
-    BUTTON_GROUP_VTABLE_RVA,
-    COMPONENT_VTABLE_RVAS,
-    MANAGER_VTABLE_RVA,
-)
+from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA, COMPONENT_VTABLE_RVAS, MANAGER_VTABLE_RVA
 
 CONTEXT = ProductContext(
     pid=4242,

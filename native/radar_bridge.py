@@ -38,8 +38,8 @@ import time
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import number
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import number
+from native.packet_session import PacketAnchorChanged
 from native.radar_fusion import (
     blip_sort_distance,
     classify_blip_affiliation,

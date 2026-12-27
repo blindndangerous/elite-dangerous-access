@@ -4,8 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from native.module_watch import ModuleWatchReads, ModuleWatchSession
-from native.current_menu_probe import Limits
-from native.menu_watch_probe import SavedReads
+from native.packet_session import Limits
 from native.ui_scheduler_registry import BUILD_ID, IMAGE_SIZE, REGISTRY_LOCKS_REQUEST
 from elite_access.native_client import NativeReadError
 
@@ -282,70 +281,6 @@ class ModuleWatchTests(unittest.TestCase):
         _validate_module_request(large_session, 0, 65536)
         with self.assertRaises(ValueError):
             _validate_module_request(large_session, 0, 65537)
-
-
-class ModuleReplayTests(unittest.TestCase):
-    def records(self):
-        from native.test_menu_watch_probe import SavedArtifactTests, BUILD_ID
-        game, rows = SavedArtifactTests().packet_records()
-        rows[0]['payload'].update(module_base='0x140000000', module_size=8192,
-                                 identity_scope='disk_file_and_remote_pe_headers')
-        common = {key: rows[2]['payload'][key] for key in
-                  ('pid', 'creation_filetime', 'build_id', 'packet_id', 'pending', 'validated',
-                   'mapping_validation', 'atomic_snapshot')}
-        module = {'schema': 1, 'source': 'native', 'kind': 'native_pending_module_sample',
-            'payload': {**common, 'command_id': 3, 'module_base': '0x140000000', 'module_size': 8192,
-                'address': '0x140000100', 'rva': '0x100', 'size': 4, 'bytes_hex': '01020304',
-                'double_read_equal': True, 'owner_anchor_checked': False,
-                'main_image_mapping_verified': True, 'product_eligible': False,
-                'aba_excluded': False, 'object_lifetime': 'unproven', 'runtime_semantics': None}}
-        rows[3] = module
-        rows.insert(1, {'schema': 1, 'source': 'native', 'kind': 'native_server_ready',
-                        'payload': {'module_packet_reads': True}})
-        return game, rows, BUILD_ID
-
-    def test_validated_module_and_heap_are_replayed_separately(self):
-        game, rows, build = self.records()
-        saved = SavedReads(rows, game, build)
-        self.assertEqual(saved.module_read(0x100, 4), b'\x01\x02\x03\x04')
-        self.assertEqual(saved.module_read(0x101, 2), b'\x02\x03')
-        self.assertEqual(saved.get(0x100, 4), b'\x01\x02\x03\x04')
-        with self.assertRaises(ValueError):
-            saved.module_read(0x200, 4)
-
-    def test_wrong_image_anchor_capability_scope_and_bytes_are_rejected(self):
-        mutations = [('module_base', '0x150000000'), ('module_size', 8193), ('rva', '0x101'),
-            ('address', '0x140000200'), ('size', 3), ('double_read_equal', False),
-            ('main_image_mapping_verified', False), ('owner_anchor_checked', True),
-            ('product_eligible', True), ('aba_excluded', True), ('object_lifetime', 'proven'),
-            ('owner_address', '0x200'), ('expected_owner', '0x140000000'), ('packet_id', 5)]
-        for key, value in mutations:
-            with self.subTest(key=key):
-                game, rows, build = self.records()
-                rows[4]['payload'][key] = value
-                with self.assertRaises(ValueError):
-                    SavedReads(rows, game, build)
-        for mutation in ('greeting', 'identity', 'unfinished', 'failed_end'):
-            with self.subTest(mutation=mutation):
-                game, rows, build = self.records()
-                if mutation == 'greeting':
-                    rows[1]['payload']['module_packet_reads'] = False
-                elif mutation == 'identity':
-                    rows[0]['payload'].pop('identity_scope')
-                elif mutation == 'unfinished':
-                    rows.pop()
-                else:
-                    rows[-1]['payload']['validated'] = False
-                with self.assertRaises(ValueError):
-                    SavedReads(rows, game, build)
-
-    def test_heap_sample_does_not_impersonate_module_source(self):
-        game, rows, build = self.records()
-        rows[3]['payload'].update(address='0x140000200', expected_owner='0x140000000')
-        saved = SavedReads(rows, game, build)
-        self.assertEqual(saved.get(0x140000200, 4), b'\x01\x02\x03\x04')
-        with self.assertRaisesRegex(ValueError, 'source_required_bytes_missing'):
-            saved.module_read(0x200, 4)
 
 
 if __name__ == '__main__':

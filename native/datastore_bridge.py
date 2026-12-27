@@ -32,7 +32,7 @@ import time
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 
 _USER_ADDR_MIN = 0x10000
 _USER_ADDR_MAX = 1 << 47

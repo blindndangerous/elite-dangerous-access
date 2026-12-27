@@ -152,13 +152,12 @@ class AccessCliTests(unittest.TestCase):
         self.assertEqual(command['generation'], 2)
         self.assertEqual(command['mode'], 'product')
 
-    def test_research_start_and_recovery_cannot_take_product_owner(self):
+    def test_research_start_and_recovery_are_absent_and_cannot_take_product_owner(self):
         with patch.object(common, 'read_state', return_value=self.state), \
              patch.object(common.subprocess, 'Popen') as spawn:
-            with self.assertRaises(RuntimeError):
-                common.start(self.project)
-            with self.assertRaisesRegex(RuntimeError, '제품 보유 관리자'):
-                common.recover(self.project)
+            with self.assertRaises(ValueError):
+                common.start(self.project, mode='research')
+            self.assertFalse(hasattr(common, 'recover'))
         spawn.assert_not_called()
         self.assertFalse((self.session / 'stop.json').exists())
 
@@ -169,10 +168,11 @@ class AccessCliTests(unittest.TestCase):
 
     def test_private_worker_dispatches_product_without_entering_research_setup(self):
         config = {'mode': 'product', 'project': str(self.project), 'session_id': 'fixture'}
-        with patch('elite_access.runtime.run_product_worker') as worker, patch.object(common, 'Desktop') as desktop:
+        with patch('elite_access.runtime.run_product_worker') as worker:
             common.run_worker(config)
         worker.assert_called_once_with(config)
-        desktop.assert_not_called()
+        with self.assertRaises(ValueError):
+            common.run_worker({**config, 'mode': 'research'})
 
     def test_english_status_spoken_status_and_cli_help_parity(self):
         with i18n.use_language('en'):

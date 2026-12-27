@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from elite_access.i18n import use_language
-from native.current_menu_probe import BUILD_ID
+from native.scaleform_constants import BUILD_ID
 from native.scaleform.focus_extract import _extract_focused_node_hit
 from native.scaleform.focus_format import format_ui_focus
 from native.scaleform.focus_manager import _read_focus_via_focus_manager

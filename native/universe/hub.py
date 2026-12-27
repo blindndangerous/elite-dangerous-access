@@ -18,7 +18,7 @@ import time
 from typing import Any, Collection
 
 from elite_access.native_client import NativeReadError
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 
 from .constants import (
     KNOWN_UNIVERSE_RECIPES_BY_BUILD,

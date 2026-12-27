@@ -14,7 +14,7 @@ from .. import i18n, runtime_common as common
 from ..environment import read_bindings
 from ..i18n import pick
 from ..launcher_settings import LauncherSettings, VALID_AUDIO_VOLUMES, VALID_VERBOSITIES
-from ..menu_acquisition import AcquisitionEvent, HostContextProof
+from ..product_provider import HostContextProof, ProviderStopProof
 from ..process_control import _RunningOwnerResult, same_identity
 from ..product_provider import ProductContext
 from ..protocol import ProtocolError, SOURCES, _text, parse_timestamp, utc_now
@@ -189,27 +189,6 @@ class LifecycleMixin:
         if self.stop.is_set():
             return OWNER_STOPPING
         return OWNER_EXITED if exited else True
-
-    def poll_acquisition(self):
-        if self.acquisition is None:
-            return
-        for event in self.acquisition.poll():
-            if (not isinstance(event, AcquisitionEvent) or event.context != self.context
-                    or event.run_id != self.acquisition_run_id
-                    or type(event.observation_revision) is not int
-                    or event.observation_revision <= self.acquisition_revision
-                    or event.channel != 'menu_acquisition_diagnostic'
-                    or event.product_eligible is not False or event.lifetime_generation is not None
-                    or event.kind not in {'captured', 'unsupported', 'invalidated', 'gap', 'stopped'}):
-                raise RuntimeError('menu_acquisition_event_context_or_order_invalid')
-            self.acquisition_revision = event.observation_revision
-            if self.stop.is_set():
-                break
-            # Diagnostic events cannot enroll a producer or refill current focus.
-            if event.kind != 'captured':
-                self.engine.invalidate_menu_observation_gap(event.reason or 'acquisition_' + event.kind)
-            self.record('system', 'menu_acquisition_diagnostic', event.to_dict(), observed_at=event.received_at)
-        self.state['menu_acquisition'] = self.acquisition.status()
 
     def _material_state_key(self) -> tuple:
         s = self.state
@@ -556,13 +535,7 @@ class LifecycleMixin:
 
     @staticmethod
     def _is_managed_ui_provider(provider) -> bool:
-        if isinstance(provider, UIProvider):
-            return True
-        if provider is None:
-            return False
-        mod = sys.modules.get('elite_access.current_menu_provider')
-        legacy_cls = getattr(mod, 'CurrentMenuProvider', None) if mod is not None else None
-        return legacy_cls is not None and isinstance(provider, legacy_cls)
+        return isinstance(provider, UIProvider)
 
     def prepare_output(self):
         if self.transport is None:

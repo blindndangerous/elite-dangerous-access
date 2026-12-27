@@ -15,10 +15,10 @@ from elite_access.dashboard import VK_OEM_2
 from elite_access.dashboard_input import DashboardKeyGate, VK_DIVIDE
 from elite_access.i18n import use_language
 from elite_access.input_observation import InputEpochGate
-from elite_access.menu_acquisition import HostContextProof
+from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
-from native.current_menu_probe import BUILD_ID
+from native.scaleform_constants import BUILD_ID
 from native.scaleform.labels import NON_UI_HUD_APPS, ROOT_PRIORITY, _humanize_app_name
 from native.scaleform.models import UIFocusSnapshot, UISessionCache
 from native.scaleform.focus_format import format_ui_focus
@@ -571,9 +571,10 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
     def test_try_select_active_root_fast_invalidates_on_target_mask_swap_with_same_count(self):
         import struct
         from types import SimpleNamespace
-        from native.current_menu_probe import Limits, VT
+        from native.packet_session import Limits
+        from native.scaleform_constants import VT
         from native.scaleform import focus_manager as _fm, root_select as _rs
-        from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+        from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
         from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
         base = 0x140000000
@@ -701,9 +702,10 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
     def test_resolve_ancestors_fast_survives_native_sprite_classname_error(self):
         import struct
         from types import SimpleNamespace
-        from native.current_menu_probe import Limits, VT
+        from native.packet_session import Limits
+        from native.scaleform_constants import VT
         from native.scaleform import focus_manager as _fm, root_select as _rs
-        from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+        from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
         from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
         base = 0x140000000
@@ -1097,11 +1099,12 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
     def test_fast_path_packet_anchor_changed_clears_poisoned_caches_and_recovers(self):
         import struct
         from types import SimpleNamespace
-        from native.current_menu_probe import Limits, VT
+        from native.packet_session import Limits
+        from native.scaleform_constants import VT
         from native.scaleform import focus_manager as _fm, root_select as _rs
-        from native.ui_button_ownership import BUTTON_GROUP_VTABLE_RVA
+        from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
         from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
 
         base = 0x140000000
 

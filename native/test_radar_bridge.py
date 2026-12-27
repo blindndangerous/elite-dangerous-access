@@ -4,7 +4,7 @@ import struct
 import unittest
 
 from elite_access.native_client import NativeReadError
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.radar_bridge import (
     RADAR_INST_READ_SIZE,
     RADAR_VISIBLE_OFFSET,

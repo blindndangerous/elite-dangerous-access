@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from elite_access.i18n import use_language
-from native.current_menu_probe import BUILD_ID
+from native.scaleform_constants import BUILD_ID
 from native.scaleform.labels import (
     CONTROL_FALLBACK_LABELS,
     GUI_FOCUS_TO_ROOT,

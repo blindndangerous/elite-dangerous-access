@@ -24,7 +24,7 @@ from typing import Any
 from elite_access.native_client import NativeReadError
 from native.datastore_bridge import _is_plausible_user_ptr, _read_chunked
 from native.frontier_tokens import clean_frontier_text
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.ship_state.constants import _rethrow_if_packet_dead
 from native.ui_root import CobraComponentPoolSpec, CobraPoolRegistry
 

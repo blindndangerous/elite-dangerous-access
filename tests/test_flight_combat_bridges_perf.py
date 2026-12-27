@@ -6,7 +6,7 @@ import unittest
 
 from elite_access.i18n import use_language
 from native.gunsight_bridge import read_gunsight_snapshot
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.radar_bridge import RadarBridgeCache, read_radar_snapshot
 from native.radar_models import (
     RADAR_INST_READ_SIZE,

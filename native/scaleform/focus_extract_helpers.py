@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from native.menu_discovery import DiscoveryPacket
+from native.scaleform.discovery_packet import DiscoveryPacket
 from native.scaleform._i18n import _pick, _t
 from native.scaleform.dom import _MODULE_CLASS_RE, _find_ancestor
 from native.scaleform.focus_format import _clean_text_token

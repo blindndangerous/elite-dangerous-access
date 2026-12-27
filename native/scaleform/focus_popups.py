@@ -5,9 +5,9 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import BUILD_ID
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform_constants import BUILD_ID
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform._i18n import _pick, _t
 from native.scaleform.dom import (
     _collect_named_texts,

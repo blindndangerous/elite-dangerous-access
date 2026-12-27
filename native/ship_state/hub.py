@@ -18,7 +18,7 @@ from native.docking_bridge import (
     DockingPadSnapshot,
     read_docking_pad_state,
 )
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.radar_bridge import (
     RadarBridgeCache,
     RadarSnapshot,

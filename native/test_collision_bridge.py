@@ -6,7 +6,7 @@ import unittest
 
 from elite_access.native_client import NativeReadError
 from native import collision_bridge as cb
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 
 BUILD_ID = 'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63'
 CW_VT = 0x5337868

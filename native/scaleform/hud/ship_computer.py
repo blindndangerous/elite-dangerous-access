@@ -5,9 +5,10 @@ import math
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import BUILD_ID, Limits, identity_key, number
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform_constants import BUILD_ID
+from native.packet_session import Limits, identity_key, number
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.module_watch import ModuleWatchReads
 from native.scaleform.dom import (
     _clean_hud_text,

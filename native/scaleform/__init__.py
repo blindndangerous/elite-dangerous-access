@@ -1,7 +1,7 @@
 """Read-only Scaleform AS3 UI and HUD inspection package."""
 from __future__ import annotations
 
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.focus import read_active_ui_focus
 from native.scaleform.focus_format import format_ui_focus
 from native.scaleform.hud import (

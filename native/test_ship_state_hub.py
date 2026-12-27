@@ -991,7 +991,7 @@ class TestShipStateHub(unittest.TestCase):
         from native.collision_bridge import _try_resolve_cw_1hop
         from native.docking_bridge import DockingBridgeCache, _try_read_docking_1hop_standalone
         from native.localisation_bridge import NativeLocalisationBridge
-        from native.menu_watch_probe import PacketAnchorChanged
+        from native.packet_session import PacketAnchorChanged
         from native.ui_root import CobraPoolRegistry
 
         sess = _build_full_ship_session()

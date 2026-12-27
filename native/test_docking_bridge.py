@@ -22,7 +22,7 @@ from native.docking_bridge import (
     DockingPadSnapshot,
     read_docking_pad_state,
 )
-from native.menu_watch_probe import BatchWatchSession, PacketAnchorChanged
+from native.packet_session import BatchWatchSession, PacketAnchorChanged
 from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 
 VERIFIED_BUILD = 'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63'

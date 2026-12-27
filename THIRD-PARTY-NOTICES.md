@@ -90,8 +90,6 @@ These audio files are excluded from the repository's `GPL-3.0-or-later` source-c
 
 ---
 
-## 5. Optional Legacy NVDA Controller Client (`vendor/nvda-controller/`)
+## 5. Speech Backend
 
-- **License:** `LGPL-2.1` (Copyright NV Access Limited and contributors)
-- **Bundling status:** Neither `nvdaControllerClient.dll` nor the NVDA source archive is bundled in this repository or in default portable releases. Prism (`prismatoid`) is the active speech backend.
-- Players who manually install an official x64 NVDA controller client DLL for legacy fallback can find official binary and complete corresponding source download URLs, along with SHA-256 verification hashes, in [vendor/nvda-controller/NOTICE.md](vendor/nvda-controller/NOTICE.md) and [vendor/nvda-controller/LICENSE.txt](vendor/nvda-controller/LICENSE.txt).
+Prism (`prismatoid`) is the sole screen-reader speech backend used by this project. No legacy `nvdaControllerClient.dll` or `vendor/nvda-controller/` directory is bundled or required.

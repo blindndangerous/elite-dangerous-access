@@ -11,8 +11,8 @@ import struct
 import time
 from typing import Any
 
-from native.help_menu_probe import VECTOR_OBJECT_VTABLE, VECTOR_STORAGE_VTABLE
-from native.menu_discovery import DiscoveryPacket
+from native.scaleform_constants import VECTOR_OBJECT_VTABLE, VECTOR_STORAGE_VTABLE
+from native.scaleform.discovery_packet import DiscoveryPacket
 from native.scaleform._i18n import _pick, _plural_en, _t, _is_korean
 from native.scaleform.dom import _collect_named_texts
 from native.scaleform.focus_format import _order_and_clean_texts

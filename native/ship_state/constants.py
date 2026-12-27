@@ -8,7 +8,7 @@ import struct
 from elite_access.native_client import NativeReadError
 from native.build_profiles import resolve_cargo_bay_offsets, resolve_location_targeting_offsets
 from native.datastore_bridge import _is_plausible_user_ptr, _packet_invalidated
-from native.menu_watch_probe import PacketAnchorChanged
+from native.packet_session import PacketAnchorChanged
 from native.sensor_transforms import _read_batch_chunked
 from native.ui_root import CobraComponentPoolSpec
 

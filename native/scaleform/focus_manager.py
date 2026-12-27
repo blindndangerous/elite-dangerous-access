@@ -5,9 +5,10 @@ import struct
 from typing import Any
 
 from elite_access.native_client import NativeReadError
-from native.current_menu_probe import VT, number
-from native.menu_discovery import DiscoveryPacket
-from native.menu_watch_probe import PacketAnchorChanged
+from native.scaleform_constants import VT
+from native.packet_session import number
+from native.scaleform.discovery_packet import DiscoveryPacket
+from native.packet_session import PacketAnchorChanged
 from native.scaleform.focus_extract import _extract_focused_node_hit
 from native.scaleform.focus_format import _resolve_section_or_popup
 from native.scaleform.focus_popups import (

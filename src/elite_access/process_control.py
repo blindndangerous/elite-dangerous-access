@@ -781,8 +781,6 @@ def worker_command_line_matches(target: dict, project: Path, config_path: Path) 
         return False
     if Path(argv[3]).resolve() != config_path.resolve():
         return False
-    if argv[2] == '_worker' and Path(argv[1]).resolve() == (project / 'research.py').resolve():
-        return True
     return argv[1] == '-m' and argv[2] == 'elite_access._product_worker'
 
 
