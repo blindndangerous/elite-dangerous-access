@@ -389,7 +389,7 @@ class SoundscapeStabilityTests(unittest.TestCase):
             self.assertIs(got, snd)
             self.assertTrue(snd.enabled)
 
-            # Impact SFX stays silent during hyperspace (PR #275 FOLLOW-UP #1).
+            # Impact SFX stays silent during hyperspace transitions.
             snd.update_context(docked=False, gui_focus=0, dashboard_open=False, foreground=True)
             rt.engine = object()
             rt._snapshot_enhanced_context = lambda from_callback=False: {
@@ -399,7 +399,7 @@ class SoundscapeStabilityTests(unittest.TestCase):
             rt._play_collider_impact(intensity=1.0)
             self.assertEqual(snd.status()['impact_count'], 0)
 
-            # _set_arrival_auto_target acquires _enhanced_lock (PR #275 FOLLOW-UP #2).
+            # _set_arrival_auto_target synchronizes arrival auto-target writes under _enhanced_lock.
             class _TrackLock:
                 def __init__(self): self.entered = 0
                 def __enter__(self): self.entered += 1
