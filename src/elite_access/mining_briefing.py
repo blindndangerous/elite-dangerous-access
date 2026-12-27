@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, Collection
+from typing import Any, Collection, Sequence
 
 from native.universe.models import ReferenceFrame, RingAsteroidView
 
@@ -274,6 +274,81 @@ def nearest_hostile_summary(radar_snap: Any) -> tuple[int, str, str]:
         else ''
     )
     return (len(hostiles), bearing, dist_s)
+
+
+def extract_journal_prospected_material_keys(payload: Any) -> frozenset[str] | None:
+    """Return normalized material keys if a Journal ``ProspectedAsteroid`` reports 0% remaining, else None."""
+    if not isinstance(payload, dict) or payload.get('event') != 'ProspectedAsteroid':
+        return None
+    rem = payload.get('Remaining')
+    if isinstance(rem, bool) or not isinstance(rem, (int, float)) or not math.isfinite(float(rem)) or float(rem) > 0.0:
+        return None
+    keys: set[str] = set()
+    raw_mats = payload.get('Materials')
+    if isinstance(raw_mats, (list, tuple)):
+        for item in raw_mats:
+            if not isinstance(item, dict):
+                continue
+            raw_name = item.get('Name') or item.get('Name_Localised') or ''
+            nk = normalize_resource_key(str(raw_name))
+            if nk:
+                keys.add(nk)
+    return frozenset(keys)
+
+
+def match_journal_depleted_rock(
+    asteroids: Sequence[RingAsteroidView],
+    mat_keys: frozenset[str],
+    *,
+    active_id: tuple[int, int] | None,
+    newly_attached: Collection[tuple[int, int]],
+    ref_frame: ReferenceFrame | None,
+    max_range_m: float,
+) -> tuple[int, int] | None:
+    """Match a 0%-remaining ``ProspectedAsteroid`` material set to its prospected ring asteroid."""
+    best_pid: tuple[int, int] | None = None
+    best_rank: tuple[int, float] | None = None
+    for rock in asteroids:
+        if not getattr(rock, 'is_prospected', False):
+            continue
+        pid = getattr(rock, 'persist_id', None)
+        if pid is None:
+            continue
+        is_new = pid in newly_attached
+        is_active = active_id is not None and pid == active_id
+        rock_mats = getattr(rock, 'materials', ()) or ()
+        rock_canonical = frozenset(
+            nk for m in rock_mats if (nk := normalize_resource_key(getattr(m, 'name', '')))
+        )
+        rock_human = frozenset(
+            nk for m in rock_mats
+            if (nk := normalize_resource_key(humanize_resource_name(getattr(m, 'name', ''))))
+        )
+        if mat_keys:
+            if mat_keys != rock_canonical and mat_keys != rock_human:
+                continue
+        elif not (is_new or is_active):
+            continue
+        surf = compute_rock_surface_m(rock, ref_frame)
+        if not (is_new or is_active) and (surf is None or surf > max_range_m):
+            continue
+        tier = 0 if is_new else (1 if is_active else 2)
+        dist = surf if surf is not None else 1e9
+        rank = (tier, dist)
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best_pid = pid
+    return best_pid
+
+
+def format_already_depleted_alert(mining_sonar_enabled: bool) -> str:
+    """Format bilingual KO/EN alert when prospecting an already-depleted asteroid."""
+    if mining_sonar_enabled:
+        return pick(
+            '이미 고갈된 소행성, 다음 미탐사 소행성으로 전환합니다',
+            'Already depleted asteroid, switching to next unprospected asteroid',
+        )
+    return pick('이미 고갈된 소행성', 'Already depleted asteroid')
 
 
 def format_mining_status(

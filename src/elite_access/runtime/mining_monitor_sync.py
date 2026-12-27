@@ -4,7 +4,8 @@ from __future__ import annotations
 import time
 from typing import Any, Sequence
 
-from ..mining_monitor import is_depletion_ship_computer_text
+from ..mining_monitor import extract_journal_prospected_material_keys, is_depletion_ship_computer_text
+from ..mining_sonar_math import ACTIVE_MINING_HOLD_MAX_RANGE_M
 from ..ui import UIProvider
 from .mining_sonar_sync import build_mining_ref_frame_from_collision
 
@@ -24,6 +25,27 @@ class MiningMonitorSyncMixin:
             return frozenset()
         return mon.depleted_ids()
 
+    def _mining_visited_ids(self) -> frozenset[tuple[int, int]]:
+        mon = getattr(self, 'mining_monitor', None)
+        if mon is None or not hasattr(mon, 'visited_ids'):
+            return frozenset()
+        return mon.visited_ids()
+
+    def _note_journal_prospected_depleted(self, payload: Any) -> bool:
+        """Record a Journal ``ProspectedAsteroid`` with Remaining <= 0 and advance MiningMonitor."""
+        mat_keys = extract_journal_prospected_material_keys(payload)
+        if mat_keys is None or getattr(self, 'mining_monitor', None) is None:
+            return False
+        buf = getattr(self, '_pending_journal_depleted_prospects', None)
+        if not isinstance(buf, list):
+            buf = []
+            self._pending_journal_depleted_prospects = buf
+        now_m = time.monotonic()
+        buf[:] = [(mk, ts) for mk, ts in buf if (now_m - ts) <= 8.0]
+        buf.append((mat_keys, now_m))
+        self._poll_mining_monitor()
+        return True
+
     def _consume_ship_computer_mining_depletion(self, texts: Sequence[str]) -> bool:
         """Queue live ShipComputer depletion text for MiningMonitor and report deduplication."""
         if not texts:
@@ -42,6 +64,20 @@ class MiningMonitorSyncMixin:
         )
         if not in_ring:
             return False
+        now_m = time.monotonic()
+        matched_norm = tuple(txt.strip().casefold() for txt in matched if txt.strip())
+        prev_dep = getattr(self, '_last_consumed_dep_texts', None)
+        if (
+            isinstance(prev_dep, tuple)
+            and len(prev_dep) == 2
+            and (now_m - float(prev_dep[1])) <= 2.0
+            and matched_norm
+            and all(m in prev_dep[0] for m in matched_norm)
+        ):
+            # Already processed from ShipStateHub.ship_computer on this poll window; suppress
+            # duplicate ShipComputerMonitor raw speech without replaying depletion into MiningMonitor.
+            return True
+        self._last_consumed_dep_texts = (matched_norm, now_m)
         buf = getattr(self, '_pending_mining_sc_texts', None)
         if not isinstance(buf, list):
             buf = []
@@ -120,8 +156,14 @@ class MiningMonitorSyncMixin:
 
         sc_texts: list[str] = []
         pending_sc = getattr(self, '_pending_mining_sc_texts', None)
+        pending_dep_norm: set[str] = set()
         if isinstance(pending_sc, list) and pending_sc:
             sc_texts.extend(pending_sc)
+            pending_dep_norm = {
+                txt.strip().casefold()
+                for txt in pending_sc
+                if isinstance(txt, str) and txt.strip() and is_depletion_ship_computer_text(txt)
+            }
             pending_sc.clear()
         ship_sc = getattr(ship_snap, 'ship_computer', None) if ship_snap is not None else None
         if ship_sc is not None:
@@ -133,10 +175,41 @@ class MiningMonitorSyncMixin:
                 if isinstance(e, str) and e.strip()
             )
             if ship_sc_fresh and raw_new:
-                sc_key = (cap_mono, getattr(ship_sc, 'log_last_index', None), raw_new)
+                sc_key = (getattr(ship_sc, 'log_last_index', None), raw_new)
                 if sc_key != getattr(self, '_last_mining_ship_sc_key', None):
                     self._last_mining_ship_sc_key = sc_key
-                    sc_texts.extend(raw_new)
+                    prev_dep = getattr(self, '_last_consumed_dep_texts', None)
+                    recent_dep_norm = set(pending_dep_norm)
+                    if (
+                        isinstance(prev_dep, tuple)
+                        and len(prev_dep) == 2
+                        and (now_m - float(prev_dep[1])) <= 2.0
+                    ):
+                        recent_dep_norm.update(prev_dep[0])
+                    new_dep_norm: list[str] = []
+                    for entry in raw_new:
+                        norm = entry.casefold()
+                        if is_depletion_ship_computer_text(entry):
+                            if norm in recent_dep_norm:
+                                continue
+                            new_dep_norm.append(norm)
+                        sc_texts.append(entry)
+                    if new_dep_norm:
+                        self._last_consumed_dep_texts = (tuple(new_dep_norm), now_m)
+
+        jdep_buf = getattr(self, '_pending_journal_depleted_prospects', None)
+        if isinstance(jdep_buf, list) and jdep_buf:
+            jdep_buf[:] = [(mk, ts) for mk, ts in jdep_buf if (now_m - ts) <= 8.0]
+            jdep_mats = [mk for mk, _ts in jdep_buf]
+        else:
+            jdep_mats = None
+
+        get_lr = getattr(self, '_equipped_mining_laser_range_m', None)
+        hold_max_m = (
+            max(ACTIVE_MINING_HOLD_MAX_RANGE_M, float(get_lr()) + 100.0)
+            if callable(get_lr)
+            else None
+        )
 
         res = mon.update(
             universe_snap=uni_snap,
@@ -147,6 +220,8 @@ class MiningMonitorSyncMixin:
             ref_frame=ref_frame,
             hud_target_name=hud_tname,
             ship_computer_texts=sc_texts,
+            journal_depleted_materials=jdep_mats,
+            hold_max_range_m=hold_max_m,
             in_game=in_game_now,
             vehicle_ctx=vehicle_ctx,
             docked=docked_now,
@@ -160,6 +235,9 @@ class MiningMonitorSyncMixin:
             mining_sonar_enabled=bool(getattr(self, '_mining_sonar_enabled', False)),
             verbosity=verbosity,
         )
+        if isinstance(jdep_buf, list) and res.matched_journal_depleted_indices:
+            matched_set = set(res.matched_journal_depleted_indices)
+            jdep_buf[:] = [item for idx, item in enumerate(jdep_buf) if idx not in matched_set]
         self.state['mining_monitor'] = mon.status()
 
         if res.active_mining_changed:
@@ -249,6 +327,10 @@ class MiningMonitorSyncMixin:
         if isinstance(pending_sc, list):
             pending_sc.clear()
         self._last_mining_ship_sc_key = None
+        self._last_consumed_dep_texts = None
+        jdep_buf = getattr(self, '_pending_journal_depleted_prospects', None)
+        if isinstance(jdep_buf, list):
+            jdep_buf.clear()
         mon = getattr(self, 'mining_monitor', None)
         if mon is not None:
             mon.reset()

@@ -17,6 +17,7 @@ Strict architectural invariants:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import time
 from typing import Any, Callable, Sequence
 
@@ -25,41 +26,23 @@ from native.universe.models import AsteroidMaterialView, ReferenceFrame, RingAst
 from .accessibility import CRITICAL, FOCUS, WARNING
 from .i18n import pick, plural_en, t
 from .mining_briefing import (
-    PROSPECTOR_REMAINING_RE,
-    build_ignore_key_set,
-    compute_rock_surface_m,
-    count_native_cargo_limpets,
-    format_mining_status,
-    format_prospected_asteroid_briefing,
-    format_refinery_jam_alert,
-    is_depletion_ship_computer_text,
-    is_resource_ignored,
-    nearest_hostile_summary,
-    normalize_resource_key,
-    parse_prospector_remaining_pct,
-    read_native_cargo_used_and_cap,
+    PROSPECTOR_REMAINING_RE, build_ignore_key_set, compute_rock_surface_m,
+    count_native_cargo_limpets, extract_journal_prospected_material_keys,
+    format_already_depleted_alert, format_mining_status, format_prospected_asteroid_briefing,
+    format_refinery_jam_alert, is_depletion_ship_computer_text, is_resource_ignored,
+    match_journal_depleted_rock, nearest_hostile_summary, normalize_resource_key,
+    parse_prospector_remaining_pct, read_native_cargo_used_and_cap,
 )
 from .mining_sonar_math import ACTIVE_MINING_HOLD_MAX_RANGE_M
 from .universe_briefing import format_distance_m
 
 
 __all__ = [
-    'AsteroidHistoryEntry',
-    'CARGO_WARN_PCT',
-    'CARGO_WARN_REARM_PCT',
-    'DEPLETION_FALLBACK_RANGE_M',
-    'LOW_LIMPET_THRESHOLD',
-    'MiningMonitor',
-    'MiningMonitorOutput',
-    'PROSPECTOR_REMAINING_RE',
-    'PROSPECT_DEFER_MAX_S',
-    'build_ignore_key_set',
-    'format_mining_status',
-    'format_prospected_asteroid_briefing',
-    'is_depletion_ship_computer_text',
-    'is_resource_ignored',
-    'normalize_resource_key',
-    'parse_prospector_remaining_pct',
+    'AsteroidHistoryEntry', 'CARGO_WARN_PCT', 'CARGO_WARN_REARM_PCT', 'DEPLETION_FALLBACK_RANGE_M',
+    'LOW_LIMPET_THRESHOLD', 'MiningMonitor', 'MiningMonitorOutput', 'PROSPECTOR_REMAINING_RE',
+    'PROSPECT_DEFER_MAX_S', 'build_ignore_key_set', 'extract_journal_prospected_material_keys',
+    'format_mining_status', 'format_prospected_asteroid_briefing', 'is_depletion_ship_computer_text',
+    'is_resource_ignored', 'normalize_resource_key', 'parse_prospector_remaining_pct',
 ]
 
 CARGO_WARN_PCT = 0.90
@@ -94,6 +77,7 @@ class MiningMonitorOutput:
     active_mining_changed: bool = False
     depleted_ids: frozenset[tuple[int, int]] = frozenset()
     consumed_depletion_text: bool = False
+    matched_journal_depleted_indices: tuple[int, ...] = ()
 
 
 class MiningMonitor:
@@ -127,8 +111,10 @@ class MiningMonitor:
         self._ring_addr: int = 0
         self._seeded_ring: bool = False
         self._history: dict[tuple[int, int], AsteroidHistoryEntry] = {}
+        self._prev_prospected_set: frozenset[tuple[int, int]] = frozenset()
         self._active_mining_id: tuple[int, int] | None = None
         self._last_depletion_alert_mono: float = -1e9
+        self._last_depletion_marked_mono: float = -1e9
         self._prev_prospector_rem_pct: float | None = None
 
         self._prev_refinery_jammed: bool = False
@@ -154,7 +140,9 @@ class MiningMonitor:
         self._ring_addr = 0
         self._seeded_ring = False
         self._history.clear()
+        self._prev_prospected_set = frozenset()
         self._active_mining_id = None
+        self._last_depletion_marked_mono = -1e9
         self._prev_prospector_rem_pct = None
         self._prev_refinery_jammed = False
         self._prev_active_collectors = None
@@ -174,6 +162,9 @@ class MiningMonitor:
 
     def depleted_ids(self) -> frozenset[tuple[int, int]]:
         return frozenset(pid for pid, entry in self._history.items() if entry.depleted)
+
+    def visited_ids(self) -> frozenset[tuple[int, int]]:
+        return frozenset(self._history.keys())
 
     def visited_count(self) -> int:
         return len(self._history)
@@ -196,16 +187,20 @@ class MiningMonitor:
         self,
         asteroids: Sequence[RingAsteroidView],
         ref_frame: ReferenceFrame | None,
+        *,
+        allow_fallback: bool = True,
     ) -> tuple[int, int] | None:
         if self._active_mining_id is not None:
             entry = self._history.get(self._active_mining_id)
             if entry is None or not entry.depleted:
                 return self._active_mining_id
+        if not allow_fallback:
+            return None
         best_pid: tuple[int, int] | None = None
         best_dist = DEPLETION_FALLBACK_RANGE_M + 1.0
+        unprosp_pid: tuple[int, int] | None = None
+        unprosp_dist = 500.0 + 1.0
         for rock in asteroids:
-            if not getattr(rock, 'is_prospected', False):
-                continue
             pid = getattr(rock, 'persist_id', None)
             if pid is None:
                 continue
@@ -213,10 +208,14 @@ class MiningMonitor:
             if entry is not None and entry.depleted:
                 continue
             surf = compute_rock_surface_m(rock, ref_frame)
-            if surf is not None and surf <= DEPLETION_FALLBACK_RANGE_M and surf < best_dist:
-                best_dist = surf
-                best_pid = pid
-        return best_pid
+            if surf is None:
+                continue
+            if getattr(rock, 'is_prospected', False):
+                if surf <= DEPLETION_FALLBACK_RANGE_M and surf < best_dist:
+                    best_dist, best_pid = surf, pid
+            elif getattr(rock, 'in_forward_cone', False) and surf <= 500.0 and surf < unprosp_dist:
+                unprosp_dist, unprosp_pid = surf, pid
+        return best_pid if best_pid is not None else unprosp_pid
 
     def _mark_depleted(
         self,
@@ -238,6 +237,7 @@ class MiningMonitor:
             else:
                 entry.depleted = True
                 entry.depleted_mono = now_mono
+                self._last_depletion_marked_mono = now_mono
             if self._active_mining_id == pid:
                 self._active_mining_id = None
         if already_depleted:
@@ -437,6 +437,8 @@ class MiningMonitor:
         ref_frame: ReferenceFrame | None = None,
         hud_target_name: str | None = None,
         ship_computer_texts: Sequence[str] = (),
+        journal_depleted_materials: Sequence[frozenset[str]] | None = None,
+        hold_max_range_m: float | None = None,
         in_game: bool = True,
         vehicle_ctx: str | None = 'ship',
         docked: bool = False,
@@ -453,6 +455,16 @@ class MiningMonitor:
     ) -> MiningMonitorOutput:
         """Advance mining state from pure in-memory snapshots and emit intervention alerts."""
         ts = float(now_mono) if now_mono is not None else float(self._clock())
+        eff_hold_max = (
+            max(self._hold_max_range_m, float(hold_max_range_m))
+            if (
+                hold_max_range_m is not None
+                and not isinstance(hold_max_range_m, bool)
+                and isinstance(hold_max_range_m, (int, float))
+                and math.isfinite(float(hold_max_range_m))
+            )
+            else self._hold_max_range_m
+        )
         prev_hold = self._active_mining_id
         alerts: list[tuple[str, int, str]] = []
         consumed_dep_text = False
@@ -559,14 +571,15 @@ class MiningMonitor:
         ignored_keys = build_ignore_key_set(data_flow_snap)
 
         # Seed pre-existing prospected rocks silently on first tick after attach/ring-bootstrap.
+        newly_attached: frozenset[tuple[int, int]] = frozenset()
+        matched_journal_indices: list[int] = []
         if not self._seeded_ring:
             self._seeded_ring = True
+            self._prev_prospected_set = frozenset(prospected_set)
             for pid in prospected_set:
                 rock = asteroids_by_id.get(pid)
                 self._history[pid] = AsteroidHistoryEntry(
-                    persist_id=pid,
-                    prospected_mono=ts,
-                    announced=True,
+                    persist_id=pid, prospected_mono=ts, announced=True,
                     depleted=bool(rock is not None and getattr(rock, 'is_depleted', False)),
                     content_level=(getattr(rock, 'content_level', '') if (rock is not None and rock.is_prospected) else ''),
                     materials=(tuple(rock.materials) if (rock is not None and rock.is_prospected) else ()),
@@ -576,19 +589,46 @@ class MiningMonitor:
             for rock in asteroids:
                 if getattr(rock, 'is_prospected', False) and rock.persist_id not in self._history:
                     self._history[rock.persist_id] = AsteroidHistoryEntry(
-                        persist_id=rock.persist_id,
-                        prospected_mono=ts,
-                        announced=True,
+                        persist_id=rock.persist_id, prospected_mono=ts, announced=True,
                         depleted=bool(getattr(rock, 'is_depleted', False)),
-                        content_level=rock.content_level,
-                        materials=tuple(rock.materials),
-                        motherlode=rock.motherlode,
-                        last_surface_m=compute_rock_surface_m(rock, ref_frame),
+                        content_level=rock.content_level, materials=tuple(rock.materials),
+                        motherlode=rock.motherlode, last_surface_m=compute_rock_surface_m(rock, ref_frame),
                     )
         else:
+            if mining_view is not None:
+                newly_attached = frozenset(prospected_set - self._prev_prospected_set)
+                self._prev_prospected_set = frozenset(prospected_set)
+            journal_dep_pids: set[tuple[int, int]] = set()
+            for idx, mat_keys in enumerate(journal_depleted_materials or ()):
+                mpid = match_journal_depleted_rock(
+                    asteroids, mat_keys, active_id=self._active_mining_id,
+                    newly_attached=newly_attached, ref_frame=ref_frame, max_range_m=eff_hold_max,
+                )
+                if mpid is None:
+                    continue
+                matched_journal_indices.append(idx)
+                journal_dep_pids.add(mpid)
+                ent = self._history.get(mpid) or AsteroidHistoryEntry(persist_id=mpid, prospected_mono=ts, announced=True)
+                self._history[mpid] = ent
+                ent.announced, ent.depleted, ent.depleted_mono = True, True, ts
+                self._last_depletion_marked_mono = ts
+                if self._active_mining_id == mpid:
+                    self._active_mining_id = None
+                if allow_speech and (ts - self._last_depletion_alert_mono) >= self._depletion_cooldown_s:
+                    self._last_depletion_alert_mono = ts
+                    alerts.append((format_already_depleted_alert(mining_sonar_enabled), FOCUS + 5, 'mining:asteroid_depleted'))
+
             for pid in prospected_set:
                 if pid not in self._history:
                     self._history[pid] = AsteroidHistoryEntry(persist_id=pid, prospected_mono=ts, announced=False)
+                elif pid in newly_attached and pid not in journal_dep_pids:
+                    ent = self._history[pid]
+                    if ent.depleted:
+                        if allow_speech and (ts - self._last_depletion_alert_mono) >= self._depletion_cooldown_s:
+                            self._last_depletion_alert_mono = ts
+                            alerts.append((format_already_depleted_alert(mining_sonar_enabled), FOCUS + 5, 'mining:asteroid_depleted'))
+                    else:
+                        ent.announced, ent.prospected_mono = False, ts
             for rock in asteroids:
                 if not getattr(rock, 'is_prospected', False):
                     continue
@@ -600,15 +640,13 @@ class MiningMonitor:
                 surf_m = compute_rock_surface_m(rock, ref_frame)
                 entry.last_surface_m = surf_m
                 if rock.materials or rock.content_level or rock.motherlode:
-                    entry.content_level = rock.content_level
-                    entry.materials = tuple(rock.materials)
-                    entry.motherlode = rock.motherlode
-                if not entry.announced:
+                    entry.content_level, entry.materials, entry.motherlode = rock.content_level, tuple(rock.materials), rock.motherlode
+                if not entry.announced and not entry.depleted:
                     brief_text, has_wanted = format_prospected_asteroid_briefing(rock, ignored_keys=ignored_keys)
                     if brief_text:
                         entry.all_ignored = not has_wanted
-                        if has_wanted and not entry.depleted and not rock.is_depleted:
-                            if surf_m is not None and surf_m <= self._hold_max_range_m:
+                        if has_wanted and not rock.is_depleted:
+                            if surf_m is not None and surf_m <= eff_hold_max:
                                 self._active_mining_id = pid
                         elif self._active_mining_id == pid:
                             self._active_mining_id = None
@@ -619,40 +657,43 @@ class MiningMonitor:
                             entry.announced = True
 
         # Detect 0% depletion across pure in-memory signals (UniverseHub, ShipComputer, HUD target).
+        depleted_this_tick = False
         for rock in asteroids:
             if getattr(rock, 'is_depleted', False):
-                self._mark_depleted(
-                    rock.persist_id,
-                    now_mono=ts,
-                    allow_speech=allow_speech,
-                    mining_sonar_enabled=mining_sonar_enabled,
-                    alerts=alerts,
-                )
+                was_dep = bool((prev_ent := self._history.get(rock.persist_id)) is not None and prev_ent.depleted)
+                self._mark_depleted(rock.persist_id, now_mono=ts, allow_speech=allow_speech, mining_sonar_enabled=mining_sonar_enabled, alerts=alerts)
+                if not was_dep:
+                    depleted_this_tick = True
+
+        def _fallback_allowed() -> bool:
+            return not depleted_this_tick and (ts - self._last_depletion_marked_mono) >= self._depletion_cooldown_s
 
         if any(is_depletion_ship_computer_text(txt) for txt in (ship_computer_texts or ())):
             consumed_dep_text = True
-            dep_pid = self._select_depletion_target(asteroids, ref_frame)
-            self._mark_depleted(
-                dep_pid,
-                now_mono=ts,
-                allow_speech=allow_speech,
-                mining_sonar_enabled=mining_sonar_enabled,
-                alerts=alerts,
-            )
+            fb_ok = _fallback_allowed()
+            dep_pid = self._select_depletion_target(asteroids, ref_frame, allow_fallback=fb_ok)
+            if dep_pid is not None:
+                was_dep = bool((prev_ent := self._history.get(dep_pid)) is not None and prev_ent.depleted)
+                self._mark_depleted(dep_pid, now_mono=ts, allow_speech=allow_speech, mining_sonar_enabled=mining_sonar_enabled, alerts=alerts)
+                if not was_dep:
+                    depleted_this_tick = True
+            elif fb_ok:
+                self._mark_depleted(None, now_mono=ts, allow_speech=allow_speech, mining_sonar_enabled=mining_sonar_enabled, alerts=alerts)
 
         rem_pct = parse_prospector_remaining_pct(hud_target_name)
         if rem_pct is not None:
             prev_rem = self._prev_prospector_rem_pct
             self._prev_prospector_rem_pct = rem_pct
             if prev_rem is not None and prev_rem > 0.0 and rem_pct <= 0.0:
-                dep_pid = self._select_depletion_target(asteroids, ref_frame)
-                self._mark_depleted(
-                    dep_pid,
-                    now_mono=ts,
-                    allow_speech=allow_speech,
-                    mining_sonar_enabled=mining_sonar_enabled,
-                    alerts=alerts,
-                )
+                fb_ok = _fallback_allowed()
+                dep_pid = self._select_depletion_target(asteroids, ref_frame, allow_fallback=fb_ok)
+                if dep_pid is not None:
+                    was_dep = bool((prev_ent := self._history.get(dep_pid)) is not None and prev_ent.depleted)
+                    self._mark_depleted(dep_pid, now_mono=ts, allow_speech=allow_speech, mining_sonar_enabled=mining_sonar_enabled, alerts=alerts)
+                    if not was_dep:
+                        depleted_this_tick = True
+                elif fb_ok:
+                    self._mark_depleted(None, now_mono=ts, allow_speech=allow_speech, mining_sonar_enabled=mining_sonar_enabled, alerts=alerts)
         elif (
             (isinstance(hud_target_name, str) and hud_target_name.strip())
             or self._active_mining_id != prev_hold
@@ -673,7 +714,7 @@ class MiningMonitor:
                 surf_m = compute_rock_surface_m(held_rock, ref_frame)
                 if held_entry is not None:
                     held_entry.last_surface_m = surf_m
-                if surf_m is not None and surf_m > self._hold_max_range_m:
+                if surf_m is not None and surf_m > eff_hold_max:
                     should_release = True
             if should_release:
                 self._active_mining_id = None
@@ -725,6 +766,7 @@ class MiningMonitor:
             active_mining_changed=(self._active_mining_id != prev_hold),
             depleted_ids=self.depleted_ids(),
             consumed_depletion_text=consumed_dep_text,
+            matched_journal_depleted_indices=tuple(matched_journal_indices),
         )
 
     def format_mining_status(
