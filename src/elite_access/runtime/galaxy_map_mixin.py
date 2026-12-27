@@ -19,6 +19,16 @@ from ..galaxy_map_snap import GalaxyMapSnapAssist, format_snap_result
 from ..ui import UIProvider
 
 
+def _galaxy_map_has_unsnapped_target(gal_nav) -> bool:
+    if gal_nav is None:
+        return False
+    fn = getattr(gal_nav, 'has_unsnapped_target', None)
+    if callable(fn):
+        return bool(fn())
+    cur = getattr(gal_nav, 'current_star', None)
+    return bool(callable(cur) and cur() is not None)
+
+
 class GalaxyMapRuntimeMixin:
     """Cohesive runtime hooks for GalaxyMapNavigator and GalaxyMapSnapAssist."""
 
@@ -111,11 +121,7 @@ class GalaxyMapRuntimeMixin:
             and provider.on_map_canvas()
         )
         gal_nav_ctx = getattr(self, 'galaxy_map_navigator', None)
-        has_map_star = bool(
-            gal_nav_ctx is not None
-            and callable(getattr(gal_nav_ctx, 'current_star', None))
-            and gal_nav_ctx.current_star() is not None
-        )
+        has_map_star = _galaxy_map_has_unsnapped_target(gal_nav_ctx)
         gm_active = bool(in_game and gui_focus == 6 and not ui_text_input)
         gm_select_active = bool(gm_active and on_map_canvas and has_map_star)
         return gm_active, gm_select_active
@@ -487,20 +493,17 @@ class GalaxyMapRuntimeMixin:
             self._galaxy_map_review_registered = True
 
     def _arm_map_snap_if_ready(self, gal_nav) -> None:
-        gate = getattr(self, 'dashboard_gate', None)
-        set_snap = getattr(gate, 'set_galaxy_map_snap_state', None)
-        if not callable(set_snap) or gal_nav is None or gal_nav.current_star() is None:
+        set_snap = getattr(getattr(self, 'dashboard_gate', None), 'set_galaxy_map_snap_state', None)
+        if not callable(set_snap):
             return
-        on_canvas = bool(
-            self.provider is not None
-            and callable(getattr(self.provider, 'on_map_canvas', None))
-            and self.provider.on_map_canvas()
-        )
-        if on_canvas:
-            try:
-                set_snap(select_active=True, armed=True)
-            except TypeError:
-                set_snap(armed=True)
+        if not _galaxy_map_has_unsnapped_target(gal_nav):
+            try: set_snap(select_active=False, armed=False)
+            except TypeError: set_snap(armed=False)
+            return
+        mc_fn = getattr(self.provider, 'on_map_canvas', None) if self.provider is not None else None
+        if callable(mc_fn) and mc_fn():
+            try: set_snap(select_active=True, armed=True)
+            except TypeError: set_snap(armed=True)
         else:
             set_snap(armed=True)
 
@@ -624,7 +627,7 @@ class GalaxyMapRuntimeMixin:
                 text = gal_nav.step(0)
 
         self.state['galaxy_map'] = gal_nav.status()
-        if topic in ('map_prev', 'map_next'):
+        if topic in ('map_prev', 'map_next', 'map_refresh', 'map_filter', 'map_sort'):
             self._arm_map_snap_if_ready(gal_nav)
         msg = self.engine.make_message(text, 60, f'galmap:{topic}:{time.monotonic_ns()}', scope='hud_query')
         self.deliver([msg])
@@ -676,10 +679,10 @@ class GalaxyMapRuntimeMixin:
                 gal_nav.set_anchor(star_pos=anchor_pos, star_system=anchor_sys)
         speech = gal_nav.consume_snapshot(latest_snap)
         self.state['galaxy_map'] = gal_nav.status()
-        if gal_nav.current_star() is not None:
+        is_pan_tick = bool(self.state['galaxy_map'].get('camera_moving'))
+        if (speech and not is_pan_tick) or not _galaxy_map_has_unsnapped_target(gal_nav):
             self._arm_map_snap_if_ready(gal_nav)
         if speech:
-            is_pan_tick = bool(self.state['galaxy_map'].get('camera_moving'))
             event_kind = 'galaxy_map_pan' if is_pan_tick else 'galaxy_map_settled'
             msg_prefix = 'galmap:pan' if is_pan_tick else 'galmap:settle'
             msg = self.engine.make_message(speech, 55, f'{msg_prefix}:{time.monotonic_ns()}', scope='hud_query')
@@ -701,6 +704,10 @@ class GalaxyMapRuntimeMixin:
         return True
 
     def _on_galaxy_map_snap_complete(self, result) -> None:
+        if getattr(result, 'status', None) in ('selected', 'already_selected'):
+            note_fn = getattr(getattr(self, 'galaxy_map_navigator', None), 'note_star_selected', None)
+            if callable(note_fn):
+                note_fn(result.system_address)
         gate = getattr(self, 'dashboard_gate', None)
         set_fn = getattr(gate, 'set_galaxy_map_snap_state', None)
         if callable(set_fn):

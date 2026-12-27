@@ -697,6 +697,205 @@ class GalaxyMapSpaceGateTests(unittest.TestCase):
                 self.assertEqual(results[0].status, 'cancelled')
                 self.assertEqual(results[0].reason, 'context_lost')
 
+    def test_second_space_passes_through_after_snap_selected_across_monitor_polls_ko_en(self) -> None:
+        class _DummyEngine:
+            def make_message(self, text: str, priority: int, key: str, scope: str = 'status') -> dict[str, object]:
+                return {'text': text, 'priority': priority, 'key': key, 'scope': scope}
+
+        class _WorkerHarness(GalaxyMapRuntimeMixin):
+            def __init__(self, nav: GalaxyMapNavigator, gate: DashboardKeyGate) -> None:
+                self.stop = threading.Event()
+                self.engine = _DummyEngine()
+                self.dashboard_gate = gate
+                self.galaxy_map_navigator = nav
+                self.galaxy_map_snap = None
+                self._galaxy_map_samples = queue.SimpleQueue()
+                self._galaxy_map_snap_results = queue.SimpleQueue()
+                self.provider = SimpleNamespace(
+                    in_text_input=lambda: False,
+                    on_map_canvas=lambda: True,
+                    publication_ready=threading.Event(),
+                )
+                self.state: dict[str, object] = {}
+                self.delivered: list[dict[str, object]] = []
+                self.recorded: list[tuple[str, str, dict[str, object]]] = []
+
+            def _hotkey_out_of_game_blocked(self) -> bool:
+                return False
+
+            def _is_game_foreground(self) -> bool:
+                return True
+
+            def _read_valid_state(self, key: str):
+                return 6 if key == 'navigation.gui_focus' else None
+
+            def deliver(self, msgs) -> None:
+                self.delivered.extend(msgs)
+
+            def record(self, source: str, kind: str, payload: dict[str, object]) -> None:
+                self.recorded.append((source, kind, payload))
+
+        star1 = GalaxyMapStarView(system_address=101, star_system='LP 467-16', star_class='M', star_pos=(1.0, 0.0, 1.0))
+        star2 = GalaxyMapStarView(system_address=202, star_system='George Pantazis', star_class='K', star_pos=(5.0, 0.0, 2.0))
+
+        def _snap(pivot: tuple[float, float, float], selected: int | None) -> GalaxyMapSnapshot:
+            return GalaxyMapSnapshot(
+                captured_mono=1.0,
+                build_id='test',
+                camera=_make_cam(pivot, zoom=18.0, selected=selected),
+                stars=(star1, star2),
+                active_render_count=2,
+            )
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                now = [10.0]
+                gate = DashboardKeyGate(_clock=lambda: now[0])
+                gate.configure(
+                    in_game_blocked=False,
+                    text_input_blocked=True,
+                    galaxy_map_active=True,
+                    galaxy_map_select_active=True,
+                )
+                nav = GalaxyMapNavigator(settle_seconds=0.14, clock=lambda: now[0])
+                nav.set_map_active(True)
+                nav.set_anchor(star_pos=(0.0, 0.0, 0.0), star_system='WISE J004945')
+                w = _WorkerHarness(nav, gate)
+
+                # Initial settle on 2 unselected stars arms Space on star1.
+                w._on_galaxy_map_sample(_snap((0.0, 0.0, 0.0), None))
+                w._poll_galaxy_map_monitor()
+                self.assertEqual(nav.current_star().system_address, 101)
+                # Step with K to star2, then Space #1 triggers hud:map_select.
+                self.assertTrue(gate.handle_key(ord('K'), True))
+                self.assertTrue(gate.handle_key(ord('K'), False))
+                self.assertEqual(gate.commands.get_nowait(), 'hud:map_next')
+                w._handle_galaxy_map_hotkey('map_next')
+                self.assertEqual(nav.current_star().system_address, 202)
+                self.assertTrue(gate.handle_key(VK_SPACE, True))
+                self.assertTrue(gate.handle_key(VK_SPACE, False))
+                self.assertEqual(gate.commands.get_nowait(), 'hud:map_select')
+
+                delivered_before_snap = len(w.delivered)
+                # Snap finishes selecting star2 and emits non-silent selected result.
+                w._on_galaxy_map_snap_complete(GalaxyMapSnapResult('selected', 'George Pantazis', 202, 0.0, 2, 'selected'))
+                w._poll_galaxy_map_snap_results()
+                self.assertEqual(len(w.delivered), delivered_before_snap + 1)
+
+                # Stale pre-snap sample (selected=None) must neither speak nor re-arm.
+                now[0] += 0.16
+                w._on_galaxy_map_sample(_snap((0.0, 0.0, 0.0), None))
+                w._poll_galaxy_map_monitor()
+                self.assertEqual(len(w.delivered), delivered_before_snap + 1)
+                self.assertFalse(gate.handle_key(VK_SPACE, True))
+
+                # Post-snap arrival samples (selected=202) across 0.16s ticks stay silent and pass Space #2 through.
+                for _ in range(4):
+                    now[0] += 0.16
+                    w._on_galaxy_map_sample(_snap((5.0, 0.0, 2.0), 202))
+                    w._poll_galaxy_map_monitor()
+                    self.assertEqual(len(w.delivered), delivered_before_snap + 1)
+                    self.assertFalse(gate.handle_key(VK_SPACE, True))
+
+                # Even well past the 0.9s post-snap window, star2 remains selected so Space stays passed through.
+                now[0] += 3.0
+                w._on_galaxy_map_sample(_snap((5.0, 0.0, 2.0), 202))
+                w._poll_galaxy_map_monitor()
+                self.assertFalse(gate.handle_key(VK_SPACE, True))
+
+                # Stepping to unselected star1 re-arms Space; stepping back to already-selected star2 disarms.
+                self.assertTrue(gate.handle_key(ord('K'), True))
+                self.assertTrue(gate.handle_key(ord('K'), False))
+                self.assertEqual(gate.commands.get_nowait(), 'hud:map_next')
+                w._handle_galaxy_map_hotkey('map_next')
+                self.assertEqual(nav.current_star().system_address, 101)
+                self.assertTrue(gate.handle_key(VK_SPACE, True))
+                self.assertTrue(gate.handle_key(VK_SPACE, False))
+                self.assertEqual(gate.commands.get_nowait(), 'hud:map_select')
+
+                self.assertTrue(gate.handle_key(ord('K'), True))
+                self.assertTrue(gate.handle_key(ord('K'), False))
+                self.assertEqual(gate.commands.get_nowait(), 'hud:map_next')
+                w._handle_galaxy_map_hotkey('map_next')
+                self.assertEqual(nav.current_star().system_address, 202)
+                self.assertFalse(gate.handle_key(VK_SPACE, True))
+
+    def test_steady_monitor_poll_does_not_rearm_after_panel_nav_disarm(self) -> None:
+        now = [20.0]
+        gate = DashboardKeyGate(_clock=lambda: now[0])
+        gate.configure(
+            in_game_blocked=False,
+            text_input_blocked=True,
+            galaxy_map_active=True,
+            galaxy_map_select_active=True,
+        )
+        nav = GalaxyMapNavigator(settle_seconds=0.14, clock=lambda: now[0])
+        nav.set_map_active(True)
+        star1 = GalaxyMapStarView(system_address=101, star_system='Alpha', star_class='G', star_pos=(2.0, 0.0, 0.0))
+        snap = GalaxyMapSnapshot(
+            captured_mono=1.0,
+            build_id='test',
+            camera=_make_cam((0.0, 0.0, 0.0), zoom=20.0, selected=None),
+            stars=(star1,),
+            active_render_count=1,
+        )
+
+        class _Stub(GalaxyMapRuntimeMixin):
+            def __init__(self) -> None:
+                self.stop = threading.Event()
+                self.engine = SimpleNamespace(make_message=lambda t, p, k, scope='status': {'text': t, 'key': k})
+                self.dashboard_gate = gate
+                self.galaxy_map_navigator = nav
+                self.galaxy_map_snap = None
+                self._galaxy_map_samples = queue.SimpleQueue()
+                self.provider = SimpleNamespace(in_text_input=lambda: False, on_map_canvas=lambda: True)
+                self.state: dict[str, object] = {}
+
+            def _is_game_foreground(self) -> bool:
+                return True
+
+            def _read_valid_state(self, key: str):
+                return 6 if key == 'navigation.gui_focus' else None
+
+            def deliver(self, _msgs) -> None:
+                pass
+
+            def record(self, *_a) -> None:
+                pass
+
+        w = _Stub()
+        w._on_galaxy_map_sample(snap)
+        w._poll_galaxy_map_monitor()
+        self.assertTrue(gate._map_select_armed)
+
+        # Panel navigation disarms Space in 0 ms; steady monitor polls must not re-arm it.
+        self.assertFalse(gate.handle_key(VK_RIGHT, True))
+        self.assertFalse(gate._map_select_armed)
+        for _ in range(5):
+            now[0] += 0.16
+            w._on_galaxy_map_sample(snap)
+            w._poll_galaxy_map_monitor()
+        self.assertFalse(gate.handle_key(VK_SPACE, True))
+
+    def test_resolve_galaxy_map_gate_flags_uses_unsnapped_target(self) -> None:
+        star1 = GalaxyMapStarView(system_address=101, star_system='Alpha', star_class='G', star_pos=(1.0, 0.0, 0.0))
+        star2 = GalaxyMapStarView(system_address=202, star_system='Beta', star_class='K', star_pos=(4.0, 0.0, 0.0))
+        nav = GalaxyMapNavigator()
+        nav.set_map_active(True)
+        nav.refresh_snapshot(GalaxyMapSnapshot(
+            captured_mono=1.0,
+            build_id='test',
+            camera=_make_cam((0.0, 0.0, 0.0), zoom=20.0, selected=101),
+            stars=(star1, star2),
+            active_render_count=2,
+        ))
+        host = GalaxyMapRuntimeMixin()
+        host.provider = SimpleNamespace(on_map_canvas=lambda: True)
+        host.galaxy_map_navigator = nav
+        self.assertEqual(host._resolve_galaxy_map_gate_flags(in_game=True, gui_focus=6, ui_text_input=False), (True, False))
+        nav.step(1)
+        self.assertEqual(host._resolve_galaxy_map_gate_flags(in_game=True, gui_focus=6, ui_text_input=False), (True, True))
+
 
 if __name__ == '__main__':
     unittest.main()

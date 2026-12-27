@@ -32,6 +32,8 @@ _ZOOM_SETTLE_MIN_DELTA_LY = 1.0
 _ZOOM_SETTLE_MIN_RATIO = 1.08
 _SHORT_MOVE_OMIT_CONTEXT_LY = 100.0
 _ACTIVE_STEP_GRACE_S = 4.0
+_POST_SNAP_SETTLE_SUPPRESS_S = 0.9
+_POST_SNAP_MANUAL_PAN_EXIT_LY = 3.0
 _PIVOT_MOVE_EPS_LY = 0.15
 _ANGLE_MOVE_EPS_DEG = 0.6
 _ZOOM_MOVE_EPS_LY = 0.5
@@ -315,68 +317,34 @@ class GalaxyMapNavigator:
         self._direction_mode = DIRECTION_MODES[0]
         self._anchor_pos: tuple[float, float, float] | None = None
         self._anchor_name: str = ''
-        self._latest_raw: GalaxyMapSnapshot | None = None
-        self._settled: GalaxyMapSnapshot | None = None
-        self._items: tuple[GalaxyMapStarView, ...] = ()
-        self._index: int = 0
-        self._last_cam_sig: tuple[float, float, float, float, float, float] | None = None
-        self._last_move_mono: float = 0.0
-        self._camera_moving: bool = False
-        self._pending_initial: bool = False
-        self._last_announced_sector: str = ''
-        self._stream_wait_start: float = 0.0
-        self._stream_prev_count: int = -1
-        self._settled_addrs: frozenset[int] = frozenset()
-        self._last_context_pivot: tuple[float, float, float] | None = None
-        self._last_pan_tick_mono: float = 0.0
-        self._last_pan_tick_pivot: tuple[float, float, float] | None = None
-        self._last_pan_tick_zoom: float = 0.0
-        self._last_pan_tick_sector: str = ''
-        self._last_step_mono: float = 0.0
-        self._last_settled_zoom: float | None = None
+        self._reset_motion_locked(clear_snapshot=True)
+
+    def _reset_motion_locked(self, *, clear_snapshot: bool) -> None:
+        if clear_snapshot:
+            self._latest_raw = self._settled = None
+            self._items = ()
+            self._index = 0
+            self._last_move_mono = 0.0
+        self._last_cam_sig = self._last_context_pivot = self._last_pan_tick_pivot = None
+        self._last_settled_zoom = self._post_snap = None
+        self._camera_moving = self._pending_initial = False
+        self._last_announced_sector = self._last_pan_tick_sector = ''
+        self._stream_wait_start = self._last_pan_tick_mono = self._last_pan_tick_zoom = self._last_step_mono = 0.0
+        self._stream_prev_count = -1
+        self._settled_addrs = frozenset()
 
     def reset(self) -> None:
         with self._lock:
             self._active = False
-            self._latest_raw = None
-            self._settled = None
-            self._items = ()
-            self._index = 0
-            self._last_cam_sig = None
-            self._last_move_mono = 0.0
-            self._camera_moving = False
-            self._pending_initial = False
-            self._last_announced_sector = ''
-            self._stream_wait_start = 0.0
-            self._stream_prev_count = -1
-            self._settled_addrs = frozenset()
-            self._last_context_pivot = None
-            self._last_pan_tick_mono = 0.0
-            self._last_pan_tick_pivot = None
-            self._last_pan_tick_zoom = 0.0
-            self._last_pan_tick_sector = ''
-            self._last_step_mono = 0.0
-            self._last_settled_zoom = None
+            self._reset_motion_locked(clear_snapshot=True)
 
     def set_map_active(self, active: bool) -> None:
         with self._lock:
             now_active = bool(active)
             if now_active and not self._active:
                 self._active = True
+                self._reset_motion_locked(clear_snapshot=False)
                 self._pending_initial = True
-                self._camera_moving = False
-                self._last_cam_sig = None
-                self._last_announced_sector = ''
-                self._stream_wait_start = 0.0
-                self._stream_prev_count = -1
-                self._settled_addrs = frozenset()
-                self._last_context_pivot = None
-                self._last_pan_tick_mono = 0.0
-                self._last_pan_tick_pivot = None
-                self._last_pan_tick_zoom = 0.0
-                self._last_pan_tick_sector = ''
-                self._last_step_mono = 0.0
-                self._last_settled_zoom = None
             elif not now_active and self._active:
                 self.reset()
 
@@ -485,9 +453,31 @@ class GalaxyMapNavigator:
         """Accept a background GalaxyMapSnapshot, waiting briefly for star streaming."""
         now = float(self._clock())
         with self._lock:
-            self._latest_raw = snap
             if not self._active:
+                self._latest_raw = snap
                 return None
+            if self._post_snap is not None:
+                snap_addr, snap_pos, snap_until, seen_sel = self._post_snap
+                sel_addr = snap.camera.selected_system_address
+                panned_away = snap_pos is not None and math.dist(snap.camera.pivot_pos, snap_pos) > _POST_SNAP_MANUAL_PAN_EXIT_LY
+                if now >= snap_until or (seen_sel and sel_addr != snap_addr) or (sel_addr == snap_addr and panned_away):
+                    self._post_snap = None
+                elif sel_addr == snap_addr:
+                    self._post_snap = (snap_addr, snap_pos, snap_until, True)
+                    self._latest_raw = self._settled = snap
+                    self._settled_addrs = frozenset(s.system_address for s in snap.stars)
+                    self._last_cam_sig, self._last_move_mono = _camera_signature(snap.camera), now
+                    self._camera_moving = self._pending_initial = False
+                    self._stream_wait_start, self._stream_prev_count = 0.0, -1
+                    self._last_settled_zoom, self._last_context_pivot = float(snap.camera.zoom), snap.camera.pivot_pos
+                    sec = (snap.camera.camera_sector or '').strip()
+                    if sec:
+                        self._last_announced_sector = sec
+                    self._rebuild_items_locked(snap, preserve_addr=snap_addr)
+                    return None
+                else:
+                    return None
+            self._latest_raw = snap
 
             def _commit_settled(*, is_initial: bool) -> str:
                 self._settled = snap
@@ -594,6 +584,7 @@ class GalaxyMapNavigator:
             self._stream_wait_start = 0.0
             self._stream_prev_count = -1
             self._last_step_mono = 0.0
+            self._post_snap = None
             self._rebuild_items_locked(snap)
             return self._format_settle_summary_locked(is_initial=False, force_context=force_context)
 
@@ -619,12 +610,33 @@ class GalaxyMapNavigator:
                 return self._items[self._index]
             return None
 
+    def note_star_selected(
+        self,
+        system_address: int,
+        *,
+        star_pos: tuple[float, float, float] | None = None,
+    ) -> None:
+        """Record a completed reticle snap so post-snap arrival stays silent and disarmed."""
+        addr = int(system_address)
+        with self._lock:
+            pos = star_pos
+            if pos is None:
+                pool = self._items or (self._settled.stars if self._settled is not None else ())
+                pos = next((s.star_pos for s in pool if s.system_address == addr), None)
+            self._post_snap = (addr, pos, float(self._clock()) + _POST_SNAP_SETTLE_SUPPRESS_S, False)
+            self._camera_moving = False
+            self._pending_initial = False
+            self._stream_wait_start = 0.0
+            self._stream_prev_count = -1
+
     def has_unsnapped_target(self) -> bool:
         """True when a star is focused and is not already the game's selected system."""
         with self._lock:
             if not (self._items and 0 <= self._index < len(self._items)):
                 return False
             cur_addr = self._items[self._index].system_address
+            if self._post_snap is not None and self._post_snap[0] == cur_addr and float(self._clock()) < self._post_snap[2]:
+                return False
             latest = self._latest_raw if self._latest_raw is not None else self._settled
             if latest is None:
                 return True
@@ -799,6 +811,8 @@ class GalaxyMapNavigator:
                 return self._empty_message_locked()
             self._last_step_mono = float(self._clock())
             self._index = (self._index + int(delta)) % len(self._items)
+            if self._post_snap is not None and self._items[self._index].system_address != self._post_snap[0]:
+                self._post_snap = None
             anchor = self._effective_anchor_locked(snap)
             return format_star_brief(
                 self._items[self._index],

@@ -484,11 +484,15 @@ class DashboardHelpersMixin:
         gal_snap = getattr(self, 'galaxy_map_snap', None)
         gal_snap_active = bool(gal_snap is not None and getattr(gal_snap, 'active', False))
         gal_nav_k = getattr(self, 'galaxy_map_navigator', None)
-        has_map_star = bool(
-            gal_nav_k is not None
-            and callable(getattr(gal_nav_k, 'current_star', None))
-            and gal_nav_k.current_star() is not None
-        )
+        unsnapped_fn = getattr(gal_nav_k, 'has_unsnapped_target', None) if gal_nav_k is not None else None
+        if callable(unsnapped_fn):
+            has_map_star = bool(unsnapped_fn())
+        else:
+            has_map_star = bool(
+                gal_nav_k is not None
+                and callable(getattr(gal_nav_k, 'current_star', None))
+                and gal_nav_k.current_star() is not None
+            )
         last_mode_dec = getattr(self, '_last_beacon_mode_decision', None)
         beacon_combat = bool(last_mode_dec is not None and getattr(last_mode_dec, 'is_combat', False))
         rad_fn = getattr(self, '_radar_combat_flags', None)
