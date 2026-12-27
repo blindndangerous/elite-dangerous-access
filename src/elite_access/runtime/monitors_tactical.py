@@ -258,6 +258,20 @@ class TacticalMonitorsMixin:
             and is_fg_now
         )
 
+        if supercruise_now and getattr(self, '_star_neighborhood_active', False):
+            if near_planet_now:
+                self._star_neighborhood_active = False
+                self._star_clear_since_mono = None
+            elif getattr(latest_snap, 'visible', False) and not getattr(latest_snap, 'spheres', ()):
+                now_sc = time.monotonic()
+                cleared_at = getattr(self, '_star_clear_since_mono', None)
+                if cleared_at is None:
+                    self._star_clear_since_mono = now_sc
+                elif (now_sc - float(cleared_at)) >= 3.0:
+                    self._star_neighborhood_active = False
+                    self._star_clear_since_mono = None
+            elif getattr(latest_snap, 'spheres', ()):
+                self._star_clear_since_mono = None
         self.state['radar_3d'] = latest_snap.to_record()
         enh_sol = (
             self._evaluate_enhanced_beacon(enqueue_speech=(not suppress_speech))
@@ -267,14 +281,9 @@ class TacticalMonitorsMixin:
         collider_snd = getattr(self, 'collider_soundscape', None)
         beacon_guiding_star = bool(self.spatial_beacon is not None and self.spatial_beacon.enabled)
         soundscape_star_active = bool(
-            allow_audio
-            and beacon_guiding_star
-            and collider_snd is not None
-            and collider_snd.enabled
-            and not collider_snd.status().get('backend_error')
-            and enh_sol is not None
-            and enh_sol.detour_active
-            and bool(enh_sol.colliders)
+            allow_audio and beacon_guiding_star and collider_snd is not None and collider_snd.enabled
+            and not collider_snd.status().get('backend_error') and enh_sol is not None
+            and any(c.kind == 'hazard_star' for c in enh_sol.colliders)
         )
         star_adv = getattr(self, 'star_avoidance', None)
         if star_adv is None:
@@ -284,21 +293,14 @@ class TacticalMonitorsMixin:
         # When Enhanced 3D Beacon detour + 3D collider soundscape is actively guiding,
         # suppress redundant legacy verbal star-evasion chatter.
         suppress_legacy_star_speech = (not allow_speech) or bool(
-            soundscape_star_active
-            and enh_sol is not None
-            and enh_sol.detour_active
-            and self.spatial_beacon is not None
-            and self.spatial_beacon.enabled
+            soundscape_star_active and enh_sol is not None and enh_sol.detour_active
+            and self.spatial_beacon is not None and self.spatial_beacon.enabled
         )
         decision = star_adv.evaluate(
-            latest_snap,
-            overheating=overheating_now,
-            heat_pct=self._fresh_heat_pct(),
-            scooping=scooping_now,
-            impact=impact_now,
-            supercruise=supercruise_now,
-            body_is_planet=near_planet_now,
-            suppress_planet_looming=landing_approach_now,
+            latest_snap, overheating=overheating_now, heat_pct=self._fresh_heat_pct(),
+            scooping=scooping_now, impact=impact_now, supercruise=supercruise_now,
+            body_is_planet=near_planet_now, suppress_planet_looming=landing_approach_now,
+            intentional_body_approach=bool(enh_sol is not None and getattr(enh_sol, 'intentional_body_approach', False)),
             audio_evasion_active=(allow_audio or soundscape_star_active),
             suppress_speech=suppress_legacy_star_speech,
         )

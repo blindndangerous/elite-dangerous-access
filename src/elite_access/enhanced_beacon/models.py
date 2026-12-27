@@ -13,6 +13,8 @@ SOUNDSCAPE_RADIUS = 1.0
 COLLIDER_MAX_GAIN = 0.72
 IMPACT_MAX_GAIN = 1.0
 PATH_CLEAR_CHIME_GAIN = 0.96
+DETOUR_WARNING_CHIME_GAIN = 0.88
+DETOUR_WARNING_COOLDOWN_S = 2.5
 MIN_BEACON_DUCK_SCALE = 0.58
 STALE_COLLIDER_TIMEOUT_NS = 2_500_000_000
 IMPACT_COOLDOWN_S = 0.9
@@ -175,6 +177,7 @@ class ColliderPoint:
     off_axis_deg: float
     distance_metric: float  # radar distance_norm (SC) or meters (normal space)
     escape_hint_unit: tuple[float, float, float] | None = None
+    is_hazard: bool = False
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -212,6 +215,9 @@ class GuidedBeaconSolution:
     nav_distance_m: float | None = None
     nav_eta_s: float | None = None
     telemetry_source: str = 'hud'
+    intentional_body_approach: bool = False
+    detour_reason: str | None = None
+    detour_alert_chime: bool = False
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -230,6 +236,8 @@ class GuidedBeaconSolution:
             'nav_distance_m': round(self.nav_distance_m, 1) if self.nav_distance_m is not None else None,
             'nav_eta_s': round(self.nav_eta_s, 1) if self.nav_eta_s is not None else None,
             'telemetry_source': self.telemetry_source,
+            'intentional_body_approach': self.intentional_body_approach,
+            'detour_reason': self.detour_reason,
         }
 
 

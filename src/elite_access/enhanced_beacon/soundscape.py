@@ -19,6 +19,8 @@ from .models import (
     ASSETS_DIR,
     COLLIDER_MAX_GAIN,
     ColliderPoint,
+    DETOUR_WARNING_CHIME_GAIN,
+    DETOUR_WARNING_COOLDOWN_S,
     IMPACT_COOLDOWN_S,
     IMPACT_MAX_GAIN,
     MAX_COLLIDER_EMITTERS,
@@ -56,6 +58,39 @@ def _synth_fallback_oneshot(freq_hi: float, freq_lo: float, dur_s: float = 0.45)
         env = math.exp(-5.5 * t_s)
         samples.append(math.sin(two_pi * f * t_s) * env)
     return _encode_wav_mono(samples, sample_rate=SAMPLE_RATE, peak_target=0.65)
+
+
+def _synth_detour_warning_chime(*, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Synthesize a crisp 2-note rising alert chime (F#5 -> B5, ~0.26s)."""
+    dur = 0.26
+    n = max(1, int(sample_rate * dur))
+    samples = [0.0] * n
+    two_pi = 2.0 * math.pi
+    notes = (
+        (0.000, 739.99, 0.090),
+        (0.095, 987.77, 0.140),
+    )
+    for start_t, f0, ndur in notes:
+        s0 = int(start_t * sample_rate)
+        sn = max(1, int(ndur * sample_rate))
+        att = max(1, int(0.005 * sample_rate))
+        rel = max(1, int(0.025 * sample_rate))
+        for j in range(sn):
+            idx = s0 + j
+            if idx >= n:
+                break
+            t_s = j / sample_rate
+            env = math.exp(-9.0 * t_s)
+            if j < att:
+                env *= 0.5 * (1.0 - math.cos(math.pi * j / att))
+            elif j > sn - rel:
+                env *= 0.5 * (1.0 - math.cos(math.pi * (sn - j) / rel))
+            v = (
+                0.85 * math.sin(two_pi * f0 * t_s)
+                + 0.15 * math.exp(-16.0 * t_s) * math.sin(two_pi * (f0 * 2.0) * t_s)
+            )
+            samples[idx] += v * env
+    return _encode_wav_mono(samples, sample_rate=sample_rate, peak_target=0.74)
 
 
 def load_soundscape_wav_bytes(assets_dir: Path = ASSETS_DIR) -> dict[str, bytes]:
@@ -104,6 +139,8 @@ class SynthizerSoundscapeBackend:
         try:
             for key, raw in wav_assets.items():
                 self._buffers[key] = sy.Buffer.from_encoded_data(raw)
+            if 'detour_warning_chime' not in self._buffers:
+                self._buffers['detour_warning_chime'] = sy.Buffer.from_encoded_data(_synth_detour_warning_chime())
             for _ in range(self._max_emitters):
                 src = sy.Source3D(self._ctx, sy.PannerStrategy.HRTF)
                 if hasattr(sy, 'DistanceModel') and hasattr(src, 'distance_model'):
@@ -133,6 +170,13 @@ class SynthizerSoundscapeBackend:
                 keep.append((exp, src, gen))
         self._oneshots = keep
 
+    def reap_oneshots(self) -> bool:
+        """Reap expired oneshot handles and return whether any remain active."""
+        if self._closed:
+            return False
+        self._reap_oneshots()
+        return bool(self._oneshots)
+
     def set_emitter(
         self,
         slot_idx: int,
@@ -155,6 +199,7 @@ class SynthizerSoundscapeBackend:
             src.gain.value = 0.0
             return
         if slot['kind'] != kind or slot['gen'] is None:
+            src.gain.value = 0.0
             old_gen = slot['gen']
             if old_gen is not None:
                 try:
@@ -191,7 +236,7 @@ class SynthizerSoundscapeBackend:
         gen = self._sy.BufferGenerator(self._ctx)
         gen.buffer.value = buf
         src.add_generator(gen)
-        ttl = 1.75 if kind == 'collision_impact' else 1.25
+        ttl = 1.75 if kind == 'collision_impact' else (0.65 if kind == 'detour_warning_chime' else 1.25)
         self._oneshots.append((time.monotonic() + ttl, src, gen))
 
     def close(self) -> None:
@@ -282,11 +327,14 @@ class ColliderSoundscapeEngine:
         self._last_impact_mono = -1e9
 
         self._slot_state: list[dict[str, Any]] = [
-            {'kind': None, 'vec': (0.0, 1.0, 0.0), 'gain': 0.0, 'pitch': 1.0}
+            {'cid': None, 'kind': None, 'vec': (0.0, 1.0, 0.0), 'gain': 0.0, 'pitch': 1.0}
             for _ in range(self._max_emitters)
         ]
+        self._oneshot_reap_until_mono = 0.0
         self._impact_count = 0
         self._path_clear_count = 0
+        self._last_detour_warn_mono = -1e9
+        self._detour_warning_count = 0
 
     def _ensure_backend(self) -> bool:
         with self._lock:
@@ -447,6 +495,20 @@ class ColliderSoundscapeEngine:
             self._ensure_thread_locked()
             self._cond.notify_all()
 
+    def play_detour_warning_chime(self, *, now_mono: float | None = None) -> bool:
+        now = time.monotonic() if now_mono is None else float(now_mono)
+        with self._cond:
+            if self._closed or self._backend_error is not None or not self._context_allows_locked():
+                return False
+            if (now - self._last_detour_warn_mono) < DETOUR_WARNING_COOLDOWN_S:
+                return False
+            self._last_detour_warn_mono = now
+            self._pending_oneshots.append(('detour_warning_chime', (0.0, self._radius, 0.0), DETOUR_WARNING_CHIME_GAIN))
+            self._detour_warning_count += 1
+            self._ensure_thread_locked()
+            self._cond.notify_all()
+            return True
+
     def play_impact(
         self,
         position_unit: tuple[float, float, float] | None = None,
@@ -498,37 +560,94 @@ class ColliderSoundscapeEngine:
                 oneshots = list(self._pending_oneshots) if self._context_allows_locked() else []
                 self._pending_oneshots.clear()
 
+                assigned: dict[int, ColliderPoint] = {}
+                used_slots: set[int] = set()
+                unmatched: list[ColliderPoint] = []
+                # Pass 1: exact collider_id + kind match keeps moving bodies pinned to their slot.
+                for c in targets:
+                    hit = next(
+                        (i for i in range(self._max_emitters)
+                         if i not in used_slots
+                         and self._slot_state[i]['cid'] == c.collider_id
+                         and self._slot_state[i]['kind'] == c.kind),
+                        None,
+                    )
+                    if hit is not None:
+                        assigned[hit] = c
+                        used_slots.add(hit)
+                    else:
+                        unmatched.append(c)
+                # Pass 2: reuse any unclaimed active slot of the same kind.
+                rem_targets: list[ColliderPoint] = []
+                for c in unmatched:
+                    hit = next(
+                        (i for i in range(self._max_emitters)
+                         if i not in used_slots
+                         and self._slot_state[i]['kind'] == c.kind
+                         and self._slot_state[i]['gain'] > 0.005),
+                        None,
+                    )
+                    if hit is not None:
+                        assigned[hit] = c
+                        used_slots.add(hit)
+                    else:
+                        rem_targets.append(c)
+                # Pass 3: prefer silent unclaimed slots, otherwise quietest unclaimed slot.
+                for c in rem_targets:
+                    avail = [i for i in range(self._max_emitters) if i not in used_slots]
+                    if not avail:
+                        break
+                    silent = [i for i in avail if self._slot_state[i]['gain'] <= 0.005]
+                    pick_idx = silent[0] if silent else min(avail, key=lambda i: self._slot_state[i]['gain'])
+                    assigned[pick_idx] = c
+                    used_slots.add(pick_idx)
+
                 for idx in range(self._max_emitters):
                     st = self._slot_state[idx]
-                    if idx < len(targets):
-                        c = targets[idx]
+                    c = assigned.get(idx)
+                    if c is not None:
                         t_kind = c.kind
                         t_vec = _norm3(c.position_unit)
                         raw_g = float(c.gain) if _is_finite_number(c.gain) else 0.0
                         t_gain = max(0.0, min(COLLIDER_MAX_GAIN, raw_g * COLLIDER_MAX_GAIN))
                         raw_p = float(c.pitch_bend) if _is_finite_number(c.pitch_bend) else 1.0
                         t_pitch = max(0.75, min(1.35, raw_p))
-                        if st['gain'] <= 0.005 or st['kind'] != t_kind:
-                            st['vec'] = t_vec
-                            st['kind'] = t_kind
+                        if st['kind'] is not None and st['kind'] != t_kind and st['gain'] > 0.008:
+                            # Crossfade through zero before swapping the underlying buffer generator.
+                            st['gain'] *= 0.45
+                            if st['gain'] <= 0.008:
+                                st['gain'] = 0.0
+                                st['kind'] = t_kind
+                                st['cid'] = c.collider_id
+                                st['vec'] = t_vec
                         else:
-                            av = 0.35
-                            st['vec'] = _norm3((
-                                st['vec'][0] + (t_vec[0] - st['vec'][0]) * av,
-                                st['vec'][1] + (t_vec[1] - st['vec'][1]) * av,
-                                st['vec'][2] + (t_vec[2] - st['vec'][2]) * av,
-                            ))
-                        ag = 0.25 if t_gain > st['gain'] else 0.32
-                        st['gain'] += (t_gain - st['gain']) * ag
-                        st['pitch'] += (t_pitch - st['pitch']) * 0.25
+                            if st['gain'] <= 0.005 or st['kind'] != t_kind:
+                                st['vec'] = t_vec
+                                st['kind'] = t_kind
+                                st['cid'] = c.collider_id
+                            else:
+                                st['cid'] = c.collider_id
+                                av = 0.35
+                                st['vec'] = _norm3((
+                                    st['vec'][0] + (t_vec[0] - st['vec'][0]) * av,
+                                    st['vec'][1] + (t_vec[1] - st['vec'][1]) * av,
+                                    st['vec'][2] + (t_vec[2] - st['vec'][2]) * av,
+                                ))
+                            ag = 0.25 if t_gain > st['gain'] else 0.32
+                            st['gain'] += (t_gain - st['gain']) * ag
+                            st['pitch'] += (t_pitch - st['pitch']) * 0.25
                     else:
                         st['gain'] *= 0.62
                         if st['gain'] < 0.008:
                             st['gain'] = 0.0
                             st['kind'] = None
+                            st['cid'] = None
                     vx, vy, vz = st['vec']
                     pos = (vx * self._radius, vy * self._radius, vz * self._radius)
                     emitter_cmds.append((idx, st['kind'], pos, st['gain'], st['pitch']))
+
+                if oneshots and callable(getattr(backend, 'reap_oneshots', None)):
+                    self._oneshot_reap_until_mono = max(self._oneshot_reap_until_mono, time.monotonic() + 2.0)
 
             try:
                 for idx, kind, pos, gain, pitch in emitter_cmds:
@@ -540,18 +659,54 @@ class ColliderSoundscapeEngine:
                     self._backend_error = type(exc).__name__
                     self._enabled = False
                     self._pending_oneshots.clear()
+                    self._oneshot_reap_until_mono = 0.0
                     for st in self._slot_state:
                         st['gain'] = 0.0
                         st['kind'] = None
+                        st['cid'] = None
                     self._cond.notify_all()
+
+    def _reap_backend_oneshots(self) -> None:
+        with self._backend_lock:
+            with self._lock:
+                backend = self._backend
+                if backend is None or self._closed:
+                    self._oneshot_reap_until_mono = 0.0
+                    return
+                reap_fn = getattr(backend, 'reap_oneshots', None)
+            if not callable(reap_fn):
+                with self._lock:
+                    self._oneshot_reap_until_mono = 0.0
+                return
+            try:
+                still_active = bool(reap_fn())
+            except Exception:
+                still_active = False
+            with self._lock:
+                if still_active:
+                    self._oneshot_reap_until_mono = time.monotonic() + 0.5
+                else:
+                    self._oneshot_reap_until_mono = 0.0
 
     def _audio_loop(self) -> None:
         while True:
+            do_reap = False
             with self._cond:
                 while not self._stop.is_set() and not self._should_tick_locked():
-                    self._cond.wait()
+                    reap_at = self._oneshot_reap_until_mono
+                    if reap_at > 0.0:
+                        rem = reap_at - time.monotonic()
+                        if rem <= 0.0:
+                            do_reap = True
+                            break
+                        self._cond.wait(min(0.5, rem))
+                    else:
+                        self._cond.wait()
                 if self._stop.is_set():
                     return
+            if do_reap:
+                self._reap_backend_oneshots()
+                continue
             self.step_once()
             with self._cond:
                 if self._stop.is_set():
@@ -568,6 +723,7 @@ class ColliderSoundscapeEngine:
                 'active_colliders': len(self._target_colliders) if self._context_allows_locked() else 0,
                 'impact_count': self._impact_count,
                 'path_clear_count': self._path_clear_count,
+                'detour_warning_count': self._detour_warning_count,
             }
 
     def close(self) -> None:

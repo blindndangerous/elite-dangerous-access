@@ -382,6 +382,7 @@ class StarAvoidanceAdvisor:
         supercruise: bool = False,
         body_is_planet: bool = False,
         suppress_planet_looming: bool = False,
+        intentional_body_approach: bool = False,
         audio_evasion_active: bool = False,
         suppress_speech: bool = False,
         now_mono: float | None = None,
@@ -476,13 +477,16 @@ class StarAvoidanceAdvisor:
                     or scooping
                 )
                 impact_trigger = bool(impact and not (is_planet and suppress_planet_looming))
-                danger = bool(
-                    thermal_trigger
-                    or impact_trigger
-                    or obscured
-                    or looming_ahead
-                    or (is_hazard_sphere and not behind_safe)
-                )
+                if intentional_body_approach:
+                    danger = bool(thermal_trigger or impact_trigger or obscured)
+                else:
+                    danger = bool(
+                        thermal_trigger
+                        or impact_trigger
+                        or obscured
+                        or looming_ahead
+                        or (is_hazard_sphere and not behind_safe)
+                    )
         else:
             # Normal space: only active thermal emergency next to a real hot/hazard star.
             danger = bool(

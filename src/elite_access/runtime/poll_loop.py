@@ -1,6 +1,7 @@
 """ProductWorker main polling loop, command processing, and recovery maintenance."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import re
 import threading
 import time
@@ -82,7 +83,9 @@ class PollLoopMixin:
         self._current_star_body_id = None
         self._current_star_body_name = None
         self._current_system_address = None
-        self._arrival_auto_target = None
+        self._star_neighborhood_active = False
+        self._star_clear_since_mono = None
+        self._set_arrival_auto_target(None)
         self._cached_status_dest = (False, None)
         self._supercruise_exit_grace_until_mono = 0.0
         self._last_generic_hud_message = None
@@ -139,25 +142,39 @@ class PollLoopMixin:
         if isinstance(self.provider, UIProvider):
             self.provider.reset_ship_computer_state()
 
+    def _set_arrival_auto_target(self, value: dict | None) -> None:
+        with getattr(self, '_enhanced_lock', None) or nullcontext():
+            self._arrival_auto_target = value
+
     def _record_star_body_meta(self, payload: dict, *, clear_first: bool = False) -> None:
         if clear_first:
             self._current_star_body_id = None
             self._current_star_body_name = None
             self._current_system_address = None
+            self._star_neighborhood_active = False
+            self._star_clear_since_mono = None
         sys_addr = payload.get('SystemAddress')
         if type(sys_addr) is int and sys_addr > 0:
             prev_sys = getattr(self, '_current_system_address', None)
             if not clear_first and prev_sys not in (None, sys_addr):
                 self._current_star_body_id = None
                 self._current_star_body_name = None
+                self._star_neighborhood_active = False
+                self._star_clear_since_mono = None
             self._current_system_address = sys_addr
-        if payload.get('BodyType') == 'Star':
+        btype = payload.get('BodyType')
+        if btype == 'Star':
+            self._star_neighborhood_active = True
+            self._star_clear_since_mono = None
             bid = payload.get('BodyID')
             if type(bid) is int:
                 self._current_star_body_id = bid
             bname = payload.get('Body')
             if isinstance(bname, str) and bname.strip():
                 self._current_star_body_name = bname.strip()
+        elif btype in ('Planet', 'Station', 'PlanetaryRing'):
+            self._star_neighborhood_active = False
+            self._star_clear_since_mono = None
 
     def _announce_access_limits(self, menu_reason) -> None:
         """Speak build support once per cycle, then any menu-reading block once per reason."""
@@ -343,26 +360,27 @@ class PollLoopMixin:
                                 self.post_jump_avoidance.set_ship_name(self._current_ship_name)
                     elif ev_kind in ('NavRoute', 'NavRouteClear'):
                         if ev_kind == 'NavRoute':
-                            self._arrival_auto_target = None
+                            self._set_arrival_auto_target(None)
                         self._last_companion_poll = 0.0
                         self._poll_companions(time.monotonic())
                     elif ev_kind == 'FSDTarget':
-                        arr_st = getattr(self, '_arrival_auto_target', None)
-                        if isinstance(arr_st, dict):
-                            ft_sys = ev_payload.get('SystemAddress')
-                            ft_name = ev_payload.get('Name')
-                            arr_sys = arr_st.get('system_address')
-                            arr_name = arr_st.get('system_name')
-                            same_sys = (
-                                (type(ft_sys) is int and type(arr_sys) is int and ft_sys == arr_sys)
-                                or (
-                                    isinstance(ft_name, str) and ft_name.strip()
-                                    and isinstance(arr_name, str) and arr_name.strip()
-                                    and ft_name.strip().casefold() == arr_name.strip().casefold()
+                        with getattr(self, '_enhanced_lock', None) or nullcontext():
+                            arr_st = getattr(self, '_arrival_auto_target', None)
+                            if isinstance(arr_st, dict):
+                                ft_sys = ev_payload.get('SystemAddress')
+                                ft_name = ev_payload.get('Name')
+                                arr_sys = arr_st.get('system_address')
+                                arr_name = arr_st.get('system_name')
+                                same_sys = (
+                                    (type(ft_sys) is int and type(arr_sys) is int and ft_sys == arr_sys)
+                                    or (
+                                        isinstance(ft_name, str) and ft_name.strip()
+                                        and isinstance(arr_name, str) and arr_name.strip()
+                                        and ft_name.strip().casefold() == arr_name.strip().casefold()
+                                    )
                                 )
-                            )
-                            if not same_sys:
-                                self._arrival_auto_target = None
+                                if not same_sys:
+                                    self._arrival_auto_target = None
                     elif ev_kind == 'DockingGranted':
                         self._docking_granted_active = True
                         pad_val = ev_payload.get('LandingPad')
@@ -407,7 +425,9 @@ class PollLoopMixin:
                             self._current_star_body_id = None
                             self._current_star_body_name = None
                             self._current_system_address = None
-                            self._arrival_auto_target = None
+                            self._star_neighborhood_active = False
+                            self._star_clear_since_mono = None
+                            self._set_arrival_auto_target(None)
                             self._cached_status_dest = (False, None)
                             self._supercruise_exit_grace_until_mono = 0.0
                             raw_sc = ev_payload.get('StarClass')
@@ -455,6 +475,8 @@ class PollLoopMixin:
                             reset_enh(clear_seamless=emergency_star_drop, keep_jump_arrival=False)
                     elif ev_kind == 'ApproachBody':
                         self._near_body_for_escape = True
+                        self._star_neighborhood_active = False
+                        self._star_clear_since_mono = None
                         bid = ev_payload.get('BodyID')
                         self._current_approach_body_id = bid if type(bid) is int else None
                     elif ev_kind in ('SupercruiseEntry', 'FSDJump', 'Docked', 'LeaveBody'):
@@ -470,7 +492,9 @@ class PollLoopMixin:
                             self._star_blocks_forward_path = False
                             if ev_kind == 'Docked':
                                 self._ship_destroyed = False
-                                self._arrival_auto_target = None
+                                self._star_neighborhood_active = False
+                                self._star_clear_since_mono = None
+                                self._set_arrival_auto_target(None)
                                 self._cached_status_dest = (False, None)
                             self._last_generic_hud_message = None
                             self.flight_monitor.reset()
@@ -510,6 +534,8 @@ class PollLoopMixin:
                             if ev_kind == 'Docked':
                                 self.ship_computer_monitor.clear_runtime_faults()
                         if ev_kind in ('FSDJump', 'Docked', 'LeaveBody'):
+                            self._star_neighborhood_active = False
+                            self._star_clear_since_mono = None
                             self.attitude_monitor.reset()
                             self.planetary_monitor.reset()
                             self._orbital_hud_live = False
@@ -526,7 +552,7 @@ class PollLoopMixin:
                             arr_mono = time.monotonic()
                             self._last_fsd_jump_arrival_mono = arr_mono
                             self._cached_status_dest = (False, None)
-                            self._arrival_auto_target = build_arrival_auto_target(ev_payload, now_mono=arr_mono)
+                            self._set_arrival_auto_target(build_arrival_auto_target(ev_payload, now_mono=arr_mono))
                             raw_arr_sys = ev_payload.get('StarSystem')
                             arr_sys = raw_arr_sys.strip() if isinstance(raw_arr_sys, str) and raw_arr_sys.strip() else None
                             raw_arr_cls = ev_payload.get('StarClass')

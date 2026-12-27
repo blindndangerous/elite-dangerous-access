@@ -272,6 +272,8 @@ class ProductWorker(
         self._current_star_body_id: int | None = None
         self._current_star_body_name: str | None = None
         self._current_system_address: int | None = None
+        self._star_neighborhood_active: bool = False
+        self._star_clear_since_mono: float | None = None
         self._arrival_auto_target: dict | None = None
         self._cached_status_dest: tuple[bool, dict | None] = (False, None)
         self._supercruise_exit_grace_until_mono: float = 0.0

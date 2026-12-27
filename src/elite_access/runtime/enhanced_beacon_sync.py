@@ -37,6 +37,12 @@ class EnhancedBeaconSyncMixin:
         if snd is None:
             snd = ColliderSoundscapeEngine(enabled=True)
             self.collider_soundscape = snd
+        elif (
+            getattr(snd, 'enabled', True) is False
+            and callable(getattr(snd, 'set_enabled', None))
+            and not snd.status().get('backend_error')
+        ):
+            snd.set_enabled(True)
         return snd
 
     def _ensure_collider_soundscape(self) -> ColliderSoundscapeEngine | None:
@@ -53,23 +59,14 @@ class EnhancedBeaconSyncMixin:
             return
         ctx = self._snapshot_enhanced_context(from_callback=False)
         in_game_now = bool(ctx.get('in_game', True))
-        fsd_jump_now = bool(
-            ctx.get('fsd_jump', False)
-            or getattr(self, '_hyperspace_jump_in_progress', False)
-        )
+        fsd_jump_now = bool(ctx.get('fsd_jump', False) or getattr(self, '_hyperspace_jump_in_progress', False))
         docked_now = bool(ctx['docked'])
         supercruise_now = bool(ctx['supercruise'])
         docking_comp_now = bool(ctx.get('docking_computer', False))
         gui_focus_now = ctx['gui_focus']
         dash_open_now = bool(ctx['dash_open'])
         is_fg_now = bool(ctx['is_fg'])
-        cockpit_clear = (
-            in_game_now
-            and not docked_now
-            and gui_focus_now in (None, 0)
-            and not dash_open_now
-            and is_fg_now
-        )
+        cockpit_clear = in_game_now and not fsd_jump_now and not docked_now and gui_focus_now in (None, 0) and not dash_open_now and is_fg_now
         if not cockpit_clear or (docking_comp_now and not supercruise_now):
             return
         enh_lock = getattr(self, '_enhanced_lock', None)
@@ -358,10 +355,7 @@ class EnhancedBeaconSyncMixin:
             if callable(in_game_fn)
             else (vehicle_val in ('ship', 'srv', 'fighter'))
         )
-        fsd_jump_now = bool(
-            _val('flight.fsd_jump') is True
-            or getattr(self, '_hyperspace_jump_in_progress', False)
-        )
+        fsd_jump_now = bool(_val('flight.fsd_jump') is True or getattr(self, '_hyperspace_jump_in_progress', False))
         ctx = {
             'in_game': in_game_now,
             'fsd_jump': fsd_jump_now,
@@ -380,6 +374,7 @@ class EnhancedBeaconSyncMixin:
             'body_name': body_name_now,
             'dest_name': dest_name_now,
             'near_planet': near_planet_now,
+            'near_star': bool(getattr(self, '_star_neighborhood_active', False)) and not near_planet_now,
             'approach_bid': getattr(self, '_current_approach_body_id', None),
             'dest_bid': dest_bid_now,
             'star_bid': getattr(self, '_current_star_body_id', None),
@@ -579,12 +574,15 @@ class EnhancedBeaconSyncMixin:
                 landing_approach=landing_approach_now,
                 body_is_planet=near_planet_now,
                 recent_jump_arrival=recent_jump_now,
+                near_star=bool(ctx.get('near_star', False)),
                 impact=impact_now,
                 overheating=overheating_now,
                 scooping=scooping_now,
                 heat_pct=fresh_heat,
                 obscured_armed=obscured_now,
                 dest_is_primary_star=dest_is_primary_star_now,
+                same_body_dest=same_body_dest,
+                arrival_auto_active=bool(getattr(self, '_arrival_auto_target', None) is not None),
             )
             self._latest_enhanced_solution = solution
             if not is_bg and isinstance(getattr(self, 'state', None), dict):
@@ -623,38 +621,30 @@ class EnhancedBeaconSyncMixin:
                 heat_pct=fresh_heat,
                 obscured_now=obscured_now,
             )
-            play_clear_chime = bool(solution.path_just_cleared and not preserve_escape_vec)
             sb = getattr(self, 'spatial_beacon', None)
             beacon_live = bool(sb is not None and sb.enabled)
+            play_clear_chime = bool(solution.path_just_cleared and not preserve_escape_vec)
+            play_warn_chime = bool(beacon_live and getattr(solution, 'detour_alert_chime', False) and not preserve_escape_vec)
 
             # 1. Update 3D collider soundscape (muted during normal-space docking computer;
             #    omit hazard_star loop while the safe-direction guide beacon is off so players
             #    never hear an orphaned star-location rumble without a guide tone).
-            cockpit_clear = (
-                in_game_now
-                and not docked_now
-                and gui_focus_now in (None, 0)
-                and not dash_open_now
-                and is_fg_now
-            )
+            cockpit_clear = in_game_now and not docked_now and gui_focus_now in (None, 0) and not dash_open_now and is_fg_now
             soundscape_allowed = cockpit_clear and not (docking_comp_now and not supercruise_now)
             soundscape_colliders = (
                 solution.colliders
                 if beacon_live
                 else tuple(c for c in solution.colliders if c.kind != 'hazard_star')
             )
-            if getattr(self, '_proximity_audio_enabled', True) and soundscape_allowed and (soundscape_colliders or play_clear_chime):
+            if getattr(self, '_proximity_audio_enabled', True) and soundscape_allowed and (soundscape_colliders or play_clear_chime or play_warn_chime):
                 snd = self._ensure_collider_soundscape_locked()
                 if snd is not None:
-                    snd.update_context(
-                        docked=docked_now,
-                        gui_focus=gui_focus_now,
-                        dashboard_open=dash_open_now,
-                        foreground=is_fg_now,
-                    )
+                    snd.update_context(docked=docked_now, gui_focus=gui_focus_now, dashboard_open=dash_open_now, foreground=is_fg_now)
                     snd.update_colliders(soundscape_colliders)
                     if play_clear_chime:
                         snd.play_path_clear_chime()
+                    if play_warn_chime and callable(getattr(snd, 'play_detour_warning_chime', None)):
+                        snd.play_detour_warning_chime()
                     if not is_bg and isinstance(getattr(self, 'state', None), dict):
                         self.state['collider_soundscape'] = snd.status()
             else:
@@ -718,13 +708,19 @@ class EnhancedBeaconSyncMixin:
             ):
                 countdown = getattr(self, 'turn_countdown', None)
                 if countdown is not None:
-                    if post_jump_speech_quiet and not cd_path_clear:
+                    sol_reason = getattr(solution, 'detour_reason', None)
+                    cd_danger = bool(
+                        not preserve_escape_vec and solution.detour_entered
+                        and sol_reason in ('thermal', 'impact', 'ultra_close')
+                    )
+                    if post_jump_speech_quiet and not cd_path_clear and not cd_danger:
                         countdown.reset()
                     else:
                         cue = countdown.update(
                             effective_cmp,
                             detour_active=(False if preserve_escape_vec else solution.detour_active),
                             detour_kind=(None if preserve_escape_vec else solution.detour_kind),
+                            detour_reason=(None if preserve_escape_vec else sol_reason),
                             detour_entered=(False if preserve_escape_vec else solution.detour_entered),
                             path_just_cleared=cd_path_clear,
                             verbosity=verbosity,

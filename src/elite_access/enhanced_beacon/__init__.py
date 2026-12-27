@@ -1,6 +1,7 @@
 """Enhanced 3D Beacon package: unified collider soundscape, predictive avoidance flow, and turn countdown."""
 from __future__ import annotations
 
+from .body_approach import resolve_intentional_body_lock
 from .geometry import (
     THERMAL_ESCAPE_ENTER_HEAT_PCT,
     THERMAL_ESCAPE_EXIT_HEAT_PCT,
@@ -17,6 +18,8 @@ from .models import (
     ASSETS_DIR,
     COLLIDER_MAX_GAIN,
     ColliderPoint,
+    DETOUR_WARNING_CHIME_GAIN,
+    DETOUR_WARNING_COOLDOWN_S,
     GuidedBeaconSolution,
     IMPACT_COOLDOWN_S,
     IMPACT_MAX_GAIN,
@@ -50,6 +53,8 @@ __all__ = [
     'COLLIDER_MAX_GAIN',
     'ColliderPoint',
     'ColliderSoundscapeEngine',
+    'DETOUR_WARNING_CHIME_GAIN',
+    'DETOUR_WARNING_COOLDOWN_S',
     'EnhancedBeaconRouter',
     'GuidedBeaconSolution',
     'IMPACT_COOLDOWN_S',
@@ -71,6 +76,7 @@ __all__ = [
     'min_angle_on_arc_deg',
     'parse_speed_lookahead_scale',
     'project_outside_cone',
+    'resolve_intentional_body_lock',
     'ship_angular_speed_deg_s',
     'ship_local_linear_velocity',
     'slew_unit_vec',
