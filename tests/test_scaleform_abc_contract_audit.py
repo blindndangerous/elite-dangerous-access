@@ -485,6 +485,13 @@ class TestScaleformAbcContractAudit(unittest.TestCase):
             tips = {row['short']: row['covered'] for row in report['categories']['visibility_tooltips']}
             self.assertFalse(tips['TooltipHost'])
 
+    def test_default_scaleform_dir_resolves_to_layered_package(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            abc_dir = Path(tmp) / 'abc'
+            abc_dir.mkdir()
+            rc = audit_scaleform_contracts.main(['--abc-dir', str(abc_dir)])
+            self.assertEqual(rc, 0)
+
 
 if __name__ == '__main__':
     unittest.main()
