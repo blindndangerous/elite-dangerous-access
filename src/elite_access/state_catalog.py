@@ -109,6 +109,7 @@ _DEFS = [
     StateDefinition('position.longitude', '경도', 'Longitude', '도', 'degrees'),
     StateDefinition('position.altitude', '고도', 'Altitude', '미터', 'm'),
     StateDefinition('position.altitude_mean_radius', '평균 반지름 기준 고도', 'Altitude from mean radius'),
+    StateDefinition('position.gravity', '중력', 'Gravity', 'G', 'G'),
     StateDefinition('location.system', '성계', 'System', policy='journal_transition_ttl'),
     StateDefinition('location.star_pos', '성계 좌표', 'System Coordinates', policy='journal_transition_ttl'),
     StateDefinition('location.station', '정거장', 'Station', policy='journal_transition_ttl'),
@@ -279,6 +280,7 @@ _STATUS_POSITION_FIELDS: tuple[tuple[str, str, float | None, float | None], ...]
     ('position.latitude', 'Latitude', -90, 90),
     ('position.longitude', 'Longitude', -180, 180),
     ('position.altitude', 'Altitude', None, None),
+    ('position.gravity', 'Gravity', 0, None),
 )
 _VEHICLE_CONTEXT_BITS: tuple[tuple[int, str], ...] = (
     (24, 'ship'),

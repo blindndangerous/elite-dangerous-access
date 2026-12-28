@@ -579,6 +579,7 @@ class FlightMonitorsMixin:
                 hud_snap=hud_snap,
                 compass_snap=compass_snap,
                 verbosity=verbosity,
+                bindings=getattr(self, 'bindings', None),
             )
             self._orbital_hold_level = cue_res.hold_level
             if cue_res.terrain_ready_chime:
@@ -602,6 +603,7 @@ class FlightMonitorsMixin:
                 hud_snap=hud_snap,
                 compass_snap=compass_snap,
                 verbosity=verbosity,
+                bindings=getattr(self, 'bindings', None),
             )
             self._orbital_hold_level = cue_res.hold_level
             for text, prio, key in cue_res.alerts:
