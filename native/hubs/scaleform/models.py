@@ -531,6 +531,9 @@ class OrbitalHudSnapshot:
     landing_feedback: str | None = None
     rate_of_descent_shown: bool = False
     rate_of_descent_danger: bool = False
+    spectrometer_shown: bool = False
+    spectrometer_sweep_x: float | None = None
+    spectrometer_signals: tuple[SpectrometerSignalSnapshot, ...] = ()
     validated: bool = False
     elapsed_ms: int = 0
     request_count: int = 0
@@ -560,6 +563,9 @@ class OrbitalHudSnapshot:
             'landing_feedback': self.landing_feedback,
             'rate_of_descent_shown': self.rate_of_descent_shown,
             'rate_of_descent_danger': self.rate_of_descent_danger,
+            'spectrometer_shown': self.spectrometer_shown,
+            'spectrometer_sweep_x': self.spectrometer_sweep_x,
+            'spectrometer_signals': [s.to_record() for s in self.spectrometer_signals],
             'validated': self.validated,
             'elapsed_ms': self.elapsed_ms,
             'request_count': self.request_count,
@@ -787,4 +793,22 @@ class SurvivalHudSnapshot:
             'validated': self.validated,
             'elapsed_ms': self.elapsed_ms,
             'request_count': self.request_count,
+        }
+
+
+@dataclass(frozen=True)
+class SpectrometerSignalSnapshot:
+    """Verified read-only snapshot of one model::Signal in OrbitalHudApp.spectrometer."""
+
+    bit_data: int = 0
+    strength: float = 0.0
+    descriptor: int = 0
+    is_noise: bool = False
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            'bit_data': self.bit_data,
+            'strength': self.strength,
+            'descriptor': self.descriptor,
+            'is_noise': self.is_noise,
         }

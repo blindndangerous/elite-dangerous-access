@@ -6,7 +6,11 @@ import re
 import struct
 
 from elite_access.native_client import NativeReadError
-from native.hubs.scaleform.constants import is_scaleform_build_supported
+from native.hubs.scaleform.constants import (
+    VECTOR_OBJECT_VTABLE,
+    VECTOR_STORAGE_VTABLE,
+    is_scaleform_build_supported,
+)
 from native.collector.packet_session import Limits, identity_key, number
 from native.hubs.scaleform.discovery_packet import DiscoveryPacket
 from native.collector.packet_session import PacketAnchorChanged
@@ -22,13 +26,22 @@ from native.hubs.scaleform.hud._fast_root import (
 from native.hubs.scaleform.hud.compass_math import _DISPLAY_GEOM_PTR_OFFSET
 from native.hubs.scaleform.labels import _short_class_name
 from native.hubs.scaleform.memory import (
+    _AS3_USER_LIMIT,
     _cached_class_name,
     _io_read_many,
     _read_field_fast,
+    _read_many_chunked,
     _read_number_field,
+    _read_plain_ref_ptr,
     _read_reference_fast,
+    _resolve_slot_offset,
 )
-from native.hubs.scaleform.models import OrbitalHudSnapshot, UIReadAborted, UISessionCache
+from native.hubs.scaleform.models import (
+    OrbitalHudSnapshot,
+    SpectrometerSignalSnapshot,
+    UIReadAborted,
+    UISessionCache,
+)
 from native.hubs.scaleform.resources import (
     _finish_packet,
     _read_registered_resources_fast,
@@ -77,6 +90,9 @@ def parse_gravity_g(text: str | None) -> float | None:
 _ORBITAL_MOVIECLIP_DISPLAY_VTABLE_RVA = 0x4E9D4C8
 _ORBITAL_MOVIECLIP_FRAME_UNLIT_DANGER = 2
 _ORBITAL_MOVIECLIP_FRAME_LIT_DANGER = 4
+_SIGNAL_VALUE_KIND_OBJECT = 0x0C
+_MAX_SPECTROMETER_SIGNALS = 32
+_MAX_SPECTROMETER_VECTOR_LEN = 256
 
 
 def _read_orbital_pip_frames(
@@ -226,6 +242,185 @@ def _read_display_rotation_deg(io, display_addr: int, as3_addr: int) -> float | 
     return None
 
 
+def _read_display_x_px(io, display_addr: int, as3_addr: int) -> float | None:
+    """Read Scaleform DisplayObjectBase::pGeomData->X (int32 twips at +0x00) in pixels."""
+    try:
+        geom_raw = io.read(
+            display_addr + _DISPLAY_GEOM_PTR_OFFSET, 8, as3_addr + 0x88, display_addr, 0xe8,
+        )
+        if not isinstance(geom_raw, (bytes, bytearray)) or len(geom_raw) != 8:
+            return None
+        geom_ptr = struct.unpack('<Q', geom_raw)[0]
+        if not geom_ptr or (geom_ptr & 7) or not (0x10000 <= geom_ptr < _AS3_USER_LIMIT):
+            return None
+        xy_raw = io.read(geom_ptr, 4, display_addr + _DISPLAY_GEOM_PTR_OFFSET, geom_ptr, 0x18)
+        if not isinstance(xy_raw, (bytes, bytearray)) or len(xy_raw) != 4:
+            return None
+        raw_x = struct.unpack('<i', xy_raw)[0]
+        x_px = round(float(raw_x) / 20.0, 2)
+        if not math.isfinite(x_px) or not (-100000.0 <= x_px <= 100000.0):
+            return None
+        return x_px
+    except (UIReadAborted, PacketAnchorChanged):
+        raise
+    except (NativeReadError, Exception):
+        return None
+
+
+def _read_spectrometer_signals(
+    graph: DiscoveryPacket,
+    spec_ref: dict,
+    cache: UISessionCache | None,
+) -> tuple[SpectrometerSignalSnapshot, ...]:
+    """Read bounded typed Vector.<model::Signal> elements from Spectrometer.signalsInThisSlice."""
+    io = getattr(graph, 'io', None)
+    if io is None or not hasattr(graph, 'ensure_catalog'):
+        raw_list = (spec_ref.get('values') or {}).get('signalsInThisSlice')
+        if not isinstance(raw_list, (list, tuple)):
+            return ()
+        out: list[SpectrometerSignalSnapshot] = []
+        for entry in raw_list[:_MAX_SPECTROMETER_SIGNALS]:
+            if isinstance(entry, SpectrometerSignalSnapshot):
+                out.append(entry)
+            elif isinstance(entry, dict):
+                vals = entry.get('values') if isinstance(entry.get('values'), dict) else entry
+                bd = vals.get('bitData', 0)
+                st = vals.get('strength', 0.0)
+                desc = vals.get('descriptor', 0)
+                noise = vals.get('isNoise', False)
+                if (type(bd) is int and type(desc) is int and isinstance(noise, bool)
+                        and isinstance(st, (int, float)) and not isinstance(st, bool) and math.isfinite(st)):
+                    out.append(SpectrometerSignalSnapshot(
+                        bit_data=bd,
+                        strength=round(float(st), 4),
+                        descriptor=desc,
+                        is_noise=noise,
+                    ))
+        return tuple(out)
+
+    module_base = getattr(graph, 'base', None)
+    if type(module_base) is not int or module_base <= 0:
+        return ()
+    vector = _read_plain_ref_ptr(
+        graph,
+        spec_ref['as3'],
+        spec_ref['owner_slot'],
+        spec_ref['traits'],
+        'signalsInThisSlice',
+        cache,
+        storage_kinds=('reference_wrapper', 'object_pointer'),
+    )
+    if vector is None:
+        return ()
+    vec_addr, vec_slot = vector
+    if not 0x10000 <= vec_addr < _AS3_USER_LIMIT or (vec_addr & 7):
+        return ()
+    try:
+        head = io.read(vec_addr, 0x78, vec_slot, vec_addr, 0x78)
+        if len(head) != 0x78:
+            return ()
+        vt = struct.unpack_from('<Q', head, 0)[0]
+        storage_vt = struct.unpack_from('<Q', head, 0x40)[0]
+        values_ptr, length = struct.unpack_from('<2Q', head, 0x58)
+        if vt != module_base + VECTOR_OBJECT_VTABLE or storage_vt != module_base + VECTOR_STORAGE_VTABLE:
+            return ()
+        if length == 0:
+            return ()
+        if length > _MAX_SPECTROMETER_VECTOR_LEN or not 0x10000 <= values_ptr < _AS3_USER_LIMIT or (values_ptr & 7):
+            return ()
+        read_count = min(length, _MAX_SPECTROMETER_SIGNALS)
+        raw = io.read(values_ptr, read_count * 32, vec_addr + 0x58, values_ptr, read_count * 32)
+        if len(raw) != read_count * 32:
+            return ()
+    except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+        raise
+    except Exception:
+        return ()
+
+    elem_ptrs: list[tuple[int, int]] = []
+    for idx in range(read_count):
+        flags = struct.unpack_from('<I', raw, idx * 32)[0]
+        ptr = struct.unpack_from('<Q', raw, idx * 32 + 16)[0]
+        if ((flags & 0x1F) != _SIGNAL_VALUE_KIND_OBJECT
+                or (flags & 0x200)
+                or not 0x10000 <= ptr < _AS3_USER_LIMIT
+                or (ptr & 7)):
+            continue
+        elem_ptrs.append((ptr, values_ptr + idx * 32 + 16))
+    if not elem_ptrs:
+        return ()
+
+    try:
+        tr_raws = _read_many_chunked(
+            io, tuple((ptr + 0x28, 8, slot, ptr, 0x90) for ptr, slot in elem_ptrs),
+        )
+    except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+        raise
+    except Exception:
+        return ()
+
+    instances = getattr(graph, 'instances', None)
+    verified_items: list[tuple[dict, int, int, int, int]] = []
+    for (ptr, slot), tr_raw in zip(elem_ptrs, tr_raws):
+        if len(tr_raw) != 8:
+            continue
+        traits = struct.unpack('<Q', tr_raw)[0]
+        if not 0x10000 <= traits < _AS3_USER_LIMIT or (traits & 7):
+            continue
+        sig_obj = {'as3': ptr, 'owner_slot': slot, 'traits': traits}
+        if isinstance(instances, dict) and ptr not in instances:
+            instances[ptr] = sig_obj
+        try:
+            cls_name = _cached_class_name(graph, sig_obj, cache)
+        except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+            raise
+        except Exception:
+            continue
+        if cls_name != 'model::Signal':
+            continue
+        off_bd = _resolve_slot_offset(graph, sig_obj, 'bitData', 'int32', cache)
+        off_st = _resolve_slot_offset(graph, sig_obj, 'strength', 'number', cache)
+        off_desc = _resolve_slot_offset(graph, sig_obj, 'descriptor', 'int32', cache)
+        off_noise = _resolve_slot_offset(graph, sig_obj, 'isNoise', 'boolean', cache)
+        if None in (off_bd, off_st, off_desc, off_noise):
+            continue
+        verified_items.append((sig_obj, off_bd, off_st, off_desc, off_noise))
+
+    if not verified_items:
+        return ()
+
+    field_keys: list[tuple[int, int, int, int, int]] = []
+    for sig_obj, off_bd, off_st, off_desc, off_noise in verified_items:
+        as3, slot = sig_obj['as3'], sig_obj['owner_slot']
+        field_keys.append((as3 + off_bd, 4, slot, as3, off_bd + 4))
+        field_keys.append((as3 + off_st, 8, slot, as3, off_st + 8))
+        field_keys.append((as3 + off_desc, 4, slot, as3, off_desc + 4))
+        field_keys.append((as3 + off_noise, 1, slot, as3, off_noise + 1))
+    try:
+        f_raws = _read_many_chunked(io, tuple(field_keys))
+    except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+        raise
+    except Exception:
+        return ()
+
+    signals: list[SpectrometerSignalSnapshot] = []
+    for idx in range(len(verified_items)):
+        bd_raw, st_raw, desc_raw, noise_raw = f_raws[idx * 4:(idx + 1) * 4]
+        if (len(bd_raw) != 4 or len(st_raw) != 8 or len(desc_raw) != 4
+                or len(noise_raw) != 1 or noise_raw[0] not in (0, 1)):
+            continue
+        strength = struct.unpack('<d', st_raw)[0]
+        if not math.isfinite(strength):
+            continue
+        signals.append(SpectrometerSignalSnapshot(
+            bit_data=struct.unpack('<i', bd_raw)[0],
+            strength=round(float(strength), 4),
+            descriptor=struct.unpack('<i', desc_raw)[0],
+            is_noise=(noise_raw[0] == 1),
+        ))
+    return tuple(signals)
+
+
 def read_orbital_hud(
     session,
     *,
@@ -278,6 +473,9 @@ def read_orbital_hud(
     landing_feedback: str | None = None
     rate_of_descent_shown = False
     rate_of_descent_danger = False
+    spectrometer_shown = False
+    spectrometer_sweep_x: float | None = None
+    spectrometer_signals: tuple[SpectrometerSignalSnapshot, ...] = ()
     packet_end = None
     failed = False
 
@@ -288,6 +486,7 @@ def read_orbital_hud(
         nonlocal landing_guide_shown, landing_guide_state, suitable_terrain, landing_locked
         nonlocal pitch_lock_ratio, roll_lock_ratio, landing_feedback
         nonlocal rate_of_descent_shown, rate_of_descent_danger
+        nonlocal spectrometer_shown, spectrometer_sweep_x, spectrometer_signals
 
         root_node = graph.nodes.get(root_addr, {})
         is_open = _read_field_fast(graph, root, 'isOpen', 'boolean', cache)
@@ -298,7 +497,10 @@ def read_orbital_hud(
         ref_names: tuple[str, ...] = (
             ('attitudeGauge', 'attitudeContainer', 'topGauge')
             if fast_attitude
-            else ('attitudeGauge', 'attitudeContainer', 'topGauge', 'altimeter', 'landingGuide', 'rateOfDescentGauge')
+            else (
+                'attitudeGauge', 'attitudeContainer', 'topGauge',
+                'altimeter', 'landingGuide', 'rateOfDescentGauge', 'spectrometer',
+            )
         )
         root_refs = _batch_refs(graph, root, ref_names, cache, single_fn=_read_reference_fast)
 
@@ -451,6 +653,27 @@ def read_orbital_hud(
                     if pip_ref is not None and pip_ref.get('own_visible') is not False:
                         rate_of_descent_danger = _has_visible_red_descent_pip(graph, pip_ref, cache)
 
+            # 7. SRV wave scanner (spectrometer)
+            spec_ref = root_refs.get('spectrometer')
+            if spec_ref is not None and spec_ref.get('own_visible') is not False:
+                spec_shown_v = _read_field_fast(graph, spec_ref, '_shown', 'boolean', cache)
+                spectrometer_shown = (spec_shown_v is True)
+                if spectrometer_shown:
+                    sweep_ref = _read_reference_fast(graph, spec_ref, 'sweepLine', cache)
+                    if sweep_ref is not None and sweep_ref.get('own_visible') is not False:
+                        if getattr(graph, 'io', None) is not None and hasattr(graph, 'ensure_catalog'):
+                            disp = sweep_ref.get('display')
+                            as3_addr = sweep_ref.get('as3')
+                            if isinstance(disp, int) and disp and isinstance(as3_addr, int) and as3_addr:
+                                spectrometer_sweep_x = _read_display_x_px(io, disp, as3_addr)
+                        else:
+                            raw_sx = _read_number_field(graph, sweep_ref, 'x', cache)
+                            if raw_sx is None:
+                                raw_sx = (sweep_ref.get('values') or {}).get('x')
+                            if isinstance(raw_sx, (int, float)) and not isinstance(raw_sx, bool) and math.isfinite(raw_sx):
+                                spectrometer_sweep_x = round(float(raw_sx), 2)
+                    spectrometer_signals = _read_spectrometer_signals(graph, spec_ref, cache)
+
         active = bool(att_shown or hdg_shown or alt_shown or landing_guide_shown or rate_of_descent_shown)
 
     try:
@@ -584,6 +807,9 @@ def read_orbital_hud(
         landing_feedback=landing_feedback,
         rate_of_descent_shown=rate_of_descent_shown,
         rate_of_descent_danger=rate_of_descent_danger,
+        spectrometer_shown=spectrometer_shown,
+        spectrometer_sweep_x=spectrometer_sweep_x,
+        spectrometer_signals=spectrometer_signals,
         validated=True,
         elapsed_ms=packet_end.get('elapsed_ms', 0),
         request_count=io.count,
