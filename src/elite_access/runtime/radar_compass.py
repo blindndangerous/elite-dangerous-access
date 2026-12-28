@@ -432,6 +432,8 @@ class RadarCompassMixin:
         base['hardpoints'] = _bool_state('controls.hardpoints')
         base['hud_analysis_mode'] = _bool_state('controls.hud_analysis_mode')
         base['in_danger'] = _bool_state('warning.danger')
+        gui_val = read_val('navigation.gui_focus')
+        base['gui_focus'] = gui_val if type(gui_val) is int else None
         self._cached_flight_flags = base
         self._cached_supercruise_active = bool(base['supercruise'])
         self._cached_combat_context_active = bool(base['hardpoints'] or base['in_danger'])
@@ -476,6 +478,19 @@ class RadarCompassMixin:
         flags = getattr(self, '_cached_flight_flags', None)
         if not isinstance(flags, dict):
             flags = {}
+        gui_focus_now = flags.get('gui_focus') if type(flags.get('gui_focus')) is int else getattr(self, '_last_synced_gui_focus', None)
+        native_fn = getattr(getattr(self, 'provider', None), 'latest_native_status_dict', None)
+        if callable(native_fn):
+            pair = native_fn(max_age_s=6.0)
+            raw_st = pair[0] if (isinstance(pair, tuple) and pair and isinstance(pair[0], dict)) else (pair if isinstance(pair, dict) else None)
+            if isinstance(raw_st, dict) and type(raw_st.get('GuiFocus')) is int:
+                gui_focus_now = raw_st['GuiFocus']
+        if type(gui_focus_now) is not int and not from_callback:
+            owner_tid = getattr(self, '_owner_thread_id', None)
+            read_val = getattr(self, '_read_valid_state', None)
+            if (owner_tid is None or threading.get_ident() == owner_tid) and callable(read_val):
+                gf_val = read_val('navigation.gui_focus')
+                gui_focus_now = gf_val if type(gf_val) is int else None
         has_hostile, has_armed, target_is_ship, target_is_hostile = self._radar_combat_flags()
         eff_src = getattr(effective, 'source', None) if effective is not None else None
         eff_active = bool(effective is not None and getattr(effective, 'active', False))
@@ -490,6 +505,7 @@ class RadarCompassMixin:
             landed=bool(flags.get('landed', False)),
             interdicted=bool(flags.get('interdicted', False)),
             docking_computer=bool(getattr(self, '_docking_computer_active', False)),
+            dss_active=(gui_focus_now == 10),
             cargo_scoop=bool(flags.get('cargo_scoop', False)),
             hardpoints=bool(flags.get('hardpoints', False)),
             hud_analysis_mode=bool(flags.get('hud_analysis_mode', False)),
@@ -587,7 +603,7 @@ class RadarCompassMixin:
                     reset_cd(drain_speech=True)
 
         if sb is not None:
-            sb.update_compass(None if decision.is_mining else effective)
+            sb.update_compass(None if (decision.is_mining or decision.reason == 'dss_mode_lock') else effective)
 
         ca = getattr(self, 'compass_align', None)
         if ca is not None:

@@ -129,6 +129,183 @@ class ExplorationSpeechTests(unittest.TestCase):
             self.assertEqual(self._say('Scan', verbosity='quiet', **PLANET), [])
             self.assertEqual(self._say('Scan', ScanType='Detailed'), [])
             self.assertEqual(self._say('FSSBodySignals', BodyName='X', Signals=None), [])
+            self.assertEqual(self._say('SAAScanComplete', BodyName='', ProbesUsed=4), [])
+            self.assertEqual(self._say('SAASignalsFound', BodyName='X', Signals=None, Genuses=None), [])
+            self.assertEqual(self._say('FSSSignalDiscovered', SignalName='$USS;'), [])
+
+    def test_saa_scan_complete_and_dedup(self):
+        for lang, met, missed, single in (
+            (
+                'ko',
+                '지표면 스캔 완료, AY Indi A 2, 프로브 4개, 효율 목표 6개 달성',
+                '지표면 스캔 완료, AY Indi A 3, 프로브 7개, 효율 목표 6개',
+                '지표면 스캔 완료, AY Indi A 4, 프로브 1개, 효율 목표 4개 달성',
+            ),
+            (
+                'en',
+                'Surface scan complete, AY Indi A 2, 4 probes, efficiency target 6 met',
+                'Surface scan complete, AY Indi A 3, 7 probes, efficiency target 6',
+                'Surface scan complete, AY Indi A 4, 1 probe, efficiency target 4 met',
+            ),
+        ):
+            with self.subTest(lang), self._start(lang):
+                self.assertEqual(
+                    self._say('SAAScanComplete', BodyName='AY Indi A 2', BodyID=9, SystemAddress=1,
+                              ProbesUsed=4, EfficiencyTarget=6),
+                    [met],
+                )
+                self.assertEqual(
+                    self._say('SAAScanComplete', BodyName='AY Indi A 2', BodyID=9, SystemAddress=1,
+                              ProbesUsed=4, EfficiencyTarget=6),
+                    [],
+                )
+                self.assertEqual(
+                    self._say('SAAScanComplete', BodyName='AY Indi A 3', BodyID=10, SystemAddress=1,
+                              ProbesUsed=7, EfficiencyTarget=6),
+                    [missed],
+                )
+                self.assertEqual(
+                    self._say('SAAScanComplete', BodyName='AY Indi A 4', BodyID=11, SystemAddress=1,
+                              ProbesUsed=1, EfficiencyTarget=4),
+                    [single],
+                )
+
+    def test_saa_signals_found_with_genuses_and_scan_dedup_alignment(self):
+        signals = [{'Type': '$SAA_SignalType_Biological;', 'Type_Localised': 'Biological', 'Count': 2}]
+        genuses = [
+            {'Genus': '$Codex_Ent_Stratum_Genus_Name;', 'Genus_Localised': 'Stratum'},
+            {'Genus': '$Codex_Ent_Bacterial_Genus_Name;', 'Genus_Localised': 'Bacterium'},
+            {'Genus': '$Codex_Ent_Unknown_Genus_Name;'},
+        ]
+        for lang, fss_sig, saa_sig, ring_sig in (
+            (
+                'ko',
+                'AY Indi A 2 신호, Biological 2',
+                'AY Indi A 2 지표면 신호, Biological 2, 생물 속 Stratum, Bacterium',
+                'AY Indi A 2 A Ring 지표면 신호, Alexandrite 2',
+            ),
+            (
+                'en',
+                'AY Indi A 2 signals, Biological 2',
+                'AY Indi A 2 surface signals, Biological 2, genuses Stratum, Bacterium',
+                'AY Indi A 2 A Ring surface signals, Alexandrite 2',
+            ),
+        ):
+            with self.subTest(lang), self._start(lang):
+                # FSS Detailed Scan + FSSBodySignals already spoken
+                self.assertEqual(len(self._say('Scan', **PLANET)), 1)
+                body = {'BodyName': 'AY Indi A 2', 'BodyID': 9, 'SystemAddress': 4756844024538}
+                self.assertEqual(self._say('FSSBodySignals', Signals=signals, **body), [fss_sig])
+
+                # DSS mapping writes SAAScanComplete, SAASignalsFound, and a second Detailed Scan:
+                # SAAScanComplete & SAASignalsFound speak independently; second Scan stays silent.
+                self.assertEqual(len(self._say('SAAScanComplete', ProbesUsed=5, EfficiencyTarget=6, **body)), 1)
+                self.assertEqual(self._say('SAASignalsFound', Signals=signals, Genuses=genuses, **body), [saa_sig])
+                self.assertEqual(self._say('SAASignalsFound', Signals=signals, Genuses=genuses, **body), [])
+                self.assertEqual(self._say('Scan', WasMapped=True, **PLANET), [])
+
+                # Ring hotspot mapping
+                ring = {'BodyName': 'AY Indi A 2 A Ring', 'BodyID': 10, 'SystemAddress': 4756844024538}
+                self.assertEqual(
+                    self._say('SAASignalsFound', Signals=[{'Type': 'Alexandrite', 'Count': 2}], **ring),
+                    [ring_sig],
+                )
+
+    def test_fss_signal_discovered_filters_noise_and_speaks_notable_signals(self):
+        for lang, hge, nhss, station, megaship, cz in (
+            (
+                'ko',
+                '신호 발견, High Grade Emissions',
+                '신호 발견, Non-Human Signal Source, 위협 5',
+                '신호 발견, Jameson Memorial',
+                '신호 발견, FNS Farragut',
+                '신호 발견, Conflict Zone [Low Intensity]',
+            ),
+            (
+                'en',
+                'Signal discovered, High Grade Emissions',
+                'Signal discovered, Non-Human Signal Source, threat 5',
+                'Signal discovered, Jameson Memorial',
+                'Signal discovered, FNS Farragut',
+                'Signal discovered, Conflict Zone [Low Intensity]',
+            ),
+        ):
+            with self.subTest(lang), self._start(lang):
+                # Noisy Fleet Carriers & routine USS MUST stay silent
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='X12-ABC',
+                              IsStation=True, SignalType='FleetCarrier'),
+                    [],
+                )
+                for uss_tok, uss_loc in (
+                    ('$USS_Type_Salvage;', 'Degraded Emissions'),
+                    ('$USS_Type_Aftermath;', 'Encoded Emissions'),
+                    ('$USS_Type_Threat;', 'Weapons Fire'),
+                    ('$USS_Type_DistressSignal;', 'Distress Call'),
+                    ('$USS_Type_Convoy;', 'Convoy Dispersal Pattern'),
+                ):
+                    self.assertEqual(
+                        self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$USS;',
+                                  SignalName_Localised='Unidentified Signal Source',
+                                  USSType=uss_tok, USSType_Localised=uss_loc,
+                                  SignalType='USS', ThreatLevel=2, TimeRemaining=900.0),
+                        [],
+                    )
+                # Unlocalised raw token without notable type is silent
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$USS_Raw_Only;'),
+                    [],
+                )
+                # Raw $...; token inside *_Localised must also stay silent
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$Warzone_Test;',
+                              SignalName_Localised='$Warzone_Test;', SignalType='Combat'),
+                    [],
+                )
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$USS;',
+                              USSType='$USS_Type_VeryValuableSalvage;',
+                              USSType_Localised='$USS_Type_VeryValuableSalvage;', SignalType='USS'),
+                    [],
+                )
+
+                # Notable USS, Station, Megaship, Combat Zone speak concisely and dedup
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$USS;',
+                              USSType='$USS_Type_VeryValuableSalvage;',
+                              USSType_Localised='High Grade Emissions',
+                              SignalType='USS', ThreatLevel=0),
+                    [hge],
+                )
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$USS;',
+                              USSType='$USS_Type_VeryValuableSalvage;',
+                              USSType_Localised='High Grade Emissions',
+                              SignalType='USS', ThreatLevel=0),
+                    [],
+                )
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$USS;',
+                              USSType='$USS_Type_NonHuman;',
+                              USSType_Localised='Non-Human Signal Source',
+                              SignalType='USS', ThreatLevel=5),
+                    [nhss],
+                )
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='Jameson Memorial',
+                              IsStation=True, SignalType='Station'),
+                    [station],
+                )
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='FNS Farragut',
+                              SignalType='Megaship'),
+                    [megaship],
+                )
+                self.assertEqual(
+                    self._say('FSSSignalDiscovered', SystemAddress=1, SignalName='$Warzone_PointRace_Low;',
+                              SignalName_Localised='Conflict Zone [Low Intensity]', SignalType='Combat'),
+                    [cz],
+                )
 
 
 if __name__ == '__main__':
