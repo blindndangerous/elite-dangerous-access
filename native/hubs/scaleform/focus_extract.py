@@ -61,6 +61,12 @@ from native.hubs.scaleform.screens.news_powerplay import (
     _peek_news_context, _peek_powerplay_context,
 )
 from native.hubs.scaleform.screens.options_controls import _peek_options_context
+from native.hubs.scaleform.screens.stage2_social import (
+    _peek_chat_window2_context,
+    _peek_commander_log_context,
+    _peek_session_report_context,
+    _peek_squadrons_context,
+)
 from native.hubs.scaleform.screens.outfitting import _resolve_outfitting_section_context
 from native.hubs.scaleform.screens.outfitting_helpers import (
     _peek_outfitting_group_label, _peek_outfitting_popup_context,
@@ -462,6 +468,26 @@ def _extract_focused_node_hit(
         section_label, popup_label, texts, description = _peek_powerplay_context(
             graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
         )
+    elif root_class == 'Squadrons2App':
+        section_label, popup_label, texts, description, sq_wait = _peek_squadrons_context(
+            graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
+        )
+        if sq_wait:
+            is_wait_state = True
+    elif root_class == 'CommanderLogApp':
+        section_label, popup_label, texts, description = _peek_commander_log_context(
+            graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
+        )
+    elif root_class == 'SessionReportApp':
+        section_label, popup_label, texts, description = _peek_session_report_context(
+            graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
+        )
+    elif root_class == 'ChatWindow2App':
+        section_label, popup_label, texts, description, chat_toggled = _peek_chat_window2_context(
+            graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
+        )
+        if chat_toggled is not None:
+            extra_toggled = chat_toggled
 
     # ComboBox / ComboBoxItemRenderer: surface _menuVisible as expanded/collapsed state.
     if short_cls in ('ComboBox', 'ComboBoxItemRenderer'):

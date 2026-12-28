@@ -31,6 +31,7 @@ from native.hubs.scaleform.screens._batch import (
     _read_refs_or_child_nodes_batch,
     _read_refs_or_child_texts_batch,
 )
+from native.hubs.scaleform.screens.refinery_contact import _peek_refinery_and_transaction_context
 from native.hubs.scaleform.screens.shipyard import _peek_ship_shop_context
 from native.hubs.scaleform.screens.widgets import (
     _read_label_container_text,
@@ -255,7 +256,8 @@ def _peek_station_contact_context(
         tab_anc = _find_ancestor(
             ancestors,
             classes=('AbstractTabbedPanelsLayout', 'AdvancedMaintenanceLayout', 'AuthorityLayout',
-                     'CartographicsSystemLayout', 'FacilitiesPanel'),
+                     'CartographicsSystemLayout', 'FacilitiesPanel', 'RefineryContactPanel',
+                     'TransactionCentreLayout'),
         )
         if tab_anc is None and ancestors:
             tab_anc = ancestors[-1]
@@ -470,7 +472,10 @@ def _peek_station_contact_context(
                 sar_parts.append(st)
         return section_label, texts, _merge_desc(description, sar_parts)
 
-    return section_label, texts, description
+    # 10. Interstellar Factors (TransactionCentreLayout) & Material Trader (RefineryContact*)
+    return _peek_refinery_and_transaction_context(
+        graph, node, short_cls, ancestors, section_label, texts, description, cache,
+    )
 
 
 def _peek_trade_cargo_context(
