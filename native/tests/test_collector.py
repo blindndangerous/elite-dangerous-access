@@ -936,10 +936,19 @@ def run_tests(collector: Path):
             tests.append({"name": name, "passed": True})
         fixture.stdin.write("churn\n"); fixture.stdin.flush()
         assert json.loads(fixture.stdout.readline())["kind"] == "fixture_churning"
-        records = check("changing_field_is_observation_not_false_stability", object_args + ["--samples", "50"])
-        snapshots = [record["payload"] for record in records if record["kind"] == "native_object_snapshot"]
-        assert len(snapshots) == 50 and any(not record["fields"][1]["stable"] for record in snapshots)
-        assert all(record["fields"][0]["stable"] and record["fields"][1]["error"] is None for record in snapshots)
+        saw_unstable = False
+        for _ in range(5):
+            proc = subprocess.run(base + object_args + ["--samples", "50"], capture_output=True, text=True, timeout=15)
+            assert proc.returncode == 0, (proc.stdout, proc.stderr)
+            records = [json.loads(line) for line in proc.stdout.splitlines()]
+            snapshots = [record["payload"] for record in records if record["kind"] == "native_object_snapshot"]
+            assert len(snapshots) == 50
+            assert all(record["fields"][0]["stable"] and record["fields"][1]["error"] is None for record in snapshots)
+            if any(not record["fields"][1]["stable"] for record in snapshots):
+                saw_unstable = True
+                break
+        assert saw_unstable, "expected at least one unstable snapshot while fixture churn thread is running"
+        tests.append({"name": "changing_field_is_observation_not_false_stability", "passed": True})
         fixture.stdin.write("stop-churn\n"); fixture.stdin.flush()
         assert json.loads(fixture.stdout.readline())["kind"] == "fixture_churn_stopped"
         records = check("unreadable_object_field_is_explicit", object_args + ["--field", "3840:8"])

@@ -891,13 +891,16 @@ int fixture() {
         if (command == "exit") break;
         if (command == "churn") {
             stopChurn(); churning = true;
+            std::atomic<bool> churnStarted{false};
             churn = std::thread([&]() {
                 auto counter = reinterpret_cast<volatile LONG64*>(static_cast<char*>(allocation) + 264);
                 while (churning.load(std::memory_order_relaxed)) {
                     InterlockedIncrement64(counter);
                     InterlockedIncrement64(&fixtureModuleCounter);
+                    churnStarted.store(true, std::memory_order_release);
                 }
             });
+            while (!churnStarted.load(std::memory_order_acquire)) Sleep(0);
             const auto rva = reinterpret_cast<uint64_t>(&fixtureModuleCounter)
                 - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
             emit("fixture_churning", "{\"module_counter_rva\":" + quote(hex(rva)) + "}");
