@@ -10,7 +10,7 @@ from elite_access.i18n import use_language
 from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 
 CONTEXT = ProductContext('a' * 64, 'unified-ui-test', 1, 11, 123456, 'C:/synthetic/Game.exe')
@@ -121,7 +121,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_on_demand_hud_telemetry_request_works_even_while_paused_for_dashboard(self):
-        from native.scaleform.models import HudTelemetrySnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot
 
         hud_snap = HudTelemetrySnapshot(
             speed_text='142',
@@ -173,7 +173,7 @@ class UIProviderTests(unittest.TestCase):
 
     def test_compass_streaming_continues_while_steering_keys_are_held(self):
         from elite_access.input_observation import InputEpochGate
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         compass_snap = CompassSnapshot(
             active=True, in_front=True, prev_dir=1,
@@ -222,7 +222,7 @@ class UIProviderTests(unittest.TestCase):
 
     def test_mid_read_abort_restarts_immediately_and_settle_retries_catch_late_focus(self):
         from elite_access.input_observation import InputEpochGate
-        from native.scaleform.models import UIReadAborted
+        from native.hubs.scaleform.models import UIReadAborted
 
         s_old = UIFocusSnapshot(
             screen_kind='cockpit_panel', root_class='CockpitExternalPanelApp', screen_label='외부 패널',
@@ -356,7 +356,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_hud_cache_isolates_topics_and_hud_monitor_uses_single_attempt(self):
-        from native.scaleform.models import HudTelemetrySnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot
 
         speed_snap = HudTelemetrySnapshot(speed_text='120', validated=True)
         all_snap = HudTelemetrySnapshot(
@@ -472,7 +472,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_latest_hud_snapshot_returns_newer_all_over_older_narrow_topic(self):
-        from native.scaleform.models import HudTelemetrySnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot
 
         older_speed = HudTelemetrySnapshot(speed_text='100', validated=True)
         newer_all = HudTelemetrySnapshot(speed_text='150', target_name='Coelho Station', validated=True)
@@ -497,7 +497,7 @@ class UIProviderTests(unittest.TestCase):
 
     def test_compass_streaming_wakes_immediately_on_foreground_even_without_neutral(self):
         from elite_access.input_observation import InputEpochGate
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         compass_snap = CompassSnapshot(
             active=True, in_front=True, prev_dir=1,
@@ -540,7 +540,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_ship_computer_monitoring_tracks_log_index_and_on_demand_request(self):
-        from native.scaleform.models import ShipComputerSnapshot
+        from native.hubs.scaleform.models import ShipComputerSnapshot
 
         seen_indices: list[int | None] = []
         delivered: list[ShipComputerSnapshot] = []
@@ -622,7 +622,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertIn('Unified Scaleform UI handler', provider.status()['text'])
 
     def test_orbital_monitoring_and_on_demand_request(self):
-        from native.scaleform.models import OrbitalHudSnapshot
+        from native.hubs.scaleform.models import OrbitalHudSnapshot
 
         delivered = []
         calls = []
@@ -674,7 +674,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_docking_monitoring_and_on_demand_request(self):
-        from native.docking_bridge import DockingPadSnapshot
+        from native.hubs.ship_state.bridges.docking import DockingPadSnapshot
 
         delivered = []
         calls = []
@@ -729,7 +729,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_combat_and_survival_monitoring_and_on_demand_requests(self):
-        from native.scaleform.models import (
+        from native.hubs.scaleform.models import (
             CombatHudSnapshot,
             SurvivalHudSnapshot,
             ToastNotification,
@@ -1094,7 +1094,7 @@ class UIProviderTests(unittest.TestCase):
 
     def test_slow_navigation_tab_switch_never_says_no_items_or_the_wrong_tab(self):
         from elite_access.input_observation import InputEpochGate
-        from native.scaleform.focus_format import format_ui_focus
+        from native.hubs.scaleform.focus_format import format_ui_focus
 
         def snap(label, texts, **extra):
             return UIFocusSnapshot(
@@ -1216,7 +1216,7 @@ class UIProviderTests(unittest.TestCase):
             self.assertTrue(provider.stop().complete)
 
     def test_orbital_request_fast_fallback_does_not_clobber_last_full_orbital_snapshot(self):
-        from native.scaleform.models import OrbitalHudSnapshot
+        from native.hubs.scaleform.models import OrbitalHudSnapshot
 
         full_snap = OrbitalHudSnapshot(
             active=True, pitch_deg=-35.0, roll_deg=0.5, heading_deg=180.0,
@@ -1435,8 +1435,8 @@ class UIProviderTests(unittest.TestCase):
     def test_combat_hud_retries_real_packet_anchor_changed_with_real_scaleform_package(self):
         from unittest.mock import patch
         from elite_access.ui import collector_loader, reader as ui_reader
-        from native.packet_session import PacketAnchorChanged
-        import native.scaleform as real_scaleform
+        from native.collector.packet_session import PacketAnchorChanged
+        import native.hubs.scaleform as real_scaleform
 
         self.assertIs(real_scaleform.PacketAnchorChanged, PacketAnchorChanged)
         calls = []
@@ -1533,7 +1533,7 @@ class CollectorResolutionTests(unittest.TestCase):
                     self.assertTrue(p_verb.stop().complete)
 
     def test_outfitting_group_scroll_settle_and_header_dedup_across_subscreens_ko_and_en(self):
-        from native.ui_root import OutfittingRootView, ScaleformRootGate, UIRootSnapshot
+        from native.hubs.ui_root import OutfittingRootView, ScaleformRootGate, UIRootSnapshot
 
         # 1. ItemSlotGroupButton 1-frame stale tooltip race triggers settle only when index changed with identical text.
         g0 = UIFocusSnapshot(
@@ -1631,7 +1631,7 @@ class CollectorResolutionTests(unittest.TestCase):
 
     def test_ui_root_targeted_refresh_skips_idle_cockpit_and_guards_partial_cache(self):
         from elite_access.input_observation import InputEpochGate
-        from native.ui_root import (
+        from native.hubs.ui_root import (
             ExternalPanelRootView,
             MissionBoardRootView,
             OutfittingRootView,
@@ -1912,7 +1912,7 @@ class CollectorResolutionTests(unittest.TestCase):
                 self.assertIn('Cargo capacity: 4', mv2.text)
 
     def test_outfitting_adjacent_disabled_item_slots_distinct_slot_id_with_none_index_ko_en(self):
-        from native.ui_root import (
+        from native.hubs.ui_root import (
             OutfittingRootView,
             OutfittingSlotView,
             ScaleformRootGate,
@@ -2152,7 +2152,7 @@ class CollectorResolutionTests(unittest.TestCase):
                         self.assertTrue(prov.stop().complete)
 
     def test_outfitting_enriched_description_only_refresh_dedups_and_speaks_genuine_changes_ko_en(self):
-        from native.ui_root import (
+        from native.hubs.ui_root import (
             OutfittingComparisonStatView,
             OutfittingRootView,
             OutfittingSlotView,
@@ -2347,7 +2347,7 @@ class CollectorResolutionTests(unittest.TestCase):
 
     def test_rapid_datastore_screen_switch_pre_refreshes_immediately_and_throttles_failures_ko_en(self):
         from elite_access.input_observation import InputEpochGate
-        from native.ui_root import (
+        from native.hubs.ui_root import (
             MissionBoardRootView,
             MissionCategoryCountView,
             ScaleformRootGate,
@@ -2513,7 +2513,7 @@ class CollectorResolutionTests(unittest.TestCase):
 
     def test_mission_board_category_hydration_check_uses_real_fields_and_skips_repoll_ko_en(self):
         from elite_access.input_observation import InputEpochGate
-        from native.ui_root import (
+        from native.hubs.ui_root import (
             MissionBoardRootView,
             MissionCategoryCountView,
             ScaleformRootGate,
@@ -3056,8 +3056,8 @@ class CollectorResolutionTests(unittest.TestCase):
         from unittest.mock import patch
 
         from elite_access.input_observation import InputEpochGate
-        from native.scaleform.models import UIReadAborted
-        from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
+        from native.hubs.scaleform.models import UIReadAborted
+        from native.hubs.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
 
         # Live status is read only on builds with ship pools, so give the synthetic build some.
         pools = next(iter(KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD.values()))
@@ -3501,7 +3501,7 @@ class CollectorResolutionTests(unittest.TestCase):
         self.assertFalse(worker._galaxy_map_samples.empty())
 
     def test_map_left_menu_skips_sync_ui_root_pre_refresh(self):
-        from native.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
+        from native.hubs.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
 
         s_lhs = UIFocusSnapshot(
             screen_kind='map_ui', root_class='MapUIApp', screen_label='Galaxy Map',
@@ -3545,7 +3545,7 @@ class CollectorResolutionTests(unittest.TestCase):
             self.assertTrue(prov.stop().complete)
 
     def test_current_ui_root_snapshot_survives_left_alt_clear_live_past_30s(self):
-        from native.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
+        from native.hubs.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
 
         s_panel = UIFocusSnapshot(
             screen_kind='map_ui', root_class='MapUIApp', screen_label='Galaxy Map',
@@ -3653,7 +3653,7 @@ class CollectorResolutionTests(unittest.TestCase):
                 self.assertIn('Bookmarks', prov._pending.text)
 
     def test_pre_refresh_skipped_while_focus_speech_suppressed(self):
-        from native.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
+        from native.hubs.ui_root import MapUIRootView, ScaleformRootGate, UIRootSnapshot
 
         s_panel = UIFocusSnapshot(
             screen_kind='map_ui', root_class='MapUIApp', screen_label='Galaxy Map',

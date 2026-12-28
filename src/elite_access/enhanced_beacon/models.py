@@ -257,7 +257,7 @@ def _clone_compass_snapshot(base_snap: Any, vec: tuple[float, float, float], *, 
             aligned=aligned,
             scoop_path_error=None,
         )
-    from native.scaleform.models import CompassSnapshot
+    from native.hubs.scaleform.models import CompassSnapshot
     return CompassSnapshot(
         active=True,
         in_front=in_front,

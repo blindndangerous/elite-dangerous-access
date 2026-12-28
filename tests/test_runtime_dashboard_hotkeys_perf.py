@@ -25,7 +25,7 @@ from elite_access.runtime.monitors_tactical import TacticalMonitorsMixin
 from elite_access.state_catalog import DEFINITIONS, state_entry_value
 from elite_access.ui import UIProvider
 from elite_access.ui.reader import _DefaultScaleformReader
-from native.scaleform.models import HudTelemetrySnapshot
+from native.hubs.scaleform.models import HudTelemetrySnapshot
 
 
 class RuntimeDashboardHotkeysPerfTests(unittest.TestCase):

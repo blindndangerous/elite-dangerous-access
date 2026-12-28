@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 
 from elite_access.i18n import use_language
-from native.build_profiles import (
+from native.core.build_profiles import (
     CargoBayOffsets,
     LocationTargetingOffsets,
     compute_content_sha256,
@@ -20,10 +20,10 @@ from native.build_profiles import (
     resolve_location_targeting_offsets,
     validate_profile_dict,
 )
-from native.data_flow.loadout_readers import KNOWN_LOADOUT_POOLS_BY_BUILD, NativeLoadoutCargoReader
-from native.ship_state import ShipStateHub
-from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, _COCKPIT_HUD_VT_BY_BUILD
-from native.test_ship_state_hub import _encode_cobra_ref_string, _encode_cobra_xor_float
+from native.hubs.data_flow.loadout_readers import KNOWN_LOADOUT_POOLS_BY_BUILD, NativeLoadoutCargoReader
+from native.hubs.ship_state import ShipStateHub
+from native.hubs.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, _COCKPIT_HUD_VT_BY_BUILD
+from native.tests.test_ship_state_hub import _encode_cobra_ref_string, _encode_cobra_xor_float
 
 BUILD_ED5A = 'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63'
 BUILD_ACF = 'acfbf3b2e497bb93390756dbb8c8e763982a22b14e790574a0f249bb1cbb18fd'
@@ -353,7 +353,7 @@ class CargoAndLtsOffsetTests(unittest.TestCase):
 
                 csess = _build_cargo_items_session(bid, vec_count_off=0x428)
                 reader = NativeLoadoutCargoReader()
-                with self.assertLogs('native.data_flow.loadout_readers', level='WARNING') as cm:
+                with self.assertLogs('native.hubs.data_flow.loadout_readers', level='WARNING') as cm:
                     self.assertIsNone(reader.read_cargo_items_in_packet(csess, csess.game, build_id=bid))
                     reader.invalidate()
                     self.assertIsNone(reader.read_cargo_items_in_packet(csess, csess.game, build_id=bid))

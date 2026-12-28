@@ -28,7 +28,7 @@ from elite_access.runtime.dashboard_helpers import DashboardHelpersMixin
 from elite_access.runtime.dashboard_sync import DashboardSyncMixin
 from elite_access.runtime.galaxy_map_mixin import GalaxyMapRuntimeMixin
 from elite_access.ui import UIProvider
-from native.data_flow.models import (
+from native.hubs.data_flow.models import (
     GalaxyMapCameraView,
     GalaxyMapSnapshot,
     GalaxyMapStarView,

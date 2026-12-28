@@ -22,7 +22,7 @@ from elite_access.product_provider import MenuObservation, ProviderStopProof
 from elite_access import runtime as product
 from elite_access import runtime_common as common
 from elite_access.ui import UIProvider
-from native.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
+from native.hubs.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
 
 
 def _make_sample(source: str, payload: dict, rev: int, *, reader_run_id: str, path: str) -> OfficialSample:
@@ -734,7 +734,7 @@ class ProductWorkerInGameGateTests(unittest.TestCase):
                     self.assertTrue(delivered)
 
     def test_pause_menu_whisper_and_post_shutdown_assist_queues_respect_in_game_gate_ko_en(self) -> None:
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
         import time as _time
 
         active_cmp = CompassSnapshot(

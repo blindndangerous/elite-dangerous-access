@@ -25,10 +25,10 @@ from elite_access.i18n import use_language
 from elite_access.launcher_settings import LauncherSettings, load_launcher_settings, save_launcher_settings
 from elite_access.post_jump_avoidance import PostJumpAvoidanceAssist
 from elite_access.spatial_beacon import SpatialCompassBeacon
-from native.collision_bridge import CollisionSpatialSnapshot
-from native.radar_bridge import RadarSnapshot, RadarSphere, compute_star_escape_vector
-from native.scaleform.models import CompassSnapshot
-from native.ship_state.views import ShipNavTargetView, ShipPhysicsView
+from native.hubs.ship_state.bridges.collision import CollisionSpatialSnapshot
+from native.hubs.ship_state.bridges.radar import RadarSnapshot, RadarSphere, compute_star_escape_vector
+from native.hubs.scaleform.models import CompassSnapshot
+from native.hubs.ship_state.views import ShipNavTargetView, ShipPhysicsView
 
 
 def _sphere(x: float, y: float, z: float, radius: float, *, is_hazard: bool = False) -> RadarSphere:

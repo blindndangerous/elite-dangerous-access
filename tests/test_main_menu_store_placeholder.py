@@ -4,12 +4,12 @@ from __future__ import annotations
 import unittest
 
 from elite_access.i18n import use_language
-from native.scaleform.focus_format import (
+from native.hubs.scaleform.focus_format import (
     _order_and_clean_texts,
     _sanitize_scaleform_text,
     format_ui_focus,
 )
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 
 class MainMenuStorePlaceholderTests(unittest.TestCase):

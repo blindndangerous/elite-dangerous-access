@@ -20,15 +20,15 @@ from elite_access.radar_readouts import (
 )
 from elite_access.runtime.hotkeys import HotkeysMixin
 from elite_access.runtime.radar_compass import RadarCompassMixin
-from native.radar_models import (
+from native.hubs.ship_state.bridges.radar_models import (
     RadarBlip,
     RadarSnapshot,
     RadarSphere,
     compute_star_escape_vector,
     radar_local_to_compass_vector,
 )
-from native.scaleform.hud.compass_math import format_compass_direction
-from native.scaleform.models import CompassSnapshot
+from native.hubs.scaleform.hud.compass_math import format_compass_direction
+from native.hubs.scaleform.models import CompassSnapshot
 
 
 def _make_sphere(

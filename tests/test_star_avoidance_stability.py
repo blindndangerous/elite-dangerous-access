@@ -23,16 +23,16 @@ from elite_access.flight_monitor import FlightStateMonitor
 from elite_access.i18n import use_language
 from elite_access.runtime import ProductWorker
 from elite_access.star_avoidance import StarAvoidanceAdvisor
-from native.scaleform.models import HudTelemetrySnapshot
-from native.ship_state.views import ShipNavTargetView
-from native.radar_bridge import (
+from native.hubs.scaleform.models import HudTelemetrySnapshot
+from native.hubs.ship_state.views import ShipNavTargetView
+from native.hubs.ship_state.bridges.radar import (
     RadarSnapshot,
     RadarSphere,
     classify_radar_clock,
     classify_radar_elevation,
     compute_star_escape_vector,
 )
-from native.scaleform.models import CompassSnapshot
+from native.hubs.scaleform.models import CompassSnapshot
 
 
 def _sphere(x: float, y: float, z: float, radius: float, *, is_hazard: bool = False) -> RadarSphere:
@@ -791,7 +791,7 @@ class StarAvoidanceStabilityTests(unittest.TestCase):
                 self.assertNotIn('detour_enter', events)
 
     def test_peaceful_normal_space_ignores_unlocked_neutral_armed_npcs_and_preserves_hysteresis_ko_en(self):
-        from native.radar_bridge import RadarBlip
+        from native.hubs.ship_state.bridges.radar import RadarBlip
         from elite_access.runtime.radar_compass import RadarCompassMixin
 
         class _StubRadarRt(RadarCompassMixin):

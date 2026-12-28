@@ -6,10 +6,10 @@ import unittest
 
 from elite_access.i18n import use_language
 from elite_access.ui.transitions import TransitionsMixin
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.models import UIFocusSnapshot
-from native.scaleform.screens.missions_and_codex import _peek_mission_board_context
-from native.ui_root.formatters import enrich_focus_text_from_ui_root
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.screens.missions_and_codex import _peek_mission_board_context
+from native.hubs.ui_root.formatters import enrich_focus_text_from_ui_root
 
 
 class _FakeMenu:

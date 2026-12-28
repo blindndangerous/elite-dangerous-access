@@ -11,8 +11,8 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from elite_access.dashboard import SCOOPABLE_STAR_CLASSES
 from elite_access.flight_monitor import format_route_readiness
 from elite_access.i18n import use_language
-from native.data_flow.datastore_views import parse_location_route_view
-from native.data_flow.models import DataFlowSnapshot
+from native.hubs.data_flow.datastore_views import parse_location_route_view
+from native.hubs.data_flow.models import DataFlowSnapshot
 
 # Live GalaxyMap.RouteTracker summary captured on Elite Dangerous 4.5.0.2 with a
 # four-jump route plotted from Matet to Sharur via Dromi, Wolfsegen, Tarnkappe.

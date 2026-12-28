@@ -9,7 +9,7 @@ from elite_access.dashboard_input import DashboardKeyGate
 from elite_access.line_reader import LineReader, split_lines
 from elite_access.runtime.hotkeys import HotkeysMixin
 from elite_access.ui import UIProvider
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 DETAILS = ('Has Rings: Yes. Mapped: No. A planetary body with rings. '
            "To learn more check the Pilot's Handbook links below.")

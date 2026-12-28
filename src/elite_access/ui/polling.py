@@ -7,8 +7,8 @@ import os
 import time
 
 from ..product_provider import ProviderStopProof
-from native.build_support import supported_features
-from native.data_flow import HUB_BACKED_KINDS, native_data_flow_kinds
+from native.hubs.build_support import supported_features
+from native.hubs.build_support import HUB_BACKED_KINDS, native_data_flow_kinds
 
 from .collector_loader import _root_hub_mod
 
@@ -74,7 +74,7 @@ class PollingMixin:
         last_ui_root_fail_mono = 0.0
         error_streak = 0
         last_error_recorded: str | None = None
-        from native.scaleform.models import UIReadAborted as ui_read_aborted
+        from native.hubs.scaleform.models import UIReadAborted as ui_read_aborted
         winmm_timer = None
         if os.name == 'nt':
             try:
@@ -249,7 +249,7 @@ class PollingMixin:
                                 and not getattr(snapshot, 'is_text_input', False)
                                 and not getattr(snapshot, 'is_wait_state', False)
                             ):
-                                from native.scaleform.labels import _control_fallback_label
+                                from native.hubs.scaleform import _control_fallback_label
                                 has_fb = _control_fallback_label(
                                     getattr(snapshot, 'control_name', None),
                                     root_class=getattr(snapshot, 'root_class', None),

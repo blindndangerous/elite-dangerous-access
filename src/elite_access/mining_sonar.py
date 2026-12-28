@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any, Callable, Collection, Sequence
 
-from native.universe.models import ReferenceFrame, RingAsteroidView
+from native.hubs.universe.models import ReferenceFrame, RingAsteroidView
 
 from ._spatial_synth import _enhance_near_center_vector
 from .horizon_beacon import (

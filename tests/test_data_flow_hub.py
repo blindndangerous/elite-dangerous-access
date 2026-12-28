@@ -12,9 +12,9 @@ from elite_access.runtime.native_data_readers import (
     NativeStatusFlowReader,
     is_transient_zero_status_dict,
 )
-from native.data_flow import DataFlowHub
-from native.data_flow.datastore_views import parse_clean_text, parse_token_int
-from native.status_bridge import LiveStatusSnapshot
+from native.hubs.data_flow import DataFlowHub
+from native.hubs.data_flow.datastore_views import parse_clean_text, parse_token_int
+from native.core.status import LiveStatusSnapshot
 
 
 def _status_snap(
@@ -279,13 +279,13 @@ class DataFlowHubTests(unittest.TestCase):
         self.assertEqual(comp.latest().payload['Count'], 2)
 
     def test_entity_readers_and_always_on_bootstrap_events(self):
-        from native.data_flow.entity_readers import (
+        from native.hubs.data_flow.entity_readers import (
             NativeEntityContext,
             clean_named_token,
             parse_localplayer_ship_signature,
             parse_station_market_id,
         )
-        from native.ship_state.views import (
+        from native.hubs.ship_state.views import (
             ShipCargoView,
             ShipDefenceView,
             ShipFuelView,
@@ -477,7 +477,7 @@ class DataFlowHubTests(unittest.TestCase):
         self.assertEqual(dropped, ['sc:sc_assist'])
 
     def test_native_fitted_modules_and_cargo_canister_readers(self):
-        from native.data_flow import (
+        from native.hubs.data_flow import (
             CargoItemView,
             ModuleItemView,
             aggregate_cargo_canisters,
@@ -555,7 +555,7 @@ class DataFlowHubTests(unittest.TestCase):
         self.assertEqual(snap2.to_cargo_dict()['Count'], 0)
 
     def test_native_active_missions_parser_and_hub_integration(self):
-        from native.data_flow import (
+        from native.hubs.data_flow import (
             MissionItemView,
             build_mission_item_from_params,
             parse_mission_param_blob,
@@ -631,7 +631,7 @@ class DataFlowHubTests(unittest.TestCase):
         self.assertEqual(hub.status()['active_mission_count'], 0)
 
     def test_native_route_reader_decoders_and_hub_integration(self):
-        from native.data_flow import (
+        from native.hubs.data_flow import (
             build_route_hops_from_raw,
             decode_route_star_pos,
             decode_star_class,
@@ -706,7 +706,7 @@ class DataFlowHubTests(unittest.TestCase):
         from elite_access.assistive_controls import AssistiveController
         from elite_access.official_ingress import append_official_sample
         from elite_access.trace import TraceStore
-        from native.data_flow import MissionItemView
+        from native.hubs.data_flow import MissionItemView
 
         # 1. NativeStatusFlowReader MUST unwrap (dict, ts_ns), emit heartbeat only on fresh reads,
         #    and stay silent if source_ts stalls (honest TTL degradation on collector stall).
@@ -831,7 +831,8 @@ class DataFlowHubTests(unittest.TestCase):
         )
         from elite_access.runtime.session_bootstrap import SessionBootstrapMixin
         from elite_access.ui import UIProvider
-        from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD, is_native_data_flow_build_supported
+        from native.hubs.build_support import is_native_data_flow_build_supported
+        from native.hubs.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD
 
         verified_bid = next(iter(KNOWN_DATA_FLOW_POOLS_BY_BUILD))
         self.assertTrue(is_native_data_flow_build_supported(verified_bid))
@@ -977,10 +978,10 @@ class DataFlowHubTests(unittest.TestCase):
         self.assertFalse(verified_h._bootstrapped_journal)
 
         # Partial build: each kind follows its own tables.
-        from native.data_flow import KNOWN_ROUTE_POOLS_BY_BUILD
-        from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
-        from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
-        from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
+        from native.hubs.data_flow import KNOWN_ROUTE_POOLS_BY_BUILD
+        from native.hubs.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
+        from native.hubs.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
+        from native.core.status import KNOWN_STATUS_PROFILES_BY_BUILD
 
         partial_bid = 'f' * 64
         with (
@@ -1018,7 +1019,7 @@ class DataFlowHubTests(unittest.TestCase):
         from elite_access.official_ingress import append_official_sample, ordered_official_batch
         from elite_access.runtime.native_data_readers import HybridEventFlowReader
         from elite_access.trace import TraceStore
-        from native.data_flow import DataFlowEvent
+        from native.hubs.data_flow import DataFlowEvent
 
         exe = Path(__file__).resolve()
         now_dt = datetime.now(timezone.utc).replace(microsecond=0)
@@ -1137,7 +1138,7 @@ class DataFlowHubTests(unittest.TestCase):
         from elite_access.official_ingress import append_official_sample
         from elite_access.state_catalog import state_entry_value
         from elite_access.trace import TraceStore
-        from native.data_flow import DataFlowHub
+        from native.hubs.data_flow import DataFlowHub
 
         ship_snap = SimpleNamespace(
             identity=SimpleNamespace(ship_type='cobramkiii', ship_name='Star Hopper', ship_ident='SH-01'),
@@ -1328,7 +1329,7 @@ class DataFlowHubTests(unittest.TestCase):
                 store.close()
 
     def test_data_flow_hub_evicts_unmounted_ui_roots_and_prefers_live_1hop_ram(self):
-        from native.data_flow import CargoItemView, DataFlowHub, ModuleItemView, NativeEntityContext
+        from native.hubs.data_flow import CargoItemView, DataFlowHub, ModuleItemView, NativeEntityContext
 
         class _StubEntity:
             def __init__(self, ctx):
@@ -1415,7 +1416,7 @@ class DataFlowHubTests(unittest.TestCase):
         from elite_access.official_ingress import append_official_sample
         from elite_access.runtime.native_data_readers import HybridEventFlowReader
         from elite_access.trace import TraceStore
-        from native.data_flow import DataFlowEvent
+        from native.hubs.data_flow import DataFlowEvent
 
         exe = Path(__file__).resolve()
         ts_now = datetime.now(timezone.utc).replace(microsecond=0).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -1490,7 +1491,7 @@ class DataFlowHubTests(unittest.TestCase):
         from elite_access.i18n import t
         from elite_access.official_ingress import append_official_sample
         from elite_access.trace import TraceStore
-        from native.data_flow import DataFlowHub, MissionItemView
+        from native.hubs.data_flow import DataFlowHub, MissionItemView
 
         class _StubMissions:
             def __init__(self, items):
@@ -1557,8 +1558,8 @@ class DataFlowHubTests(unittest.TestCase):
 
     def test_loadout_cache_not_poisoned_by_slot_error_or_unvalidated_packet(self):
         import struct
-        from native.data_flow import DataFlowHub, KNOWN_LOADOUT_POOLS_BY_BUILD, NativeLoadoutCargoReader
-        from native.data_flow.loadout_readers import _MM_IF_VT_BY_BUILD
+        from native.hubs.data_flow import DataFlowHub, KNOWN_LOADOUT_POOLS_BY_BUILD, NativeLoadoutCargoReader
+        from native.core.profile_resolvers import _MM_IF_VT_BY_BUILD
 
         bid = next(iter(KNOWN_LOADOUT_POOLS_BY_BUILD))
         mod_base = 0x140000000
@@ -1664,8 +1665,8 @@ class DataFlowHubTests(unittest.TestCase):
         from elite_access.official_ingress import append_official_sample
         from elite_access.state_catalog import state_entry_value
         from elite_access.trace import TraceStore
-        from native.data_flow.datastore_views import parse_inventory_modules_view, parse_location_route_view
-        from native.data_flow.models import LocationRouteView, RouteHop
+        from native.hubs.data_flow.datastore_views import parse_inventory_modules_view, parse_location_route_view
+        from native.hubs.data_flow.models import LocationRouteView, RouteHop
 
         # 1. Locked hyperspace target system (dest_sys='Matet') must NEVER overwrite current star_system ('Dromi')
         prev_loc = LocationRouteView(star_system='Dromi')
@@ -1726,7 +1727,7 @@ class DataFlowHubTests(unittest.TestCase):
         import time
 
         from elite_access.ui.request_polling import RequestPollingMixin
-        from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD
+        from native.hubs.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD
 
         verified_bid = next(iter(KNOWN_DATA_FLOW_POOLS_BY_BUILD))
 
@@ -1828,7 +1829,7 @@ class DataFlowHubTests(unittest.TestCase):
             seed_clock_sync_from_official_dir,
         )
         from elite_access.trace import TraceStore
-        from native.data_flow import DataFlowEvent
+        from native.hubs.data_flow import DataFlowEvent
 
         exe = Path(__file__).resolve()
         # Simulate a fast Windows PC clock running 10s ahead of Frontier UTC (offset_s = -10.0s)
@@ -1928,8 +1929,8 @@ class DataFlowHubTests(unittest.TestCase):
 
     def test_empty_cobra_string_read_and_unvalidated_packet_atomic_subtrees(self):
         import struct
-        from native.data_flow import DataFlowHub, KNOWN_LOADOUT_POOLS_BY_BUILD, NativeLoadoutCargoReader
-        from native.data_flow.loadout_readers import _MM_IF_VT_BY_BUILD
+        from native.hubs.data_flow import DataFlowHub, KNOWN_LOADOUT_POOLS_BY_BUILD, NativeLoadoutCargoReader
+        from native.core.profile_resolvers import _MM_IF_VT_BY_BUILD
 
         bid = next(iter(KNOWN_LOADOUT_POOLS_BY_BUILD))
         mod_base = 0x140000000
@@ -2132,7 +2133,7 @@ class NativeMiningDataReaderTests(unittest.TestCase):
 
     def test_refinery_and_ignore_list_decode_and_filter_npcs(self) -> None:
         import struct
-        from native.data_flow import (
+        from native.hubs.data_flow import (
             KNOWN_MINING_DATA_POOLS_BY_BUILD,
             NativeMiningDataReader,
         )
@@ -2348,7 +2349,7 @@ class NativeMiningDataReaderTests(unittest.TestCase):
                 )
 
     def test_data_flow_hub_leaves_unobserved_and_out_of_ship_mining_as_none(self) -> None:
-        from native.data_flow import DataFlowHub, DataFlowSnapshot, RefineryView, ResourceIgnoreListView
+        from native.hubs.data_flow import DataFlowHub, DataFlowSnapshot, RefineryView, ResourceIgnoreListView
 
         self.assertIsNone(DataFlowSnapshot().refinery)
         self.assertIsNone(DataFlowSnapshot().ignore_list)

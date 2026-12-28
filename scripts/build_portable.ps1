@@ -191,14 +191,14 @@ try {
 
     $stageNativeDir = Join-Path $stageRoot 'native'
     New-Item -ItemType Directory -Force -Path $stageNativeDir | Out-Null
-    Get-ChildItem -Path (Join-Path $repoRoot 'native') -File -Filter '*.py' |
-        Where-Object { $_.Name -notlike 'test_*' -and $_.Name -notlike 're_*' } |
-        ForEach-Object { Copy-Item -Path $_.FullName -Destination (Join-Path $stageNativeDir $_.Name) -Force }
+    Copy-Item -Path (Join-Path $repoRoot 'native\__init__.py') -Destination (Join-Path $stageNativeDir '__init__.py') -Force
 
-    foreach ($subDir in @('scaleform', 'ui_root', 'ship_state', 'data_flow', 'profiles', 'universe')) {
+    foreach ($subDir in @('collector', 'core', 'hubs')) {
         $srcSub = Join-Path $repoRoot "native\$subDir"
         if (Test-Path $srcSub) {
-            Copy-CleanTree -Source $srcSub -Destination (Join-Path $stageNativeDir $subDir)
+            Copy-CleanTree -Source $srcSub -Destination (Join-Path $stageNativeDir $subDir) `
+                -ExcludeDirs @('__pycache__', '.pytest_cache') `
+                -ExcludeFiles @('*.pyc', '*.pyo', '*.cpp', '*.c', '*.h', '*.hpp')
         }
     }
 
@@ -383,25 +383,25 @@ from elite_access.updater_apply import compute_content_sha256
 import wx
 import synthizer
 import prism
-import native.scaleform
-assert callable(native.scaleform.read_active_ui_focus)
-assert callable(native.scaleform.format_hud_telemetry)
-assert native.scaleform.PacketAnchorChanged is not None
-import native.ui_root
-assert native.ui_root.UIRootHub is not None
-import native.ship_state
-assert native.ship_state.ShipStateHub is not None
-import native.data_flow
-assert native.data_flow.DataFlowHub is not None
-assert callable(native.data_flow.is_native_data_flow_build_supported)
-import native.universe
-assert native.universe.UniverseHub is not None
-import native.radar_bridge
-import native.docking_bridge
-import native.collision_bridge
+import native.collector
+assert native.collector.ModuleWatchSession is not None
+import native.hubs.scaleform
+assert callable(native.hubs.scaleform.read_active_ui_focus)
+assert callable(native.hubs.scaleform.format_hud_telemetry)
+assert native.hubs.scaleform.PacketAnchorChanged is not None
+import native.hubs.ui_root
+assert native.hubs.ui_root.UIRootHub is not None
+import native.hubs.ship_state
+assert native.hubs.ship_state.ShipStateHub is not None
+import native.hubs.data_flow
+assert native.hubs.data_flow.DataFlowHub is not None
+import native.hubs.build_support
+assert callable(native.hubs.build_support.is_native_data_flow_build_supported)
+import native.hubs.universe
+assert native.hubs.universe.UniverseHub is not None
 root = Path(sys.argv[1]).resolve()
-from native.build_profiles import load_build_profile
-_profile_files = sorted((root / "native" / "profiles").glob("*.json"))
+from native.core.build_profiles import load_build_profile
+_profile_files = sorted((root / "native" / "core" / "profiles").glob("*.json"))
 assert len(_profile_files) > 0, "no bundled build profiles staged"
 for _pf in _profile_files:
     _bp = load_build_profile(_pf.stem)
@@ -436,6 +436,8 @@ for forbidden_rel in (
     "src/elite_access/speech_output.py",
     "vendor/nvda-controller",
     "native/research-contracts",
+    "native/re",
+    "native/tests",
     "config",
 ):
     assert not (root / forbidden_rel).exists(), f"Forbidden legacy artifact leaked into bundle: {forbidden_rel}"

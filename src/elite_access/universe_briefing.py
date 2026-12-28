@@ -5,7 +5,7 @@ import math
 import time
 from typing import Any
 
-from native.frontier_tokens import clean_frontier_text
+from native.core.frontier_tokens import clean_frontier_text
 
 from .i18n import pick, plural_en, t
 

@@ -23,7 +23,7 @@ from elite_access.runtime.enhanced_beacon_sync import EnhancedBeaconSyncMixin
 from elite_access.runtime.monitors_tactical import TacticalMonitorsMixin
 from elite_access.runtime.radar_compass import RadarCompassMixin
 from elite_access.ui import UIProvider
-from native.ship_state.views import ShipDefenceView, ShipHeatView, ShipStateSnapshot
+from native.hubs.ship_state.views import ShipDefenceView, ShipHeatView, ShipStateSnapshot
 
 
 def _v2_bindings() -> dict:

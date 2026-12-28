@@ -7,13 +7,13 @@ import unittest
 from unittest.mock import patch
 
 from elite_access.i18n import use_language
-from native.scaleform_constants import BUILD_ID, VT
-from native.packet_session import Limits
-from native.scaleform.menu_packet import MenuPacket
-from native.scaleform_constants import FOCUS_DOMAIN_VT as _FM_DOMAIN_VT
-from native.scaleform_constants import VT_CLASS as _FM_VT_CLASS, VT_GLOBAL as _FM_VT_GLOBAL, VT_GLOBAL_TRAITS as _FM_VT_GLOBAL_TRAITS
-from native.packet_session import PacketAnchorChanged
-from native.scaleform import (
+from native.hubs.scaleform.constants import BUILD_ID, VT
+from native.collector.packet_session import Limits
+from native.hubs.scaleform.menu_packet import MenuPacket
+from native.hubs.scaleform.constants import FOCUS_DOMAIN_VT as _FM_DOMAIN_VT
+from native.hubs.scaleform.constants import VT_CLASS as _FM_VT_CLASS, VT_GLOBAL as _FM_VT_GLOBAL, VT_GLOBAL_TRAITS as _FM_VT_GLOBAL_TRAITS
+from native.collector.packet_session import PacketAnchorChanged
+from native.hubs.scaleform import (
     focus as _focus,
     focus_extract as _focus_extract,
     focus_list as _focus_list,
@@ -21,8 +21,8 @@ from native.scaleform import (
     focus_popups as _focus_popups,
     focus_walk as _focus_walk,
 )
-from native.scaleform.models import UIReadAborted, UISessionCache
-from native.scaleform.screens import (
+from native.hubs.scaleform.models import UIReadAborted, UISessionCache
+from native.hubs.scaleform.screens import (
     death_rebuy as _death_rebuy,
     map_panels as _map_panels,
     missions_and_codex as _missions_and_codex,
@@ -199,7 +199,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
         io.put_u64(0x600000 + 0x58, 0x610000)
         io.put_u64(0x610000 + 0x28, 0x620000)
         io.put_u64(0x610000 + 0x188, 0)
-        with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=valid_fm) as resolve_mock:
+        with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=valid_fm) as resolve_mock:
             _fm._read_focus_via_focus_manager(
                 graph, chain={'holder': hex(holder), 'root': hex(root2)},
                 root=root_obj, root_class='MainMenuApp', cache=cache,
@@ -209,7 +209,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
 
         # 2. Transient fm_inst == 0 (resolver returns None) must NOT poison cache.focus_managers.
         holder_transient = 0x200200
-        with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', side_effect=[None, dict(valid_fm)]) as r2:
+        with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', side_effect=[None, dict(valid_fm)]) as r2:
             res_t1 = _fm._read_focus_via_focus_manager(
                 graph, chain={'holder': hex(holder_transient), 'root': hex(root2)},
                 root=root_obj, root_class='MainMenuApp', cache=cache,
@@ -371,8 +371,8 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
                 return {'validated': True, 'identity_and_file_verified_at_end': True, 'elapsed_ms': 2}
 
         chosen = (0, 'DialogBoxApp', 'dialog', 'Dialog', _DlgGraph(), {'root': '0x10', 'holder': '0x1'}, root_obj)
-        with patch('native.scaleform.focus._select_active_root', return_value=chosen), \
-             patch('native.scaleform.focus._read_focus_via_focus_manager', side_effect=AssertionError('must not run')), \
+        with patch('native.hubs.scaleform.focus._select_active_root', return_value=chosen), \
+             patch('native.hubs.scaleform.focus._read_focus_via_focus_manager', side_effect=AssertionError('must not run')), \
              use_language('en'):
             snap = _focus.read_active_ui_focus(_StubSession(), game=game, gui_focus=None)
         self.assertIsNotNone(snap)
@@ -380,7 +380,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
         self.assertEqual(snap.description, 'Server maintenance')
 
         # Abort responsiveness check
-        with patch('native.scaleform.focus._select_active_root', return_value=chosen):
+        with patch('native.hubs.scaleform.focus._select_active_root', return_value=chosen):
             with self.assertRaises(UIReadAborted):
                 _focus.read_active_ui_focus(_StubSession(), game=game, should_abort=lambda: True)
 
@@ -440,7 +440,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
                 from_display_calls.append(addr)
                 raise AssertionError('O(1) popup jump must not call from_display on sibling buttons')
 
-        with patch('native.scaleform.focus_popups._extract_focused_node_hit', return_value={'texts': ('Active',), 'toggled': True}):
+        with patch('native.hubs.scaleform.focus_popups._extract_focused_node_hit', return_value={'texts': ('Active',), 'toggled': True}):
             hit = _focus_popups._check_hud_popup_focus(
                 _PopupGraph(), popup_node, popup_obj, cache=cache,
                 section_name='modules', section_label='Modules', popup_label=None,
@@ -474,7 +474,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
                 raise ValueError('missing')
 
         section_seen: list[tuple[dict, str, str]] = []
-        with patch('native.scaleform.focus_walk._peek_active_panel_tab_title', side_effect=AssertionError('must not peek pruned tab')):
+        with patch('native.hubs.scaleform.focus_walk._peek_active_panel_tab_title', side_effect=AssertionError('must not peek pruned tab')):
             hit = _focus_walk._walk_focus_tree(
                 _WalkGraph(), nodes[0x10], root_class='CockpitExternalPanelApp', section_seen=section_seen,
             )
@@ -561,8 +561,8 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
             def reference(self, *_a, **_kw):
                 raise ValueError('missing')
 
-        with patch('native.scaleform.focus_extract._peek_map_ui_context', side_effect=AssertionError('must be gated')):
-            with patch('native.scaleform.focus_extract._peek_map_button_details', return_value=(('Bookmark',), None)):
+        with patch('native.hubs.scaleform.focus_extract._peek_map_ui_context', side_effect=AssertionError('must be gated')):
+            with patch('native.hubs.scaleform.focus_extract._peek_map_button_details', return_value=(('Bookmark',), None)):
                 hit_map = _focus_extract._extract_focused_node_hit(
                     _MapGraph(), lhs_node, lhs_obj, 'components::LHSMenuButton', root_class='MapUIApp',
                 )
@@ -632,8 +632,8 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
             nodes = {0x10: btn_node}
             def from_display(self, *_a):
                 return btn_obj
-        with patch('native.scaleform.screens.map_panels._read_dynamic_object_strings', return_value={'iconString': 'BookmarkIcon'}), \
-             patch('native.scaleform.screens.map_panels._read_string_fields_fast', side_effect=AssertionError('must skip')):
+        with patch('native.hubs.scaleform.screens.map_panels._read_dynamic_object_strings', return_value={'iconString': 'BookmarkIcon'}), \
+             patch('native.hubs.scaleform.screens.map_panels._read_string_fields_fast', side_effect=AssertionError('must skip')):
             txts, _desc = _map_panels._peek_map_button_details(
                 _MapBtnGraph(), (), 'LHSMenuButton', False, btn_obj=btn_obj,
             )
@@ -642,7 +642,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
         # 2. station_services ConfirmationStepperButton gates confirmDisplayTitle/Stepper on non-confirm button
         csb_node = {'address': 0x20, 'owner_slot': 0x20, 'name': 'csb', 'kind': 'container', 'own_visible': True}
         other_btn = {'address': 0x21, 'owner_slot': 0x21, 'name': 'otherBtn', 'kind': 'container', 'own_visible': True}
-        with patch('native.scaleform.screens.station_services._read_refs_or_child_nodes_batch', side_effect=AssertionError('must gate')):
+        with patch('native.hubs.scaleform.screens.station_services._read_refs_or_child_nodes_batch', side_effect=AssertionError('must gate')):
             _sec, out_t, _d = _station_services._peek_station_contact_context(
                 SimpleNamespace(nodes={}), other_btn, 'Button', ((csb_node, 'ConfirmationStepperButton'),),
                 None, ('Info',), None, None,
@@ -652,7 +652,7 @@ class ScaleformFocusScreensPerfTests(unittest.TestCase):
         # 3. missions_and_codex CabinItem gates labelField/currValue/maxValue/confirmField
         ci_node = {'address': 0x30, 'owner_slot': 0x30, 'name': 'cabinItem', 'kind': 'container', 'own_visible': True}
         slot_btn = {'address': 0x31, 'owner_slot': 0x31, 'name': 'cabinBtn', 'kind': 'container', 'own_visible': True}
-        with patch('native.scaleform.screens.missions_and_codex._read_refs_or_child_texts_batch', side_effect=AssertionError('must gate')):
+        with patch('native.hubs.scaleform.screens.missions_and_codex._read_refs_or_child_texts_batch', side_effect=AssertionError('must gate')):
             out_t2, _d2 = _missions_and_codex._peek_mission_board_context(
                 SimpleNamespace(nodes={}), slot_btn, 'Button', ((ci_node, 'CabinItem'),),
                 ('Economy Cabin',), None, None,

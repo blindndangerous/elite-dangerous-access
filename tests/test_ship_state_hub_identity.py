@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from native.ship_state import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, ShipStateHub
+from native.hubs.ship_state import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, ShipStateHub
 
 UNPORTED_BUILD = 'f' * 64
 

@@ -17,15 +17,15 @@ from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
 from elite_access.ui.transitions import TransitionsMixin
-from native.scaleform_constants import BUILD_ID
-from native.scaleform.dom import _collect_named_texts
-from native.scaleform.focus import read_active_ui_focus
-from native.scaleform.focus_extract import _extract_focused_node_hit
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.focus_manager import _read_focus_via_focus_manager
-from native.scaleform.focus_walk import _walk_focus_tree
-from native.scaleform.models import UIFocusSnapshot, UISessionCache
-from native.scaleform.root_select import _select_active_root
+from native.hubs.scaleform.constants import BUILD_ID
+from native.hubs.scaleform.dom import _collect_named_texts
+from native.hubs.scaleform.focus import read_active_ui_focus
+from native.hubs.scaleform.focus_extract import _extract_focused_node_hit
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.focus_manager import _read_focus_via_focus_manager
+from native.hubs.scaleform.focus_walk import _walk_focus_tree
+from native.hubs.scaleform.models import UIFocusSnapshot, UISessionCache
+from native.hubs.scaleform.root_select import _select_active_root
 
 _CONTEXT = ProductContext('a' * 64, 'generic-ui-test', 1, 25, 123456, 'C:/synthetic/Game.exe')
 _CLOSED = ProviderStopProof(no_attach_verified=True, recovery_required=False, detail='closed')
@@ -244,10 +244,10 @@ def _run_select_with_specs(
             _io._button_group_meta = {0x1000: {'manager': 0x1000}}
         return group
 
-    with patch('native.scaleform.root_select.read_ui_scheduler_components', return_value=registry), \
-         patch('native.scaleform.root_select._read_registered_resources_fast', side_effect=_fake_read_registered), \
-         patch('native.scaleform.root_select._read_resource_chain_fast', side_effect=_fake_chain), \
-         patch('native.scaleform.root_select.DiscoveryPacket', _GraphShim):
+    with patch('native.hubs.scaleform.root_select.read_ui_scheduler_components', return_value=registry), \
+         patch('native.hubs.scaleform.root_select._read_registered_resources_fast', side_effect=_fake_read_registered), \
+         patch('native.hubs.scaleform.root_select._read_resource_chain_fast', side_effect=_fake_chain), \
+         patch('native.hubs.scaleform.root_select.DiscoveryPacket', _GraphShim):
         return _select_active_root(io, 0x140000000, gui_focus=gui_focus, cache=cache)
 
 
@@ -291,9 +291,9 @@ class GenericMultiAppRootSelectionTests(unittest.TestCase):
                     read_io._active_root_fast_hit = False
                     return chosen
 
-                with patch('native.scaleform.focus._select_active_root', side_effect=_fake_select), \
-                     patch('native.scaleform.focus._read_focus_via_focus_manager') as fm_spy, \
-                     patch('native.scaleform.focus._walk_focus_tree') as walk_spy:
+                with patch('native.hubs.scaleform.focus._select_active_root', side_effect=_fake_select), \
+                     patch('native.hubs.scaleform.focus._read_focus_via_focus_manager') as fm_spy, \
+                     patch('native.hubs.scaleform.focus._walk_focus_tree') as walk_spy:
                     snap = read_active_ui_focus(session, game=session.game, gui_focus=5, cache=UISessionCache())
                 self.assertIsNotNone(snap)
                 self.assertEqual(snap.screen_kind, 'generic_ui')
@@ -403,7 +403,7 @@ class GenericMultiAppRootSelectionTests(unittest.TestCase):
             res_generic: {'cls': 'FrontendNoticeOverlayApp', 'open': False, 'graph': generic_closed},
             res_hud: {'cls': 'LoadingScreenHintsApp', 'open': False, 'graph': hud_closed},
         }
-        with patch('native.scaleform.root_select._resolve_slot_offset', return_value=0x60):
+        with patch('native.hubs.scaleform.root_select._resolve_slot_offset', return_value=0x60):
             chosen = _run_select_with_specs(
                 io, rows, specs, gui_focus=None, cache=cache, with_fast_registry=True,
             )
@@ -495,7 +495,7 @@ class GenericMultiAppRootSelectionTests(unittest.TestCase):
             res_station: {'cls': 'StationMenu2App', 'open': False, 'graph': station_closed},
             res_generic: {'cls': 'StarportRosterLoungeApp', 'open': True, 'graph': generic_open},
         }
-        with patch('native.scaleform.root_select._resolve_slot_offset', return_value=0x60):
+        with patch('native.hubs.scaleform.root_select._resolve_slot_offset', return_value=0x60):
             chosen = _run_select_with_specs(
                 io, rows, specs, gui_focus=5, cache=cache, with_fast_registry=True,
             )
@@ -535,7 +535,7 @@ class GenericMultiAppRootSelectionTests(unittest.TestCase):
             res_generic: {'cls': 'StarportRosterLoungeApp', 'open': False, 'graph': generic_closed},
             res_hud: {'cls': 'CockpitGaugePanelApp', 'open': False, 'graph': hud_closed},
         }
-        with patch('native.scaleform.root_select._resolve_slot_offset', return_value=0x60):
+        with patch('native.hubs.scaleform.root_select._resolve_slot_offset', return_value=0x60):
             chosen2 = _run_select_with_specs(
                 io2, rows2, specs2, gui_focus=5, cache=cache2, with_fast_registry=True,
             )
@@ -562,8 +562,8 @@ class GenericMultiAppRootSelectionTests(unittest.TestCase):
             )
 
         miss_session = _StubSession()
-        with patch('native.scaleform.focus._select_active_root', side_effect=_fake_fast_select), \
-             patch('native.scaleform.focus._read_focus_via_focus_manager', return_value=None):
+        with patch('native.hubs.scaleform.focus._select_active_root', side_effect=_fake_fast_select), \
+             patch('native.hubs.scaleform.focus._read_focus_via_focus_manager', return_value=None):
             snap_miss = read_active_ui_focus(miss_session, game=miss_session.game, gui_focus=5, cache=cache3)
         self.assertIsNone(snap_miss)
         self.assertIsNone(cache3.active_root_fast)
@@ -642,7 +642,7 @@ class GenericDomAndStructuredTextFallbackTests(unittest.TestCase):
             {0x3000: [small_child]},
             {},
         )
-        with patch('native.scaleform.focus_extract._collect_structured_texts') as struct_spy:
+        with patch('native.hubs.scaleform.focus_extract._collect_structured_texts') as struct_spy:
             hit_small = _extract_focused_node_hit(
                 graph_small, small_root, small_obj, 'core.components::IconButton',
                 cache=None, root_class='StarportRosterLoungeApp',
@@ -713,8 +713,8 @@ class FocusManagerGenericSlotAndFallbackTests(unittest.TestCase):
             'root_display': root_addr,
         }
         chain = {'root': hex(root_addr), 'holder': hex(holder)}
-        with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
-             patch('native.scaleform.focus_manager._resolve_ancestors_fast', return_value=([], None, None, None, 0)):
+        with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
+             patch('native.hubs.scaleform.focus_manager._resolve_ancestors_fast', return_value=([], None, None, None, 0)):
             return _read_focus_via_focus_manager(
                 graph, chain=chain, root=root_obj, root_class='StarportRosterLoungeApp', cache=cache,
             )
@@ -850,13 +850,13 @@ class UIProviderAndTransitionGenericUiTests(unittest.TestCase):
 
 class GeneralPipelineWhitelistRemovalTests(unittest.TestCase):
     def test_non_ui_hud_blocklist_includes_loading_hints_and_fss_hud(self):
-        from native.scaleform.labels import NON_UI_HUD_APPS
+        from native.hubs.scaleform.labels import NON_UI_HUD_APPS
 
         self.assertIn('LoadingScreenHintsApp', NON_UI_HUD_APPS)
         self.assertIn('FssHUDApp', NON_UI_HUD_APPS)
 
     def test_widget_and_list_class_predicates_accept_novel_and_reject_wrappers(self):
-        from native.scaleform.labels import (
+        from native.hubs.scaleform.labels import (
             _is_list_container_class,
             _is_slider_class,
             _is_stepper_class,
@@ -930,8 +930,8 @@ class GeneralPipelineWhitelistRemovalTests(unittest.TestCase):
             'fm_inst': fm_inst, 'fm_inst_slot': 0x7010, 'fm_it': fm_it,
             'cf_offset': 0x58, 'root_display': 0x100,
         }
-        with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
-             patch('native.scaleform.focus_manager._resolve_ancestors_fast', return_value=(((root, 'UnregisteredCustomApp'),), None, None, None, None)):
+        with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
+             patch('native.hubs.scaleform.focus_manager._resolve_ancestors_fast', return_value=(((root, 'UnregisteredCustomApp'),), None, None, None, None)):
             hit_fm = _read_focus_via_focus_manager(
                 g_fm, chain={'root': hex(0x100), 'holder': hex(0x9000)},
                 root=root_o, root_class='UnregisteredCustomApp', cache=UISessionCache(),
@@ -967,7 +967,7 @@ class GeneralPipelineWhitelistRemovalTests(unittest.TestCase):
         ):
             with self.subTest(key=key):
                 with patch(
-                    'native.scaleform.focus_extract.read_control_data_context',
+                    'native.hubs.scaleform.focus_extract.read_control_data_context',
                     return_value={key: label, desc_key: desc_val},
                 ):
                     hit = _extract_focused_node_hit(

@@ -19,15 +19,15 @@ from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.runtime.poll_loop import PollLoopMixin
 from elite_access.ui import UIProvider
-from native.as3_catalog import BUILD_ID
-from native.build_support import FEATURES, supported_features
-from native.data_flow import KNOWN_ROUTE_POOLS_BY_BUILD
-from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
-from native.radar_models import RADAR_VISIBLE_OFFSET_BY_BUILD
-from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
-from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
-from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
-from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
+from native.hubs.scaleform.as3_catalog import BUILD_ID
+from native.hubs.build_support import FEATURES, supported_features
+from native.hubs.data_flow import KNOWN_ROUTE_POOLS_BY_BUILD
+from native.hubs.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
+from native.hubs.ship_state.bridges.radar_models import RADAR_VISIBLE_OFFSET_BY_BUILD
+from native.hubs.ship_state.bridges.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
+from native.hubs.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
+from native.core.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
+from native.core.status import KNOWN_STATUS_PROFILES_BY_BUILD
 
 FAKE_BUILD = 'f' * 64
 # A new build where only the live status reader (status profile and ship
@@ -128,7 +128,7 @@ class SupportedFeaturesTests(unittest.TestCase):
             self.assertEqual(supported_features(FAKE_BUILD), frozenset({'ship_readouts'}))
 
     def test_live_data_follows_the_data_flow_gate(self):
-        with patch('native.build_support.is_native_data_flow_build_supported', lambda b: b == FAKE_BUILD):
+        with patch('native.hubs.build_support.is_native_data_flow_build_supported', lambda b: b == FAKE_BUILD):
             self.assertEqual(supported_features(FAKE_BUILD), frozenset({'live_data'}))
 
 

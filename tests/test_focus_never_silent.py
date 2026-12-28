@@ -16,11 +16,11 @@ from elite_access.i18n import use_language
 from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
-from native.scaleform_constants import BUILD_ID
-from native.scaleform.focus import read_active_ui_focus
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.labels import CONTROL_FALLBACK_LABELS, _control_role_label
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.constants import BUILD_ID
+from native.hubs.scaleform.focus import read_active_ui_focus
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.labels import CONTROL_FALLBACK_LABELS, _control_role_label
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 _CONTEXT = ProductContext('a' * 64, 'never-silent-test', 1, 11, 123456, 'C:/synthetic/Game.exe')
 _CLOSED = ProviderStopProof(no_attach_verified=True, recovery_required=False, detail='closed')
@@ -119,7 +119,7 @@ def _read_with_focused(control_cls: str, control_name: str | None, lang: str) ->
     ctrl = t.add(screen, control_name, control_cls, values={'_isFocused': True, '_enabled': True})
     t.add(t.add(ctrl, 'background'), None)  # artwork only, no text
     chosen = (2, _ROOT, 'commander_creation', 'New Commander', t, {'root': hex(root)}, t.objs[root])
-    with use_language(lang), patch('native.scaleform.focus._select_active_root', return_value=chosen):
+    with use_language(lang), patch('native.hubs.scaleform.focus._select_active_root', return_value=chosen):
         return read_active_ui_focus(_StubSession(), game=_GAME, gui_focus=None)
 
 

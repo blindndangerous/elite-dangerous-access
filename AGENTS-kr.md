@@ -15,7 +15,7 @@ EliteDangerousAccess는 **Elite Dangerous** (Windows x64 Live 4.x)에서 NVDA �
 
 1. **초저지연 응답:** 메뉴 이동, `Status.json` 이산 토글, `/` 대시보드 제어, 비행 경보를 최대한 즉각적으로 전달합니다. 전체 트리 순회나 과도한 폴링 대신 O(1) Scaleform `FocusManager` 조회, 1-hop RAM 허브(`ShipStateHub`, `DataFlowHub`, `UIRootHub`), 배치 메모리 패킷, 제한된 읽기 예산을 우선합니다.
 2. **원본 UI 충실성 (OCR·시각 분류기 금지):** 모든 발화는 검증된 게임 데이터—공식 `Journal.*.log`, `Status.json`, `Cargo.json`, `NavRoute.json`, `ModulesInfo.json` 파일 또는 검증된 읽기 전용 프로세스 메모리(Scaleform AS3 및 네이티브 3D 텔레메트리)에만 근거합니다. 게임 원본 문구와 Frontier 현지화 토큰을 그대로 보존하며, OCR 엔진·화면 스크래퍼·이미지 분류기를 도입하거나 `unknown` 상태를 추정으로 채우지 않습니다.
-3. **순수 읽기 전용 프로세스 검사:** C++ 수집기(`native/collector.cpp`)는 오직 `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE` 권한으로만 연결합니다. DLL 인젝션, 함수 후킹, 게임 바이너리 패치, 게임 메모리 쓰기, 게임 설치 파일 수정, 네트워크 패킷 변조를 절대 수행하지 않습니다.
+3. **순수 읽기 전용 프로세스 검사:** C++ 수집기(`native/collector/collector.cpp`)는 오직 `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE` 권한으로만 연결합니다. DLL 인젝션, 함수 후킹, 게임 바이너리 패치, 게임 메모리 쓰기, 게임 설치 파일 수정, 네트워크 패킷 변조를 절대 수행하지 않습니다.
 4. **한/영 이중 언어 동등성 (EN / KO):**
    - **모드 자체 문구 (`src/elite_access/i18n.py`):** 실행기 UI, `/` 대시보드 크롬, 비행·전투 코칭, 오디오 설명, 상태 안내는 영어와 한국어 양쪽을 동일하게 유지하며 게임 원본 라벨은 덮어쓰지 않습니다.
    - **모든 프로젝트 문서 (`*.md` 및 `*-kr.md`):** 프로젝트 문서는 영어 기본 문서와 한국어 문서(`-kr.md`) 한 쌍으로 유지합니다. 외부 기여자는 영어 문서·문자열만 제출해도 되며 한국어 동기화는 병합 후 메인테이너가 맡습니다(CI 위생 검사의 `*-kr.md` 누락 알림은 비차단 경고).
@@ -24,7 +24,7 @@ EliteDangerousAccess는 **Elite Dangerous** (Windows x64 Live 4.x)에서 NVDA �
 
 ## 2. 공개 저장소 범위와 안전 경계
 
-- **순수 런타임 저장소:** 이 공개 저장소는 제품 런타임(`access.py`, `access_gui.py`, `EliteDangerousAccess.bat`, `src/elite_access/`), 읽기 전용 네이티브 C++ 헬퍼(`native/collector.cpp`, `runner/desktop.cpp`), 검증된 빌드 SHA-256 기반 오프셋 테이블(`native/singleton_recipes.py`, `native/sensor_recipes.py`, `native/datastore_bridge.py`, `native/ship_state/constants.py`, `native/ui_root/views.py`, `native/as3_catalog.py`), 오프라인 합성 테스트(`tests/`, `native/test_*.py`)로 구성됩니다.
+- **순수 런타임 저장소:** 이 공개 저장소는 제품 런타임(`access.py`, `access_gui.py`, `EliteDangerousAccess.bat`, `src/elite_access/`), 읽기 전용 네이티브 C++ 헬퍼(`native/collector/collector.cpp`, `runner/desktop.cpp`), 검증된 빌드 SHA-256 기반 오프셋 테이블(`native/core/build_profiles.py`, `native/core/profiles/`, `native/core/singleton_recipes.py`, `native/core/datastore.py`, `native/hubs/ship_state/constants.py`, `native/hubs/ship_state/bridges/sensor_recipes.py`, `native/hubs/ui_root/views.py`, `native/hubs/scaleform/as3_catalog.py`, `native/hubs/universe/` 및 FSS), 오프라인 합성 테스트(`tests/`, `native/tests/test_*.py`)로 구성됩니다.
 - **외부 리서치·QA 도구 분리:** 오프라인 PE64 역공학 스캐너와 실게임 자동 QA 하네스는 이 공개 저장소 밖에 별도로 보관합니다. 기여자는 원시 덤프나 게임 바이너리 없이도 빌드·수정·테스트·리뷰를 모두 수행할 수 있습니다.
 - **명시적 제외 범위:**
   - 현금 결제·ARX 상점 조작, 사령관 삭제·계정 초기화, 오토파일럿·자동화 봇, 타인 대상 자동 행위, 외부 게시·메시지 전송, 인증·DRM·변조 방지 우회.
@@ -41,7 +41,7 @@ EliteDangerousAccess는 **Elite Dangerous** (Windows x64 Live 4.x)에서 NVDA �
 
 - **외부 덤프 불필요:** 검증된 Scaleform 구조, 네이티브 3D 구조체 오프셋, 빌드별 테이블, 합성 픽스처가 모두 코드에 포함되어 있습니다.
 - **빌드 검증 기반 안전 차단(Fail-Closed):** 메모리 브리지는 정확한 `EliteDangerous64.exe` SHA-256 빌드 ID에 엄격하게 묶여 있습니다. 검증되지 않은 새 게임 빌드에 이전 오프셋을 추정 적용하지 않으며, 미검증 빌드에서는 안전하게 비활성화되어 공식 Journal/Status 안내만 계속 동작해야 합니다.
-- **모듈 크기와 허브 경계 유지(권고):** 새 프로덕션 Python 모듈은 가능하면 간결하게 유지하고(권장 600~800줄 이하), 단일 읽기 전용 허브 경계(`UIRootHub`, `ShipStateHub`, `DataFlowHub`)를 존중합니다. CI의 모듈 크기 검사는 병합을 막지 않는 비차단 권고 경고로 운영합니다.
+- **모듈 크기와 허브 경계 유지(권고):** 새 프로덕션 Python 모듈은 가능하면 간결하게 유지하고(권장 600~800줄 이하), 단일 읽기 전용 허브 경계(`UIRootHub`, `ShipStateHub`, `DataFlowHub`, `UniverseHub`)를 존중합니다. CI의 모듈 크기 검사는 병합을 막지 않는 비차단 권고 경고로 운영합니다.
 
 ---
 
@@ -53,16 +53,16 @@ EliteDangerousAccess는 **Elite Dangerous** (Windows x64 Live 4.x)에서 NVDA �
      ```powershell
      uv run python -m compileall -q native src tests scripts access.py access_gui.py
      ```
-  2. `ELITE_ACCESS_LANG=ko`와 `ELITE_ACCESS_LANG=en` **양쪽**에서 전체 `tests/`와 활성 런타임 네이티브 20종 테스트 통과:
+  2. `ELITE_ACCESS_LANG=ko`와 `ELITE_ACCESS_LANG=en` **양쪽**에서 전체 `tests/`와 활성 런타임 네이티브 21종 테스트 통과:
      ```powershell
      uv run python -m unittest discover -s tests -q
-     uv run python -m unittest native/test_scaleform_ui_handler.py native/test_stage2_scaleform_ui.py native/test_scaleform_core_invariants.py native/test_scaleform_companion_input.py native/test_scaleform_shipyard_model_first.py native/test_galaxy_map_reader.py native/test_map_focus_zones.py native/test_radar_bridge.py native/test_docking_bridge.py native/test_collision_bridge.py native/test_native_root_hub.py native/test_ship_state_hub.py native/test_universe_hub.py native/test_frontier_tokens.py native/test_as3_catalog.py native/test_module_watch.py native/test_ui_scheduler_discovery.py native/test_ui_scheduler_registry.py native/test_packet_session.py native/test_scaleform_constants.py -q
+     uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
      ```
-  3. C++ 헬퍼 빌드 및 배치 프로토콜 검사(CI에서 모든 PR마다 실행되며, `native/collector.cpp` 또는 `runner/desktop.cpp` 수정 시 로컬에서도 필수):
+  3. C++ 헬퍼 빌드 및 배치 프로토콜 검사(CI에서 모든 PR마다 실행되며, `native/collector/collector.cpp` 또는 `runner/desktop.cpp` 수정 시 로컬에서도 필수):
      ```powershell
      ./native/build.ps1 -Test
      ./runner/build.ps1
-     uv run python -m unittest native/test_collector_batch.py -q
+     uv run python -m unittest native/tests/test_collector_batch.py -q
      ```
   4. 버그 수정 시 `ko`/`en` 양쪽에서 결함을 재현·검증하는 오프라인 회귀 테스트 추가.
 - **증거 정직성:** 오프라인 단위 테스트, 실게임 로그·메모리 확인, 플레이어 직접 NVDA 청취 확인을 명확히 구분하고, 실행하지 않은 검증을 통과했다고 보고하지 않습니다.

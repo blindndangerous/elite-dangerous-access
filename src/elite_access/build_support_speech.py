@@ -1,7 +1,7 @@
 """Spoken notices about game-build support and blocked menu reading."""
 from __future__ import annotations
 
-from native.build_support import FEATURES, supported_features
+from native.hubs.build_support import FEATURES, supported_features
 
 from .i18n import is_korean, pick
 

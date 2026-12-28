@@ -25,9 +25,9 @@ from elite_access.enhanced_beacon.soundscape import SynthizerSoundscapeBackend
 from elite_access.i18n import use_language
 from elite_access.runtime import ProductWorker
 from elite_access.star_avoidance import StarAvoidanceAdvisor
-from native.radar_bridge import RadarSnapshot, RadarSphere, compute_star_escape_vector
-from native.scaleform.models import CompassSnapshot
-from native.ship_state.views import ShipNavTargetView
+from native.hubs.ship_state.bridges.radar import RadarSnapshot, RadarSphere, compute_star_escape_vector
+from native.hubs.scaleform.models import CompassSnapshot
+from native.hubs.ship_state.views import ShipNavTargetView
 
 
 def _sphere(x: float, y: float, z: float, radius: float, *, is_hazard: bool = False) -> RadarSphere:

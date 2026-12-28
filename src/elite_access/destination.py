@@ -125,8 +125,8 @@ def format_destination_readout(
     destination: Destination | None, hud: Any, *, known: bool = True, supercruise: bool = False, receding: bool = False,
 ) -> str:
     """Format Left Alt + D. The selected target is used only when it is the destination itself."""
-    from native.scaleform.hud.telemetry_format import format_distance_value, format_hud_telemetry
-    from native.scaleform.models import HudTelemetrySnapshot
+    from native.hubs.scaleform import format_distance_value, format_hud_telemetry
+    from native.hubs.scaleform.models import HudTelemetrySnapshot
 
     name = destination.name if destination is not None else ''
     other_system = destination is not None and destination.other_system

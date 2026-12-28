@@ -311,7 +311,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(sum_after_repair['sum.warnings'].value_text, '활성 경고 없음')
 
     def test_runtime_module_faults_ship_messages_and_quick_read_hud_vitals(self):
-        from native.scaleform.models import HudTelemetrySnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot
 
         faults = ['FSD 오작동', '슈퍼크루즈 보조 비활성']
         msgs = ['과열 손상 발생 중', '슈퍼크루즈 보조 비활성화 경고']
@@ -339,7 +339,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_planetary_hotkeys_left_alt_only_and_nav_orbital_item(self):
         from elite_access.dashboard_input import DashboardKeyGate
-        from native.scaleform.models import OrbitalHudSnapshot
+        from native.hubs.scaleform.models import OrbitalHudSnapshot
 
         gate = DashboardKeyGate()
         # Left Alt + P -> hud:planetary_status, Left Alt + A -> hud:attitude_beacon
@@ -410,7 +410,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('법적 상태: Illegal Cargo', tgt_illegal['tgt.warnings'].value_text)
 
     def test_english_parity_and_structured_control_flow_branches(self):
-        from native.scaleform.models import HudTelemetrySnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot
 
         with use_language('en'):
             dash = ShipDashboard(

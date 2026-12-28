@@ -8,7 +8,7 @@ from elite_access.alarm_settle import AlarmSettle
 from elite_access.flight_monitor import FlightStateMonitor
 from elite_access.i18n import use_language
 from elite_access.ship_computer_monitor import ShipComputerMonitor
-from native.scaleform.models import HudTelemetrySnapshot, ShipComputerSnapshot
+from native.hubs.scaleform.models import HudTelemetrySnapshot, ShipComputerSnapshot
 from test_issue44_situational_awareness import _FeedbackHarness
 
 NAV_BEACON = {'Type': '$MULTIPLAYER_SCENARIO42_TITLE;', 'Type_Localised': 'Nav Beacon', 'Threat': 2}

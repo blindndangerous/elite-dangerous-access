@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from elite_access.i18n import use_language
-from native.scaleform_constants import BUILD_ID
-from native.scaleform.focus_extract import _extract_focused_node_hit
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.focus_manager import _read_focus_via_focus_manager
-from native.scaleform.models import UIFocusSnapshot, UISessionCache
+from native.hubs.scaleform.constants import BUILD_ID
+from native.hubs.scaleform.focus_extract import _extract_focused_node_hit
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.focus_manager import _read_focus_via_focus_manager
+from native.hubs.scaleform.models import UIFocusSnapshot, UISessionCache
 
 
 class _FakeMenu:
@@ -408,8 +408,8 @@ class GenericSplitScreenLayoutTests(unittest.TestCase):
             'root_display': root,
         }
         chain = {'root': hex(root), 'holder': hex(0x9000)}
-        with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
-             patch('native.scaleform.focus_manager._resolve_ancestors_fast', return_value=(((b.nodes[root], 'StarportRosterLoungeApp'),), None, None, None, None)):
+        with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
+             patch('native.hubs.scaleform.focus_manager._resolve_ancestors_fast', return_value=(((b.nodes[root], 'StarportRosterLoungeApp'),), None, None, None, None)):
             hit = _read_focus_via_focus_manager(
                 graph, chain=chain, root=b.objs[root], root_class='StarportRosterLoungeApp', cache=UISessionCache(),
             )
@@ -459,8 +459,8 @@ class GenericSplitScreenLayoutTests(unittest.TestCase):
                         RuntimeError('synthetic_no_raw_batch'),
                     ])
                     graph = b.build(io=io)
-                    with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
-                         patch('native.scaleform.focus_manager._resolve_ancestors_fast', return_value=(ancs, 'fireGroupManagementPanel', 'Fire Groups', None, 0)):
+                    with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
+                         patch('native.hubs.scaleform.focus_manager._resolve_ancestors_fast', return_value=(ancs, 'fireGroupManagementPanel', 'Fire Groups', None, 0)):
                         hit = _read_focus_via_focus_manager(
                             graph,
                             chain={'root': hex(root), 'holder': hex(0x9000)},
@@ -493,8 +493,8 @@ class GenericSplitScreenLayoutTests(unittest.TestCase):
             'fm_inst': fm_inst, 'fm_inst_slot': 0x7010, 'fm_it': fm_it,
             'cf_offset': 0x58, 'root_display': root,
         }
-        with patch('native.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
-             patch('native.scaleform.focus_manager._resolve_ancestors_fast', return_value=(((b.nodes[root], 'CockpitInternalPanelApp'),), None, None, None, None)):
+        with patch('native.hubs.scaleform.focus_manager._resolve_focus_manager_for_root', return_value=fm_entry), \
+             patch('native.hubs.scaleform.focus_manager._resolve_ancestors_fast', return_value=(((b.nodes[root], 'CockpitInternalPanelApp'),), None, None, None, None)):
             hit = _read_focus_via_focus_manager(
                 graph,
                 chain={'root': hex(root), 'holder': hex(0x9000)},

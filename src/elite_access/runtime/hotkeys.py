@@ -398,7 +398,7 @@ class HotkeysMixin:
     def _handle_planetary_status_hotkey(self):
         if self._hotkey_out_of_game_blocked():
             return
-        from native.scaleform.hud.orbital import format_orbital_hud
+        from native.hubs.scaleform import format_orbital_hud
 
         _val = self._read_valid_state
 
@@ -434,7 +434,7 @@ class HotkeysMixin:
     def _handle_attitude_beacon_toggle(self):
         if self._hotkey_out_of_game_blocked():
             return
-        from native.scaleform.hud.orbital import format_pitch_korean, format_roll_korean
+        from native.hubs.scaleform import format_pitch_korean, format_roll_korean
 
         self._horizon_beacon_enabled = not self._horizon_beacon_enabled
         if self._horizon_beacon_enabled:
@@ -740,7 +740,7 @@ class HotkeysMixin:
         if handler_name is not None:
             getattr(self, handler_name)()
             return
-        from native.scaleform.hud.telemetry_format import format_hud_telemetry
+        from native.hubs.scaleform import format_hud_telemetry
 
         _recent_value = self._read_valid_state
 

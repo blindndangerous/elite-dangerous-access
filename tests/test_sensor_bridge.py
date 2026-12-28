@@ -4,10 +4,10 @@ import math
 import struct
 import unittest
 
-from native.packet_session import PacketAnchorChanged
-from native.radar_bridge import RadarBlip, RadarBridgeCache, RadarSnapshot
-from native.radar_fusion import affiliation_from_standing, enrich_radar_snapshot_with_sensors
-from native.sensor_bridge import (
+from native.collector.packet_session import PacketAnchorChanged
+from native.hubs.ship_state.bridges.radar import RadarBlip, RadarBridgeCache, RadarSnapshot
+from native.hubs.ship_state.bridges.radar_fusion import affiliation_from_standing, enrich_radar_snapshot_with_sensors
+from native.hubs.ship_state.bridges.sensor import (
     _MAX_NON_ENTITY_XFORM_CACHE,
     _NON_ENTITY_XFORM_TTL_S,
     SensorContact,
@@ -16,7 +16,7 @@ from native.sensor_bridge import (
     _sync_non_entity_cache,
     read_sensor_snapshot,
 )
-from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
+from native.hubs.ship_state.bridges.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
 
 BUILD_ID = 'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63'
 RECIPE = KNOWN_SENSOR_RECIPES_BY_BUILD[BUILD_ID]
@@ -498,7 +498,7 @@ class FriendOrFoeTests(unittest.TestCase):
     def _read_standing(self, build: str, standing: float, flags: int = 0x81):
         import sys
         from unittest.mock import patch
-        from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
+        from native.hubs.ship_state.bridges.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
 
         recipe = KNOWN_SENSOR_RECIPES_BY_BUILD[build]
         mb = _MemoryBuilder()
