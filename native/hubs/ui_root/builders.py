@@ -295,7 +295,7 @@ class UIRootViewBuildersMixin:
             pl_count = len(playlist)
             pl_titles = self._flatten_translated_values(session, game, playlist, max_items=6)
         return AudioPlayerRootView(
-            title=tr(raw_ap.get('currentlyPlayingTitle')),
+            title=tr(raw_ap.get('currentlyPlayingTitle') or raw_ap.get('title')),
             state=_safe_int(raw_ap.get('state')),
             position=float(pos) if isinstance(pos, (int, float)) and not isinstance(pos, bool) else 0.0,
             duration=float(dur) if isinstance(dur, (int, float)) and not isinstance(dur, bool) else 0.0,
@@ -716,12 +716,22 @@ class UIRootViewBuildersMixin:
         pdata = raw_pp.get('PlayerData') if isinstance(raw_pp.get('PlayerData'), dict) else {}
         plist = raw_pp.get('PowerList') if isinstance(raw_pp.get('PowerList'), dict) else {}
         assigns = raw_pp.get('Assignments') if isinstance(raw_pp.get('Assignments'), (dict, list)) else ()
-        power_names = tuple(sorted(_clean_ui_text(str(k)) for k in plist.keys() if k))[:16]
+        resolved_names: list[str] = []
+        for k, v in plist.items():
+            if not k and not isinstance(v, dict):
+                continue
+            nm = tr(v.get('name') or v.get('powerName')) if isinstance(v, dict) else ''
+            if not nm and k:
+                nm = _clean_ui_text(str(k))
+            if nm and nm not in resolved_names:
+                resolved_names.append(nm)
+        power_names = tuple(sorted(resolved_names))[:16]
         return PowerplayRootView(
-            player_power=tr(pdata.get('pledgedPower') or pdata.get('powerName')),
+            player_power=tr(pdata.get('pledgedPower') or pdata.get('powerName') or pdata.get('pledgedName')),
             player_rank=tr(pdata.get('rank') or pdata.get('rankName')),
             player_merits=tr(pdata.get('merits') or pdata.get('totalMerits')),
             power_count=len(plist),
             power_names=power_names,
             assignments_count=len(assigns),
+            cycle_end=tr(pdata.get('cycleEndString') or raw_pp.get('cycleEndString')),
         )

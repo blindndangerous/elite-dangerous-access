@@ -4,8 +4,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from elite_access.i18n import current_language
+from elite_access.i18n import current_language, plural_en, t
 from .views import (
+    AudioPlayerRootView,
     ExternalPanelRootView,
     MapUIRootView,
     MissionBoardRootView,
@@ -499,12 +500,35 @@ def format_role_panel_summary(view: RolePanelRootView, *, lang: str | None = Non
     return ', '.join(parts)
 
 
+def format_audio_player_summary(view: AudioPlayerRootView, *, lang: str | None = None) -> str:
+    """Format a concise GalNet / Codex audio player summary from direct-memory DataStore."""
+    parts: list[str] = []
+    title = _clean_ui_text(view.title)
+    if title:
+        if view.is_playing:
+            parts.append(t('재생 중: {title}', 'Playing: {title}', title=title, lang=lang))
+        elif view.is_paused:
+            parts.append(t('일시정지됨: {title}', 'Paused: {title}', title=title, lang=lang))
+        else:
+            parts.append(t('오디오: {title}', 'Audio: {title}', title=title, lang=lang))
+    if view.playlist_count > 0:
+        parts.append(t(
+            '대기열 {cnt}건',
+            '{items} in queue',
+            cnt=view.playlist_count,
+            items=plural_en(view.playlist_count, 'item'),
+            lang=lang,
+        ))
+    return ', '.join(parts)
+
+
 def format_powerplay_summary(view: PowerplayRootView, *, lang: str | None = None) -> str:
     is_ko = (lang or current_language()) == 'ko'
     parts: list[str] = []
     player_power = _clean_ui_text(view.player_power)
     player_rank = _clean_ui_text(view.player_rank)
     player_merits = _clean_ui_text(view.player_merits)
+    cycle_end = _clean_ui_text(view.cycle_end)
     if player_power:
         parts.append(f'소속 세력 {player_power}' if is_ko else f'Pledged to {player_power}')
     if player_rank:
@@ -513,6 +537,8 @@ def format_powerplay_summary(view: PowerplayRootView, *, lang: str | None = None
         parts.append(f'공적 {player_merits}' if is_ko else f'Merits {player_merits}')
     if view.assignments_count > 0:
         parts.append(f'할당 과제 {view.assignments_count}건' if is_ko else f'{view.assignments_count} assignments')
+    if cycle_end:
+        parts.append(cycle_end)
     if not parts and view.power_count > 0:
         parts.append(f'파워플레이 세력 {view.power_count}개' if is_ko else f'{view.power_count} Powerplay powers')
     return ', '.join(parts)
@@ -537,6 +563,8 @@ def format_ui_root_context_summary(
         return format_map_ui_summary(snapshot.map_ui, lang=lang)
     if active_root_class in ('PowerplayPledgeApp', 'StationContactApp') and snapshot.powerplay is not None:
         return format_powerplay_summary(snapshot.powerplay, lang=lang)
+    if active_root_class == 'NewsApp' and snapshot.audio_player is not None:
+        return format_audio_player_summary(snapshot.audio_player, lang=lang)
     gui_focus = snapshot.status.gui_focus if snapshot.status is not None else None
     if (active_root_class in ('CockpitRolePanelApp', 'RolePanel3App') or gui_focus == 4) and snapshot.role_panel is not None:
         return format_role_panel_summary(snapshot.role_panel, lang=lang)
@@ -552,6 +580,8 @@ def format_ui_root_context_summary(
         return format_map_ui_summary(snapshot.map_ui, lang=lang)
     if snapshot.powerplay is not None:
         return format_powerplay_summary(snapshot.powerplay, lang=lang)
+    if snapshot.audio_player is not None:
+        return format_audio_player_summary(snapshot.audio_player, lang=lang)
     return None
 
 
@@ -664,6 +694,9 @@ def enrich_focus_text_from_ui_root(
     elif root_cls == 'PowerplayPledgeApp' and ui_root.powerplay is not None:
         if entered_screen:
             _add_unique(format_powerplay_summary(ui_root.powerplay, lang=lang))
+    elif root_cls == 'NewsApp' and ui_root.audio_player is not None:
+        if entered_screen:
+            _add_unique(format_audio_player_summary(ui_root.audio_player, lang=lang))
     elif root_cls == 'CodexApp' and ui_root.codex is not None:
         if ui_root.codex.article_title and entered_screen:
             _add_unique(ui_root.codex.article_title)

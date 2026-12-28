@@ -3,6 +3,7 @@ from native.core.pools import CobraComponentPoolSpec, CobraPoolRegistry
 from .builders import UIRootViewBuildersMixin
 from .formatters import (
     enrich_focus_text_from_ui_root,
+    format_audio_player_summary,
     format_external_panel_summary,
     format_map_powerplay_lines,
     format_map_ui_detail_lines,
@@ -94,6 +95,7 @@ __all__ = [
     '_clean_ui_text',
     '_safe_int',
     'enrich_focus_text_from_ui_root',
+    'format_audio_player_summary',
     'format_external_panel_summary',
     'format_map_powerplay_lines',
     'format_map_ui_detail_lines',
