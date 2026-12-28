@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 from elite_access.ui.transitions import TransitionsMixin
-from native.scaleform import focus_extract
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform import focus_extract
+from native.hubs.scaleform.models import UIFocusSnapshot
 from scripts import audit_scaleform_contracts
 
 

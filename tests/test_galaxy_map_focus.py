@@ -14,7 +14,7 @@ from elite_access.galaxy_map_focus import (
     format_zone_switch_result,
     resolve_map_ui_nav_bindings,
 )
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 
 def _snap(zone: str, subzone: str | None = None, **meta_extra) -> UIFocusSnapshot:

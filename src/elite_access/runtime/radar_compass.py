@@ -107,8 +107,8 @@ class RadarCompassMixin:
         ts = float(getattr(self, '_latest_radar_target_mono', 0.0) or 0.0)
         if tpos is None or ts <= 0.0 or (time.monotonic() - ts) > max_age_s:
             return None
-        from native.radar_bridge import radar_local_to_compass_vector
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.ship_state import radar_local_to_compass_vector
+        from native.hubs.scaleform.models import CompassSnapshot
         is_scoop = bool(base_snap is not None and getattr(base_snap, 'source', None) == 'cargo_scoop')
         now_m = time.monotonic()
         rad_cur = getattr(self, '_latest_radar_snap', None)
@@ -210,8 +210,8 @@ class RadarCompassMixin:
             self._last_radar_contact_sig = None
             return None
 
-        from native.radar_bridge import blip_sort_distance, radar_local_to_compass_vector
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.ship_state import blip_sort_distance, radar_local_to_compass_vector
+        from native.hubs.scaleform.models import CompassSnapshot
 
         def _tier(b) -> int:
             aff = getattr(b, 'affiliation', '')

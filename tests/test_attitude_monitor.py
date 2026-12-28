@@ -135,7 +135,7 @@ class AttitudeSpeechMonitorTests(unittest.TestCase):
     def test_pitch_readings_stay_distinct_from_beacon_instructions_ko_en(self):
         from elite_access.attitude_monitor import _fmt_pitch_deg
         from elite_access.enhanced_beacon.speech import format_turn_directive
-        from native.scaleform.hud.orbital import format_pitch_korean
+        from native.hubs.scaleform.hud.orbital import format_pitch_korean
 
         for lang in ('ko', 'en'):
             with self.subTest(lang=lang), use_language(lang):

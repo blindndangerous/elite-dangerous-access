@@ -18,8 +18,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import diagnose_live  # noqa: E402
 from elite_access.product_provider import ProductContext  # noqa: E402
-from native.build_support import FEATURES  # noqa: E402
-from native.data_flow.models import (  # noqa: E402
+from native.hubs.build_support import FEATURES  # noqa: E402
+from native.hubs.data_flow.models import (  # noqa: E402
     CargoItemView,
     DataFlowSnapshot,
     GameSessionView,
@@ -30,8 +30,8 @@ from native.data_flow.models import (  # noqa: E402
     ModuleItemView,
     RouteHop,
 )
-from native.scaleform.models import UIFocusSnapshot  # noqa: E402
-from native.ship_state.views import (  # noqa: E402
+from native.hubs.scaleform.models import UIFocusSnapshot  # noqa: E402
+from native.hubs.ship_state.views import (  # noqa: E402
     ShipCargoView,
     ShipDefenceView,
     ShipEngineView,
@@ -42,8 +42,8 @@ from native.ship_state.views import (  # noqa: E402
     ShipPhysicsView,
     ShipStateSnapshot,
 )
-from native.status_bridge import LiveStatusSnapshot  # noqa: E402
-from native.ui_root.views import (  # noqa: E402
+from native.core.status import LiveStatusSnapshot  # noqa: E402
+from native.hubs.ui_root.views import (  # noqa: E402
     ScaleformRootGate,
     StationMenuRootView,
     UIRootSnapshot,
@@ -432,9 +432,9 @@ class DiagnoseLiveTests(unittest.TestCase):
     def test_developer_guides_document_stage1_diagnostics_in_sync(self) -> None:
         required = (
             'scripts/diagnose_live.py',
-            'native/build_profiles.py',
-            'native/profiles/',
-            'native/build_support.py',
+            'native/core/build_profiles.py',
+            'native/core/profiles/',
+            'native/hubs/build_support.py',
             'scripts/check_pr_hygiene.py',
         )
         for name in ('developer-guide.md', 'developer-guide-kr.md'):

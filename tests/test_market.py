@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from elite_access.cargo_names import CargoNames
 from elite_access.i18n import use_language
-from native.scaleform import memory
-from native.scaleform.focus_extract import _extract_focused_node_hit
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.models import UIFocusSnapshot, UISessionCache
-from native.scaleform.screens import market
+from native.hubs.scaleform import memory
+from native.hubs.scaleform.focus_extract import _extract_focused_node_hit
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.models import UIFocusSnapshot, UISessionCache
+from native.hubs.scaleform.screens import market
 from scaleform_tree import Tree
 
 ITEMS = 'components.itemRenderers::'

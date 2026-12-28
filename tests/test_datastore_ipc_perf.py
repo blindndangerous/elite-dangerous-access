@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 
 from elite_access import native_client
 from elite_access.native_client import NativeReadError, NativeReadSession
-from native.datastore_bridge import DataStoreBridge, KNOWN_DATASTORE_PROFILES_BY_BUILD
+from native.core.datastore import DataStoreBridge, KNOWN_DATASTORE_PROFILES_BY_BUILD
 
 BUILD_ID = 'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63'
 MODULE_BASE = 0x7FF600000000
@@ -391,7 +391,7 @@ class DataStorePerfTests(unittest.TestCase):
 
     def test_batch_line_budget_3960_chunks_long_address_requests(self) -> None:
         # 64 items with long 64-bit addresses can approach 3960 chars; enforce split before >3960
-        from native.datastore_bridge import _batch_chunks
+        from native.core.memory import _batch_chunks
 
         sess = SimpleNamespace(
             max_read_batch_items=64,

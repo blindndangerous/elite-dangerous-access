@@ -44,11 +44,14 @@ class PortableReleasePipelineTests(unittest.TestCase):
         self.assertIn('GetUnresolvedProviderPathFromPSPath', ps1)
         self.assertIn('^[0-9]+\\.[0-9]+\\.[0-9]+', ps1)
         self.assertIn('elite_access_portable.pth', ps1)
-        for pkg in ('scaleform', 'ui_root', 'ship_state', 'data_flow', 'profiles', 'universe'):
+        for pkg in ('collector', 'core', 'hubs'):
             self.assertIn(f"'{pkg}'", ps1)
-        self.assertIn('import native.data_flow', ps1)
-        self.assertIn('import native.universe', ps1)
-        self.assertIn('from native.build_profiles import load_build_profile', ps1)
+        self.assertIn('import native.collector', ps1)
+        self.assertIn('import native.hubs.data_flow', ps1)
+        self.assertIn('import native.hubs.universe', ps1)
+        self.assertIn('import native.hubs.build_support', ps1)
+        self.assertIn('from native.core.build_profiles import load_build_profile', ps1)
+        self.assertIn('"core" / "profiles"', ps1)
         self.assertIn('.glob("*.json")', ps1)
         self.assertIn('prism.dll', ps1)
         self.assertNotIn('nvdaControllerClient.dll', ps1)
@@ -62,6 +65,8 @@ class PortableReleasePipelineTests(unittest.TestCase):
             'src/elite_access/speech_output.py',
             'vendor/nvda-controller',
             'native/research-contracts',
+            'native/re',
+            'native/tests',
             '"config"',
         ):
             self.assertIn(forbidden_legacy, ps1)
@@ -78,7 +83,7 @@ class PortableReleasePipelineTests(unittest.TestCase):
         yml = (REPO_ROOT / '.github' / 'workflows' / 'release.yml').read_text(encoding='utf-8')
         self.assertIn('ELITE_ACCESS_LANG: ko', yml)
         self.assertIn('ELITE_ACCESS_LANG: en', yml)
-        self.assertIn('native/test_collector_batch.py', yml)
+        self.assertIn('native/tests/test_collector_batch.py', yml)
         self.assertIn('./scripts/build_portable.ps1 -Version $env:RELEASE_VERSION', yml)
         self.assertIn('REF_TYPE: ${{ github.ref_type }}', yml)
         self.assertIn('REF_NAME: ${{ github.ref_name }}', yml)

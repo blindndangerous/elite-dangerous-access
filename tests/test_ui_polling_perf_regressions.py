@@ -23,11 +23,11 @@ from elite_access.ui import (
     transitions,
 )
 from elite_access.ui.polling import _PollLoopState
-from native.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD, KNOWN_ROUTE_POOLS_BY_BUILD
-from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
-from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
-from native.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
-from native.ui_root import (
+from native.hubs.data_flow import KNOWN_DATA_FLOW_POOLS_BY_BUILD, KNOWN_ROUTE_POOLS_BY_BUILD
+from native.hubs.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
+from native.hubs.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
+from native.hubs.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
+from native.hubs.ui_root import (
     MissionBoardRootView,
     MissionCategoryCountView,
     OutfittingRootView,

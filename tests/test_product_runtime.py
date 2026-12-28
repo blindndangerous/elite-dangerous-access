@@ -1328,7 +1328,7 @@ class ProductWorkerTests(unittest.TestCase):
         from elite_access.runtime import ProductWorker
         from elite_access.trace import Observation
         from elite_access.ui.reader import _DefaultScaleformReader
-        from native.scaleform.models import OrbitalHudSnapshot
+        from native.hubs.scaleform.models import OrbitalHudSnapshot
 
         # 1. _DefaultScaleformReader.read_orbital falls back to fast_attitude=True when full read returns None.
         calls: list[bool] = []
@@ -1387,7 +1387,7 @@ class ProductWorkerTests(unittest.TestCase):
         from elite_access.ship_computer_monitor import ShipComputerMonitor
         from elite_access.trace import Observation
         from elite_access.ui import UIProvider
-        from native.scaleform.models import ShipComputerSnapshot
+        from native.hubs.scaleform.models import ShipComputerSnapshot
 
         def _make_worker(*, with_provider: bool, blips=()):
             engine = AccessibilityEngine()
@@ -1700,7 +1700,7 @@ class ProductWorkerTests(unittest.TestCase):
         from elite_access.accessibility import AccessibilityEngine
         from elite_access.dashboard_input import DashboardKeyGate, VK_TAB
         from elite_access.trace import Observation
-        from native.docking_bridge import DockingPadSnapshot
+        from native.hubs.ship_state.bridges.docking import DockingPadSnapshot
 
         self.assertTrue(self.worker.start_cycle())
         self.addCleanup(self.worker.pause)
@@ -1759,8 +1759,8 @@ class ProductWorkerTests(unittest.TestCase):
     def test_docking_status_hotkey_fast_paths_docked_landed_supercruise_and_preserves_undocked_guidance(self):
         from elite_access.accessibility import AccessibilityEngine
         from elite_access.trace import Observation
-        from native.docking_bridge import DockingPadSnapshot
-        from native.scaleform.models import HudTelemetrySnapshot
+        from native.hubs.ship_state.bridges.docking import DockingPadSnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot
 
         self.assertTrue(self.worker.start_cycle())
         self.addCleanup(self.worker.pause)
@@ -1872,7 +1872,7 @@ class ProductWorkerTests(unittest.TestCase):
     def test_combat_survival_polling_and_left_alt_t_hotkey_wiring(self):
         from elite_access.accessibility import AccessibilityEngine
         from elite_access.trace import Observation
-        from native.scaleform.models import (
+        from native.hubs.scaleform.models import (
             CombatHudSnapshot,
             HyperspaceSystemInfo,
             SurvivalHudSnapshot,
@@ -1953,7 +1953,7 @@ class ProductWorkerTests(unittest.TestCase):
 
             # Regression for #33: Left Alt + T across all 3 undocked states when Scaleform
             # legalPlate has placeholder "..." and combat_snap is None or populated (KO & EN).
-            from native.scaleform.models import HudTelemetrySnapshot
+            from native.hubs.scaleform.models import HudTelemetrySnapshot
             placeholder_hud = HudTelemetrySnapshot(legal_plate_text='...', validated=True)
             fake_ui_provider = Mock(spec=UIProvider)
             fake_ui_provider.request_combat_snapshot.return_value = None
@@ -3226,12 +3226,12 @@ class ProductWorkerTests(unittest.TestCase):
         import subprocess
         import sys
         from elite_access.accessibility import AccessibilityEngine
-        from native.scaleform.models import HudTelemetrySnapshot, OrbitalHudSnapshot
+        from native.hubs.scaleform.models import HudTelemetrySnapshot, OrbitalHudSnapshot
 
         repo_root = Path(__file__).resolve().parents[1]
         probe_code = (
             'import sys, elite_access.runtime, elite_access.runtime.hotkeys; '
-            'loaded = [m for m in sys.modules if m == "native.scaleform" or m.startswith("native.scaleform.")]; '
+            'loaded = [m for m in sys.modules if m == "native.hubs.scaleform" or m.startswith("native.hubs.scaleform.")]; '
             'print("LOADED=" + ",".join(sorted(loaded)))'
         )
         for lang in ('ko', 'en'):
@@ -3693,8 +3693,8 @@ class ProductPolicyTests(unittest.TestCase):
             reader.drain_diagnostics.assert_called_once()
 
     def test_pause_and_resume_drain_in_flight_collision_and_radar_samples_ko_en(self):
-        from native.collision_bridge import CollisionSpatialSnapshot
-        from native.radar_bridge import RadarSnapshot
+        from native.hubs.ship_state.bridges.collision import CollisionSpatialSnapshot
+        from native.hubs.ship_state.bridges.radar import RadarSnapshot
         from elite_access.ui import UIProvider
 
         col_snap = CollisionSpatialSnapshot(

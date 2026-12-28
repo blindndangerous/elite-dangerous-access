@@ -40,7 +40,7 @@ _HUD_FORMATTERS: tuple[Any, Any] | None = None
 def _get_hud_formatters():
     global _HUD_FORMATTERS
     if _HUD_FORMATTERS is None:
-        from native.scaleform.hud.telemetry_format import format_speed_value, format_throttle_value
+        from native.hubs.scaleform import format_speed_value, format_throttle_value
         _HUD_FORMATTERS = (format_speed_value, format_throttle_value)
     return _HUD_FORMATTERS
 
@@ -927,7 +927,7 @@ class ShipDashboard:
             panel_text = self._status_text(by_id.get('navigation.gui_focus'))
             if ui_root is not None:
                 try:
-                    from native.ui_root import (
+                    from native.hubs.ui_root import (
                         format_external_panel_summary,
                         format_map_ui_summary,
                         format_mission_board_summary,
@@ -1225,7 +1225,7 @@ class ShipDashboard:
                     elif getattr(nav_t, 'speed_too_fast', False):
                         dest_text = f"{dest_text}, {pick('감속 필요', 'Slow down')}"
             elif nav_t is not None and getattr(nav_t, 'has_locked_target', False):
-                from native.ship_state import format_nav_distance
+                from native.hubs.ship_state import format_nav_distance
                 dist_str = format_nav_distance(getattr(nav_t, 'best_distance_m', None))
                 if not dest_available and nav_t.target_name:
                     dest_text = nav_t.target_name
@@ -1256,7 +1256,7 @@ class ShipDashboard:
             ]
             orb = self._call_snapshot_getter(self._orbital_snapshot_getter)
             if orb is not None and getattr(orb, 'active', False):
-                from native.scaleform.hud.orbital import format_orbital_hud
+                from native.hubs.scaleform import format_orbital_hud
                 body_e = by_id.get('location.body')
                 body_nm = body_e.value if (body_e and body_e.status in {'current', 'last_known'} and isinstance(body_e.value, str)) else None
                 ml_e = by_id.get('flight.mass_locked')
@@ -1446,7 +1446,7 @@ class ShipDashboard:
                         )
                     else:
                         try:
-                            from native.ui_root import format_external_panel_summary
+                            from native.hubs.ui_root import format_external_panel_summary
                             m_text = format_external_panel_summary(ep_view) or pick('진행 중인 임무 기록 없음', 'No active missions recorded')
                         except Exception:
                             m_text = pick('진행 중인 임무 기록 없음', 'No active missions recorded')

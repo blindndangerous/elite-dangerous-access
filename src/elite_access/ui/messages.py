@@ -22,7 +22,7 @@ class MessagesMixin:
             return []
 
     def repeat_messages(self) -> list[SpeechMessage]:
-        from native.scaleform.focus_format import format_ui_focus
+        from native.hubs.scaleform import format_ui_focus
         with self._lock:
             self._sync_input_locked()
             snap = self._current_snapshot
@@ -76,7 +76,7 @@ class MessagesMixin:
 
     def current_details_text(self) -> str | None:
         """Return the facts and description of the External Panel's open Details pop-up."""
-        from native.scaleform.labels import POPUP_LABELS
+        from native.hubs.scaleform import POPUP_LABELS
         snap = self.current_review_snapshot()
         if (snap is None
                 or getattr(snap, 'root_class', None) != 'CockpitExternalPanelApp'

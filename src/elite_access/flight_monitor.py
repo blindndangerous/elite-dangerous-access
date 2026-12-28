@@ -490,7 +490,7 @@ class FlightStateMonitor:
     @staticmethod
     def _spoken_distance(dist_raw) -> str:
         try:
-            from native.scaleform.hud.telemetry_format import format_distance_value
+            from native.hubs.scaleform import format_distance_value
             spoken = format_distance_value(dist_raw)
         except Exception:
             spoken = None

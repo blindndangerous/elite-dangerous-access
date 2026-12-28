@@ -638,7 +638,7 @@ def select_hostile_emitters(radar_snap: Any, *, max_emitters: int = MAX_HOSTILE_
     if not blips:
         return ()
 
-    from native.radar_bridge import radar_local_to_compass_vector
+    from native.hubs.ship_state import radar_local_to_compass_vector
 
     scored: list[tuple[int, float, HostileEmitterSpec]] = []
     for b in blips:

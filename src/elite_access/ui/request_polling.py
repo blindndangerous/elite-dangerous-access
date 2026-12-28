@@ -4,9 +4,9 @@ from __future__ import annotations
 import re
 import time
 
-from native.data_flow import HUB_BACKED_KINDS, native_data_flow_kinds
-from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
-from native.universe import KNOWN_UNIVERSE_RECIPES_BY_BUILD
+from native.hubs.build_support import HUB_BACKED_KINDS, native_data_flow_kinds
+from native.hubs.ship_state import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
+from native.hubs.universe import KNOWN_UNIVERSE_RECIPES_BY_BUILD
 
 _WIN_PATH_RE = re.compile(
     r"""(?:"[A-Za-z]:[\\/][^"\r\n]*"|'[A-Za-z]:[\\/][^'\r\n]*'|[A-Za-z]:[\\/][^'",;)}\]:\r\n]+)"""

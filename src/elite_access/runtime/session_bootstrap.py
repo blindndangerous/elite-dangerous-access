@@ -8,7 +8,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
-from native.data_flow import native_data_flow_kinds
+from native.hubs.build_support import native_data_flow_kinds
 from .. import runtime_common as common
 from ..accessibility import AccessibilityEngine
 from ..assistive_controls import AssistiveController

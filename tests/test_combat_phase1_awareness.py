@@ -10,8 +10,8 @@ from unittest.mock import Mock
 from elite_access.i18n import use_language
 from elite_access.runtime import ProductWorker
 from elite_access.star_avoidance import StarAvoidanceAdvisor, format_blip_bearing
-from native.radar_bridge import RadarBlip, RadarSnapshot
-from native.scaleform.models import CompassSnapshot
+from native.hubs.ship_state.bridges.radar import RadarBlip, RadarSnapshot
+from native.hubs.scaleform.models import CompassSnapshot
 
 
 def _make_blip(

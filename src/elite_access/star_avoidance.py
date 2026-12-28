@@ -628,7 +628,7 @@ class StarAvoidanceAdvisor:
 
         blips = tuple(getattr(radar_snap, 'blips', ()) or ())
         if blips:
-            from native.radar_bridge import blip_sort_distance
+            from native.hubs.ship_state import blip_sort_distance
 
             hostiles = sorted(
                 (b for b in blips if b.affiliation == 'hostile_red'),

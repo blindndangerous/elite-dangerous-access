@@ -12,7 +12,7 @@ This guide explains how the public `elite-dangerous-access` runtime repository i
 Everything needed to build, test, and extend the mod lives directly in tracked source files:
 
 - `src/elite_access/` — Product runtime (`runtime/`), UI polling/provider (`ui/`), official Journal/Status/Cargo/NavRoute/ModulesInfo readers, opt-in anonymized EDDN contributor (`eddn_contributor.py`, `eddn_schemas.py`), `/` modal dashboard (`dashboard.py`, `dashboard_input.py`), flight/planetary/attitude/docking/ship-computer monitors, pure-audio combat modules (`combat_audio.py`, `combat_sfx.py`, `combat_arbiter.py`, `combat_tactical_monitor.py`, `combat_survival_monitor.py`), Enhanced 3D HRTF beacons (`enhanced_beacon/`, `spatial_beacon.py`, `horizon_beacon.py`), Prism/NVDA speech service, `wxPython` window-only launcher GUI & integrated Frontier Launcher tabs (`launcher_window.py`, `launcher_tabs.py`, `launcher_tab_views.py`, `launcher_uia_proxy.py`), `EliteAccessKeyboard` v2 preset generator, and EN/KO i18n (`i18n.py`).
-- `native/` — Pure read-only C++ collector (`collector.cpp`), declarative checksum-verified build profiles (`build_profiles.py`, `profiles/*.json`), per-feature build-support registry (`build_support.py`), modular Scaleform AS3 UI & HUD package (`native/scaleform/`), unified read-only runtime hubs (`native/ui_root/` for `UIRootHub`, `native/ship_state/` for `ShipStateHub`, `native/data_flow/` for `DataFlowHub`), verified native 3D & telemetry bridges (`radar_bridge.py`, `sensor_bridge.py`, `collision_bridge.py`, `docking_bridge.py`, `datastore_bridge.py`, `status_bridge.py`, `localisation_bridge.py`, `frontier_tokens.py`), verified build-SHA-256 offset tables (`singleton_recipes.py`, `sensor_recipes.py`, `as3_catalog.py`), and synthetic offline unit tests (`test_*.py`).
+- `native/` — Layered read-only runtime package with 4 tracked layers: `native/collector/` (`collector.cpp`, `packet_session.py`, `module_watch.py`), `native/core/` (declarative checksum-verified build profiles `build_profiles.py` & `profiles/*.json`, `singleton_recipes.py`, `memory.py`, `profile_resolvers.py`, `pools.py`, `datastore.py`, `status.py`, `localisation.py`, `frontier_tokens.py`), `native/hubs/` (per-feature registry `build_support.py`, `scaleform/` including `constants.py`, `as3_catalog.py`, `scheduler_*`, `watch_reads.py`, `ui_root/` for `UIRootHub`, `ship_state/` + `bridges/` for `ShipStateHub`, `data_flow/` for `DataFlowHub`, `universe/` + `fss_reader.py` for `UniverseHub`), and `native/tests/` (synthetic offline unit tests and `test_architecture_invariants.py`).
 - `runner/` — Read-only C++ desktop helper (`desktop.cpp`) for window/launcher UIA inspection and safe input observation.
 - `scripts/` — Reproducible portable release builder (`build_portable.ps1`), offline PR hygiene gate (`check_pr_hygiene.py`), and read-only contributor live diagnostic snapshot tool (`diagnose_live.py`).
 - `tests/` — Offline unit tests covering monitors, speech, dashboard, i18n, hotkeys, portable packaging, diagnostics, and runtime behavior.
@@ -56,20 +56,20 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 
 The runtime combines strictly read-only process telemetry with official game files, low-latency NVDA speech, and 3D spatial audio:
 
-1. **Native Read-Only Memory Collector (`native/collector.cpp`):**
+1. **Native Read-Only Memory Collector (`native/collector/collector.cpp`):**
    - Opens `EliteDangerous64.exe` with `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE` only (`OwnedProcessHandle.attach_readonly` in `src/elite_access/process_control.py`).
-   - Uses batched read packets (`begin_fast`), pointer-anchor verification (`PacketAnchorChanged` fail-closed retry), declarative checksum-verified `BuildProfile` JSON files (`native/build_profiles.py` loading `native/profiles/*.json`, currently `b1e9c86c...` Odyssey 4.5.0.2 with explicit legacy `ed5a8f8c...` 4.4.2.1 fallback tables), and per-feature capability gating via `native/build_support.py` (`menus`, `radar`, `contacts`, `docking`, `collision`, `ship_readouts`, `live_data`) so offsets never apply to an unverified patch.
-2. **Scaleform AS3 UI, Token Localization & `UIRootHub` (`native/scaleform/`, `native/ui_root/`, `native/localisation_bridge.py`, `native/frontier_tokens.py`, `src/elite_access/ui/`):**
+   - Uses batched read packets (`begin_fast`), pointer-anchor verification (`PacketAnchorChanged` fail-closed retry), declarative checksum-verified `BuildProfile` JSON files (`native/core/build_profiles.py` loading `native/core/profiles/*.json`, currently `b1e9c86c...` Odyssey 4.5.0.2 with explicit legacy `ed5a8f8c...` 4.4.2.1 fallback tables), and per-feature capability gating via `native/hubs/build_support.py` (`menus`, `radar`, `contacts`, `docking`, `collision`, `ship_readouts`, `live_data`) so offsets never apply to an unverified patch.
+2. **Scaleform AS3 UI, Token Localization & `UIRootHub` (`native/hubs/scaleform/`, `native/hubs/ui_root/`, `native/core/localisation.py`, `native/core/frontier_tokens.py`, `src/elite_access/ui/`):**
    - Resolves the active Scaleform root from `GuiFocus` and modal priority (`DialogBoxApp` > `MainMenuApp` > station sub-apps / options / redeploy > `StationMenu2App` / cockpit panels > docked services).
    - Uses an O(1) `FocusManager.instance._currentFocus` fast path before falling back to a pruned display-tree walk.
    - Resolves Frontier localization tokens recursively across multiple OVL string tables while failing closed on unverified pointers and preserving native in-game wording.
-3. **Unified Native Telemetry Hubs & 3D Bridges (`native/ship_state/`, `native/data_flow/`, `native/*_bridge.py`):**
+3. **Unified Native Telemetry Hubs & 3D Bridges (`native/hubs/ship_state/`, `native/hubs/data_flow/`, `native/hubs/universe/`):**
    - `ShipStateHub` & `DataFlowHub`: Always-on 1-hop Cobra `.data` pool readers for ship physics, fuel, heat, shields, hull, cargo, defence, FSD, missions, route, and station data.
-   - `radar_bridge.py` & `sensor_bridge.py`: Reads `RadarRenderSystem` ship-local 3D blips and `SensorSystem` true-meter normal-space contacts and transforms.
-   - `collision_bridge.py`: Reads `CollisionWarning` forward-sweep obstruction/proximity states, hit distance/normals, and ship world 4x4 transform.
-   - `docking_bridge.py`: Reads `DockingHudCtrl` -> `ShipDockingComponent` for manual landing pad alignment (`pad_x/y/z`, yaw error, docking phase).
-   - `fss_bridge.py`: Reads `FSSCtrl`, the scanner camera, every unfound signal of the system, and the `FssHUDApp` texts for the Full Spectrum Scanner.
-   - `datastore_bridge.py` & `status_bridge.py`: Reads native C++ `DataStore` and `StatusManager` pools.
+   - `ship_state/bridges/radar.py` & `sensor.py`: Reads `RadarRenderSystem` ship-local 3D blips and `SensorSystem` true-meter normal-space contacts and transforms.
+   - `ship_state/bridges/collision.py`: Reads `CollisionWarning` forward-sweep obstruction/proximity states, hit distance/normals, and ship world 4x4 transform.
+   - `ship_state/bridges/docking.py`: Reads `DockingHudCtrl` -> `ShipDockingComponent` for manual landing pad alignment (`pad_x/y/z`, yaw error, docking phase).
+   - `universe/fss_reader.py` (via `UniverseHub.read_fss()`): Reads `FSSCtrl`, the scanner camera, every unfound signal of the system, and the `FssHUDApp` texts for the Full Spectrum Scanner.
+   - `core/datastore.py` & `core/status.py`: Reads native C++ `DataStore` and `StatusManager` pools.
 4. **Official File Telemetry (`src/elite_access/state_catalog.py`, `official_data.py`, `ship_feedback.py`, `accessibility.py`):**
    - Tails `Journal.*.log` and watches `Status.json`, `Cargo.json`, `NavRoute.json`, and `ModulesInfo.json` with UTC clock-skew calibration (`OfficialClockSync`) and progressive 0-byte retries.
    - Discrete `Status.json` `Flags` / `Flags2` toggles speak immediately with minimal latency.
@@ -85,9 +85,9 @@ The runtime combines strictly read-only process telemetry with official game fil
 ## 4. Extending Features Offline
 
 ### A. Adding or Fixing a Scaleform UI Reader
-1. Locate the target screen or HUD helper in `native/scaleform/` (`labels.py`, `screens/`, `hud/`, `focus*.py`, `root_select.py`).
+1. Locate the target screen or HUD helper in `native/hubs/scaleform/` (`labels.py`, `screens/`, `hud/`, `focus*.py`, `root_select.py`).
 2. Keep native in-game labels intact; use `_pick(ko, en)` / `_t(ko, en, ...)` only for mod-authored chrome (units, ordinals, icon-only fallbacks).
-3. Add an offline synthetic test in `native/test_scaleform_ui_handler.py` or `native/test_stage2_scaleform_ui.py` and verify in both `ELITE_ACCESS_LANG=ko` and `en`.
+3. Add an offline synthetic test in `native/tests/test_scaleform_ui_handler.py` or `native/tests/test_stage2_scaleform_ui.py` and verify in both `ELITE_ACCESS_LANG=ko` and `en`.
 
 ### B. Adding a Journal or `Status.json` Feature
 1. Inspect `src/elite_access/state_catalog.py` and `src/elite_access/ship_feedback.py`.
@@ -102,7 +102,7 @@ The runtime combines strictly read-only process telemetry with official game fil
 ### D. Modifying Native 3D Bridges or Telemetry Hubs
 1. Verified struct layouts and coordinate axes are documented in each bridge module's docstring.
 2. Keep every reader strictly read-only and fail-closed (validate build SHA-256, pointer alignment, bounds, and finite floats).
-3. Add synthetic buffer tests in `native/test_radar_bridge.py`, `native/test_docking_bridge.py`, `native/test_collision_bridge.py`, `native/test_native_root_hub.py`, or `native/test_ship_state_hub.py`.
+3. Add synthetic buffer tests in `native/tests/test_radar_bridge.py`, `native/tests/test_docking_bridge.py`, `native/tests/test_collision_bridge.py`, `native/tests/test_native_root_hub.py`, `native/tests/test_ship_state_hub.py`, or `native/tests/test_universe_hub.py`.
 
 ### E. Adding a Non-Focusable `Left Alt + Arrow` Review Surface
 Non-focusable screen regions share a single 2-axis convention routed by `ReviewCursorRouter` (`src/elite_access/review_cursor.py`): `Left Alt + Up/Down` steps vertically through lines or rows, and `Left Alt + Left/Right` steps horizontally through columns or objects. Unused axes stay inactive so those arrows continue passing through to Elite Dangerous.
@@ -124,8 +124,8 @@ Non-focusable screen regions share a single 2-axis convention routed by `ReviewC
 When Frontier releases a new `EliteDangerous64.exe` patch, its SHA-256 changes and memory-dependent bridges fail closed by design until re-verified for that exact build.
 
 1. Official Journal, `Status.json`, `Cargo.json`, `NavRoute.json`, and `ModulesInfo.json` announcements continue working without memory offsets.
-2. Run `uv run python scripts/diagnose_live.py --no-live --exe "<path-to-EliteDangerous64.exe>"` (or run it without `--no-live` while the game is open) to check the new executable SHA-256 and see which `native/build_support.py` features are enabled or disabled.
-3. Add or update the checksum-verified `native/profiles/<build_id>.json` profile (`native/build_profiles.py` validates the schema and `content_sha256` on load), along with any remaining build-keyed bridge tables not yet consolidated into `BuildProfile`.
+2. Run `uv run python scripts/diagnose_live.py --no-live --exe "<path-to-EliteDangerous64.exe>"` (or run it without `--no-live` while the game is open) to check the new executable SHA-256 and see which `native/hubs/build_support.py` features are enabled or disabled.
+3. Add or update the checksum-verified `native/core/profiles/<build_id>.json` profile (`native/core/build_profiles.py` validates the schema and `content_sha256` on load), along with any remaining build-keyed bridge tables not yet consolidated into `BuildProfile`.
 4. Run the full bilingual offline test suite, `scripts/check_pr_hygiene.py`, and read-only live smoke checks via `scripts/diagnose_live.py` before tagging a new portable release.
 
 ---
@@ -140,17 +140,17 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 # Build and test native C++ helpers and batch protocol
 ./native/build.ps1 -Test
 ./runner/build.ps1
-uv run python -m unittest native/test_collector_batch.py -q
+uv run python -m unittest native/tests/test_collector_batch.py -q
 
 # Full offline tests (Korean)
 $env:ELITE_ACCESS_LANG='ko'
 uv run python -m unittest discover -s tests -q
-uv run python -m unittest native/test_scaleform_ui_handler.py native/test_stage2_scaleform_ui.py native/test_scaleform_core_invariants.py native/test_scaleform_companion_input.py native/test_scaleform_shipyard_model_first.py native/test_galaxy_map_reader.py native/test_map_focus_zones.py native/test_radar_bridge.py native/test_docking_bridge.py native/test_collision_bridge.py native/test_native_root_hub.py native/test_ship_state_hub.py native/test_universe_hub.py native/test_frontier_tokens.py native/test_as3_catalog.py native/test_module_watch.py native/test_ui_scheduler_discovery.py native/test_ui_scheduler_registry.py native/test_packet_session.py native/test_scaleform_constants.py -q
+uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
 
 # Full offline tests (English)
 $env:ELITE_ACCESS_LANG='en'
 uv run python -m unittest discover -s tests -q
-uv run python -m unittest native/test_scaleform_ui_handler.py native/test_stage2_scaleform_ui.py native/test_scaleform_core_invariants.py native/test_scaleform_companion_input.py native/test_scaleform_shipyard_model_first.py native/test_galaxy_map_reader.py native/test_map_focus_zones.py native/test_radar_bridge.py native/test_docking_bridge.py native/test_collision_bridge.py native/test_native_root_hub.py native/test_ship_state_hub.py native/test_universe_hub.py native/test_frontier_tokens.py native/test_as3_catalog.py native/test_module_watch.py native/test_ui_scheduler_discovery.py native/test_ui_scheduler_registry.py native/test_packet_session.py native/test_scaleform_constants.py -q
+uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
 
 # PR hygiene check (800-line ceiling, bilingual doc sync, safety scan)
 uv run python scripts/check_pr_hygiene.py --base origin/main --head HEAD

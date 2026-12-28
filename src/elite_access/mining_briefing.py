@@ -5,7 +5,7 @@ import math
 import re
 from typing import Any, Collection, Sequence
 
-from native.universe.models import ReferenceFrame, RingAsteroidView
+from native.hubs.universe.models import ReferenceFrame, RingAsteroidView
 
 from .i18n import pick, plural_en, t
 from .radar_readouts import format_neutral_3d_bearing

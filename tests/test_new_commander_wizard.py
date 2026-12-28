@@ -11,9 +11,9 @@ import itertools
 import unittest
 
 from elite_access.i18n import use_language
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.focus_walk import _walk_focus_tree
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.focus_walk import _walk_focus_tree
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 _ROOT = 'NewCommanderScreen2App'
 _LABEL = 'core.components::Label'

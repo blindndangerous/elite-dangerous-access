@@ -32,16 +32,16 @@ from elite_access.product_provider import ProductContext
 from elite_access.ui.collector_loader import _resolve_collector_binary
 from elite_access.ui.reader import _DefaultScaleformReader
 from elite_access.windows import processes
-from native.build_profiles import (
+from native.core.build_profiles import (
     BUNDLED_PROFILES_DIR,
     BuildProfileError,
     is_valid_build_id,
     load_build_profile,
     load_build_profile_from_file,
 )
-from native.build_support import FEATURES, supported_features
-from native.scaleform import format_ui_focus
-from native.ui_root import format_ui_root_context_summary
+from native.hubs.build_support import FEATURES, supported_features
+from native.hubs.scaleform import format_ui_focus
+from native.hubs.ui_root import format_ui_root_context_summary
 
 VALID_SECTIONS: tuple[str, ...] = ('build', 'focus', 'ship', 'data', 'ui_root', 'logs')
 _DIAG_KIND_RE = re.compile(

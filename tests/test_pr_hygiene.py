@@ -35,7 +35,8 @@ def _init_repo(root: Path, *, with_private_re: bool = False) -> str:
     (root / 'README.md').write_text('# EN\n', encoding='utf-8')
     (root / 'README-kr.md').write_text('# KO\n', encoding='utf-8')
     if with_private_re:
-        (root / 'native' / 're_native_recipes.py').write_text('# internal marker\n', encoding='utf-8')
+        (root / 'native' / 're').mkdir(parents=True, exist_ok=True)
+        (root / 'native' / 're' / 'native_recipes.py').write_text('# internal marker\n', encoding='utf-8')
     _git(root, 'add', '.')
     _git(root, 'commit', '-m', 'init')
     return _git(root, 'rev-parse', 'HEAD')

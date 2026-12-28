@@ -20,8 +20,8 @@ from elite_access.protocol import Observation
 from elite_access.runtime import fss_sync
 from elite_access.spatial_beacon import ALIGN_ENTER_DEG
 from elite_access.ui.fss_polling import FssPollingMixin
-from native import fss_bridge
-from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
+from native.hubs.universe import fss_reader as fss_bridge
+from native.core.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
 
 BUILD = next(iter(fss_bridge.KNOWN_FSS_RECIPES_BY_BUILD))
 RECIPE = fss_bridge.KNOWN_FSS_RECIPES_BY_BUILD[BUILD]

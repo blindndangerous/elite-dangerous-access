@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any
 
-from native.data_flow.models import GalaxyMapCameraView, GalaxyMapSnapshot, GalaxyMapStarView
+from native.hubs.data_flow.models import GalaxyMapCameraView, GalaxyMapSnapshot, GalaxyMapStarView
 
 from .i18n import is_korean, pick
 

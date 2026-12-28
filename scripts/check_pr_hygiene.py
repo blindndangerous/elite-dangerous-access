@@ -49,8 +49,8 @@ _HARDCODED_USER_PATH_RE = re.compile(
 )
 _FORBIDDEN_PRIVATE_RE_IMPORT_RE = re.compile(
     r'^\s*(?:'
-    r'(?:import|from)\s+(?:native\.)?(?:re_native_recipes|re_radar_recipes|re_route_recipes|re_scaleform[A-Za-z0-9_]*)\b'
-    r'|from\s+native\s+import\s+[^#\n]*\b(?:re_native_recipes|re_radar_recipes|re_route_recipes|re_scaleform[A-Za-z0-9_]*)\b'
+    r'(?:import|from)\s+(?:native\.re\b|native\.(?:re_native_recipes|re_radar_recipes|re_route_recipes|re_scaleform[A-Za-z0-9_]*)\b|(?:re_native_recipes|re_radar_recipes|re_route_recipes|re_scaleform[A-Za-z0-9_]*)\b)'
+    r'|from\s+native\s+import\s+[^#\n]*\b(?:re|re_native_recipes|re_radar_recipes|re_route_recipes|re_scaleform[A-Za-z0-9_]*)\b'
     r')'
 )
 
@@ -83,7 +83,7 @@ def _is_prod_python(rel: str) -> bool:
         return True
     if norm.startswith('native/'):
         name = Path(norm).name
-        if name.startswith('test_') or norm.startswith('native/tools/'):
+        if name.startswith('test_') or norm.startswith(('native/tools/', 'native/tests/')):
             return False
         return True
     return False
@@ -91,7 +91,7 @@ def _is_prod_python(rel: str) -> bool:
 
 def _is_scan_exempt(rel: str) -> bool:
     norm = _norm_rel(rel)
-    if norm.startswith(('tests/', '.github/', 'native/tools/')):
+    if norm.startswith(('tests/', '.github/', 'native/tools/', 'native/tests/')):
         return True
     if norm == 'scripts/check_pr_hygiene.py':
         return True
@@ -157,7 +157,7 @@ def check_hygiene_report(
     """Return ``(violations, warnings)`` for blocking gates and non-blocking advisories."""
     repo_root = repo_root.resolve()
     if is_public is None:
-        is_public = not (repo_root / 'native' / 're_native_recipes.py').exists()
+        is_public = not (repo_root / 'native' / 're' / 'native_recipes.py').exists()
 
     merge_base = _git_merge_base(repo_root, base, head)
     diff_spec = _diff_range(repo_root, base, head)

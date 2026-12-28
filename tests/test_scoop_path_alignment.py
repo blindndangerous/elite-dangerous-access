@@ -7,12 +7,12 @@ from elite_access.enhanced_beacon.models import _clone_compass_snapshot
 from elite_access.enhanced_beacon.speech import TurnCountdownMonitor, format_turn_directive
 from elite_access.i18n import use_language
 from elite_access.spatial_beacon import SpatialCompassBeacon
-from native.scaleform.hud.compass_math import (
+from native.hubs.scaleform.hud.compass_math import (
     cargo_scoop_true_deg,
     cargo_scoop_vector_from_twips,
     format_compass_direction,
 )
-from native.scaleform.models import CompassSnapshot
+from native.hubs.scaleform.models import CompassSnapshot
 
 # Panel readings (distance, icon x, icon y) recorded on 4.5.0.2, 2026-12-22. Collected at 18 m/s.
 HIT = (('119m', 2070, 1648), ('101m', 2040, 1643), ('74m', 1969, 1630), ('52m', 1890, 1608),

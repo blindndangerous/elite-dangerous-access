@@ -18,13 +18,13 @@ from elite_access.input_observation import InputEpochGate
 from elite_access.product_provider import HostContextProof
 from elite_access.product_provider import ProductContext, ProviderStopProof
 from elite_access.ui import UIProvider
-from native.scaleform_constants import BUILD_ID
-from native.scaleform.labels import NON_UI_HUD_APPS, ROOT_PRIORITY, _humanize_app_name
-from native.scaleform.models import UIFocusSnapshot, UISessionCache
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.focus import read_active_ui_focus
-from native.scaleform.focus_walk import _walk_focus_tree
-from native.scaleform.root_select import _select_active_root
+from native.hubs.scaleform.constants import BUILD_ID
+from native.hubs.scaleform.labels import NON_UI_HUD_APPS, ROOT_PRIORITY, _humanize_app_name
+from native.hubs.scaleform.models import UIFocusSnapshot, UISessionCache
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.focus import read_active_ui_focus
+from native.hubs.scaleform.focus_walk import _walk_focus_tree
+from native.hubs.scaleform.root_select import _select_active_root
 
 _HANGUL_RE = re.compile(r'[\uac00-\ud7a3]')
 _CONTEXT = ProductContext('a' * 64, 'new-cmdr-test', 1, 22, 123456, 'C:/synthetic/Game.exe')
@@ -198,10 +198,10 @@ class NewCommanderRootRegistrationTests(unittest.TestCase):
                         raise ValueError('missing')
                     return refs[(obj['as3'], name)]
 
-            with patch('native.scaleform.root_select.read_ui_scheduler_components', return_value=registry), \
-                 patch('native.scaleform.root_select._read_registered_resources_fast', return_value=group), \
-                 patch('native.scaleform.root_select._read_resource_chain_fast', side_effect=_fake_chain), \
-                 patch('native.scaleform.root_select.DiscoveryPacket', _GraphShim):
+            with patch('native.hubs.scaleform.root_select.read_ui_scheduler_components', return_value=registry), \
+                 patch('native.hubs.scaleform.root_select._read_registered_resources_fast', return_value=group), \
+                 patch('native.hubs.scaleform.root_select._read_resource_chain_fast', side_effect=_fake_chain), \
+                 patch('native.hubs.scaleform.root_select.DiscoveryPacket', _GraphShim):
                 return _select_active_root(io, 0x140000000, gui_focus=gui_focus, cache=cache)
 
         # 1. NewCommanderScreen2App in primary_rows is selected when gui_focus is None.
@@ -482,7 +482,7 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
         })
         chosen = (2, 'NewCommanderScreen2App', 'commander_creation', '신규 사령관 생성', g, {'root': '0x10'}, objs[0x10])
         with use_language('ko'), \
-             patch('native.scaleform.focus._select_active_root', return_value=chosen):
+             patch('native.hubs.scaleform.focus._select_active_root', return_value=chosen):
             snap = read_active_ui_focus(session, game=game, gui_focus=None)
         self.assertIsNotNone(snap)
         self.assertEqual(snap.screen_kind, 'commander_creation')
@@ -542,7 +542,7 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
         )
         chosen = (0, 'DialogBoxApp', 'dialog', '대화상자', g, {'root': '0x10'}, objs[0x10])
         with use_language('ko'), \
-             patch('native.scaleform.focus._select_active_root', return_value=chosen):
+             patch('native.hubs.scaleform.focus._select_active_root', return_value=chosen):
             snap_cancel = read_active_ui_focus(session, game=game, gui_focus=None)
             self.assertIsNotNone(snap_cancel)
             self.assertEqual(snap_cancel.popup_label, 'Clear save')
@@ -571,11 +571,11 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
     def test_try_select_active_root_fast_invalidates_on_target_mask_swap_with_same_count(self):
         import struct
         from types import SimpleNamespace
-        from native.packet_session import Limits
-        from native.scaleform_constants import VT
-        from native.scaleform import focus_manager as _fm, root_select as _rs
-        from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
-        from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
+        from native.collector.packet_session import Limits
+        from native.hubs.scaleform.constants import VT
+        from native.hubs.scaleform import focus_manager as _fm, root_select as _rs
+        from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA
+        from native.hubs.scaleform.scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
         base = 0x140000000
         mem: dict[tuple[int, int], bytes] = {}
@@ -630,7 +630,7 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
         put(root_as3 + 0x40, b'\x01')  # MainMenuApp stays isOpen=True in background!
         put(root_as3 + 0x41, b'\x00')
 
-        from native.scaleform_constants import BUILD_ID as _SF_BUILD_ID
+        from native.hubs.scaleform.constants import BUILD_ID as _SF_BUILD_ID
 
         class _FakeIO:
             session = SimpleNamespace(supports_read_batch=True, build_id=_SF_BUILD_ID)
@@ -704,11 +704,11 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
     def test_resolve_ancestors_fast_survives_native_sprite_classname_error(self):
         import struct
         from types import SimpleNamespace
-        from native.packet_session import Limits
-        from native.scaleform_constants import VT
-        from native.scaleform import focus_manager as _fm, root_select as _rs
-        from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
-        from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
+        from native.collector.packet_session import Limits
+        from native.hubs.scaleform.constants import VT
+        from native.hubs.scaleform import focus_manager as _fm, root_select as _rs
+        from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA
+        from native.hubs.scaleform.scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
         base = 0x140000000
         mem: dict[tuple[int, int], bytes] = {}
@@ -1101,17 +1101,17 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
     def test_fast_path_packet_anchor_changed_clears_poisoned_caches_and_recovers(self):
         import struct
         from types import SimpleNamespace
-        from native.packet_session import Limits
-        from native.scaleform_constants import VT
-        from native.scaleform import focus_manager as _fm, root_select as _rs
-        from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
-        from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
-        from native.packet_session import PacketAnchorChanged
+        from native.collector.packet_session import Limits
+        from native.hubs.scaleform.constants import VT
+        from native.hubs.scaleform import focus_manager as _fm, root_select as _rs
+        from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA
+        from native.hubs.scaleform.scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
+        from native.collector.packet_session import PacketAnchorChanged
 
         base = 0x140000000
 
         # 1. _try_select_active_root_fast clears cache.active_root_fast on PacketAnchorChanged!
-        from native.scaleform_constants import BUILD_ID as _SF_BUILD_ID
+        from native.hubs.scaleform.constants import BUILD_ID as _SF_BUILD_ID
 
         class _AnchorFailIO:
             session = SimpleNamespace(supports_read_batch=True, build_id=_SF_BUILD_ID)
@@ -1192,7 +1192,7 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
             return chosen_main
 
         with use_language('ko'), \
-             patch('native.scaleform.focus._select_active_root', side_effect=_select_once_raced):
+             patch('native.hubs.scaleform.focus._select_active_root', side_effect=_select_once_raced):
             snap = read_active_ui_focus(session, game=game, gui_focus=None, cache=cache2)
         self.assertIsNotNone(snap)
         self.assertEqual(calls['n'], 2)
@@ -1215,7 +1215,7 @@ class TextInputAndWizardExtractorTests(unittest.TestCase):
             {0x11: '[MOUSE 2] Rotate', 0x12: '[undo] Undo - Redo [redo]'},
         )
         chosen = (2, 'AvatarEditorApp', 'avatar_editor', '홀로-미', g_ae, {'root': '0x10'}, objs[0x10])
-        with patch('native.scaleform.focus._select_active_root', return_value=chosen):
+        with patch('native.hubs.scaleform.focus._select_active_root', return_value=chosen):
             snap = read_active_ui_focus(session, game=game, gui_focus=None)
         self.assertIsNone(snap)
 

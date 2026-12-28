@@ -12,8 +12,8 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from elite_access.dashboard import SCOOPABLE_STAR_CLASSES
 from elite_access.flight_monitor import format_route_readiness
 from elite_access.i18n import use_language
-from native.data_flow.models import DataFlowSnapshot, LocationRouteView
-from native.data_flow.route_reader import (
+from native.hubs.data_flow.models import DataFlowSnapshot, LocationRouteView
+from native.hubs.data_flow.route_reader import (
     KNOWN_ROUTE_POOLS_BY_BUILD,
     NativeRouteReader,
     _SOL_ORIGIN,
@@ -231,7 +231,7 @@ class NativeRouteReader4502Tests(unittest.TestCase):
                 sess.write(SLAB_ADDR, bytes(slab_buf))
 
                 reader = NativeRouteReader()
-                with self.assertLogs('native.data_flow.route_reader', level='WARNING') as cm:
+                with self.assertLogs('native.hubs.data_flow.route_reader', level='WARNING') as cm:
                     self.assertIsNone(reader.read_in_packet(sess, {'build_id': BUILD_4502}, build_id=BUILD_4502))
                     self.assertIsNone(reader.read_in_packet(sess, {'build_id': BUILD_4502}, build_id=BUILD_4502))
                     reader.invalidate()

@@ -61,7 +61,7 @@ def _canister_direction(compass_snap: Any) -> Any:
     """Real direction (right, forward, up). Readings from the scoop panel use a doubled scale."""
     if getattr(compass_snap, 'scoop_path_error', None) is None:
         return getattr(compass_snap, 'vector', None)
-    from native.scaleform.hud.compass_math import cargo_scoop_true_deg
+    from native.hubs.scaleform import cargo_scoop_true_deg
 
     return (
         math.tan(math.radians(cargo_scoop_true_deg(compass_snap.azimuth_deg))), 1.0,

@@ -12,7 +12,7 @@
 모드를 빌드·테스트·확장하는 데 필요한 모든 정보는 Git에 추적된 소스 파일 안에 들어 있습니다.
 
 - `src/elite_access/` — 제품 런타임(`runtime/`), UI 폴링·제공자(`ui/`), 공식 Journal·Status·Cargo·NavRoute·ModulesInfo 리더, 자율 참여 익명 EDDN 업로더(`eddn_contributor.py`, `eddn_schemas.py`), `/` 모달 대시보드(`dashboard.py`, `dashboard_input.py`), 비행·행성·자세·도킹·함선 컴퓨터 모니터, 순수 오디오 전투 모듈(`combat_audio.py`, `combat_sfx.py`, `combat_arbiter.py`, `combat_tactical_monitor.py`, `combat_survival_monitor.py`), 향상된 3D HRTF 비콘(`enhanced_beacon/`, `spatial_beacon.py`, `horizon_beacon.py`), Prism/NVDA 음성 서비스, 창 전용 `wxPython` 실행기 GUI 및 통합 Frontier 런처 탭(`launcher_window.py`, `launcher_tabs.py`, `launcher_tab_views.py`, `launcher_uia_proxy.py`), `EliteAccessKeyboard` v2 프리셋 생성기, 한/영 다국어(`i18n.py`).
-- `native/` — 순수 읽기 전용 C++ 수집기(`collector.cpp`), 선언형 체크섬 검증 빌드 프로필(`build_profiles.py`, `profiles/*.json`), 기능별 지원 레지스트리(`build_support.py`), 모듈화된 Scaleform AS3 UI·HUD 패키지(`native/scaleform/`), 단일 읽기 전용 런타임 허브(`native/ui_root/`의 `UIRootHub`, `native/ship_state/`의 `ShipStateHub`, `native/data_flow/`의 `DataFlowHub`), 검증된 네이티브 3D·텔레메트리 브리지(`radar_bridge.py`, `sensor_bridge.py`, `collision_bridge.py`, `docking_bridge.py`, `datastore_bridge.py`, `status_bridge.py`, `localisation_bridge.py`, `frontier_tokens.py`), 빌드 SHA-256 기반 검증 테이블(`singleton_recipes.py`, `sensor_recipes.py`, `as3_catalog.py`), 합성 오프라인 단위 테스트(`test_*.py`).
+- `native/` — 4개 추적 계층으로 구성된 순수 읽기 전용 런타임 패키지: `native/collector/`(`collector.cpp`, `packet_session.py`, `module_watch.py`), `native/core/`(선언형 체크섬 검증 빌드 프로필 `build_profiles.py`·`profiles/*.json`, `singleton_recipes.py`, `memory.py`, `profile_resolvers.py`, `pools.py`, `datastore.py`, `status.py`, `localisation.py`, `frontier_tokens.py`), `native/hubs/`(기능별 지원 레지스트리 `build_support.py`, `constants.py`·`as3_catalog.py`·`scheduler_*`·`watch_reads.py`를 포함한 `scaleform/`, `UIRootHub`의 `ui_root/`, `ShipStateHub`의 `ship_state/` 및 `bridges/`, `DataFlowHub`의 `data_flow/`, `UniverseHub`의 `universe/` 및 `fss_reader.py`), `native/tests/`(합성 오프라인 단위 테스트 및 `test_architecture_invariants.py`).
 - `runner/` — 창·런처 UIA 검사와 안전한 입력 관찰을 위한 읽기 전용 C++ 데스크톱 헬퍼(`desktop.cpp`).
 - `scripts/` — 재현 가능한 포터블 릴리스 빌더(`build_portable.ps1`), 오프라인 PR 위생 검사(`check_pr_hygiene.py`), 기여자용 읽기 전용 라이브 진단 스크립트(`diagnose_live.py`).
 - `tests/` — 모니터, 음성, 대시보드, 다국어, 단축키, 포터블 패키징, 진단, 런타임 동작을 검증하는 오프라인 단위 테스트.
@@ -56,20 +56,20 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 
 런타임은 순수 읽기 전용 프로세스 텔레메트리와 공식 게임 파일, 초저지연 NVDA 음성, 3D 공간 오디오를 결합합니다.
 
-1. **네이티브 읽기 전용 메모리 수집기 (`native/collector.cpp`):**
+1. **네이티브 읽기 전용 메모리 수집기 (`native/collector/collector.cpp`):**
    - `OwnedProcessHandle.attach_readonly`(`src/elite_access/process_control.py`)로 오직 `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE` 권한만 사용해 `EliteDangerous64.exe`에 연결합니다.
-   - 배치 패킷(`begin_fast`), 포인터 앵커 검증(`PacketAnchorChanged` 안전 재시도), 선언형 체크섬 검증 `BuildProfile` JSON(`native/build_profiles.py`가 `native/profiles/*.json`을 로드하며 현재 `b1e9c86c...` Odyssey 4.5.0.2 및 명시적 레거시 `ed5a8f8c...` 4.4.2.1 폴백 테이블 지원), 기능별 지원 게이팅(`native/build_support.py`: `menus`, `radar`, `contacts`, `docking`, `collision`, `ship_readouts`, `live_data`)을 통해 미검증 패치에 오프셋이 잘못 적용되는 일을 원천 차단합니다.
-2. **Scaleform AS3 UI, 토큰 현지화 및 `UIRootHub` (`native/scaleform/`, `native/ui_root/`, `native/localisation_bridge.py`, `native/frontier_tokens.py`, `src/elite_access/ui/`):**
+   - 배치 패킷(`begin_fast`), 포인터 앵커 검증(`PacketAnchorChanged` 안전 재시도), 선언형 체크섬 검증 `BuildProfile` JSON(`native/core/build_profiles.py`가 `native/core/profiles/*.json`을 로드하며 현재 `b1e9c86c...` Odyssey 4.5.0.2 및 명시적 레거시 `ed5a8f8c...` 4.4.2.1 폴백 테이블 지원), 기능별 지원 게이팅(`native/hubs/build_support.py`: `menus`, `radar`, `contacts`, `docking`, `collision`, `ship_readouts`, `live_data`)을 통해 미검증 패치에 오프셋이 잘못 적용되는 일을 원천 차단합니다.
+2. **Scaleform AS3 UI, 토큰 현지화 및 `UIRootHub` (`native/hubs/scaleform/`, `native/hubs/ui_root/`, `native/core/localisation.py`, `native/core/frontier_tokens.py`, `src/elite_access/ui/`):**
    - `GuiFocus`와 모달 우선순위(`DialogBoxApp` > `MainMenuApp` > 정거장 하위 앱·옵션·재배치 > `StationMenu2App`·콕핏 패널 > 도킹 서비스)로 활성 Scaleform 루트를 선택합니다.
    - O(1) `FocusManager.instance._currentFocus` 고속 경로를 우선 사용하고, 필요 시 가지치기된 디스플레이 트리 탐색으로 폴백합니다.
    - 다중 OVL 문자열 테이블에서 Frontier 현지화 토큰을 재귀적으로 해석하며, 미검증 포인터는 안전 차단하고 게임 원본 문구를 그대로 유지합니다.
-3. **통합 네이티브 텔레메트리 허브 및 3D 브리지 (`native/ship_state/`, `native/data_flow/`, `native/*_bridge.py`):**
+3. **통합 네이티브 텔레메트리 허브 및 3D 브리지 (`native/hubs/ship_state/`, `native/hubs/data_flow/`, `native/hubs/universe/`):**
    - `ShipStateHub` 및 `DataFlowHub`: 함선 물리, 연료, 열, 보호막, 선체, 화물, 방어, FSD, 미션, 항로, 정거장 데이터를 1-hop Cobra `.data` 풀에서 상시 읽습니다.
-   - `radar_bridge.py` 및 `sensor_bridge.py`: `RadarRenderSystem` 함선 기준 3D 블립과 `SensorSystem` 일반 우주 실거리(m) 접촉·변환 행렬을 읽습니다.
-   - `collision_bridge.py`: `CollisionWarning` 전방 충돌·근접 상태, 충돌 거리·법선, 함선 4x4 월드 변환을 읽습니다.
-   - `docking_bridge.py`: `DockingHudCtrl` -> `ShipDockingComponent`로 수동 도킹 패드 정렬(`pad_x/y/z`, 요 오차, 도킹 단계)을 읽습니다.
-   - `fss_bridge.py`: 전체 스펙트럼 스캐너의 `FSSCtrl`, 스캐너 카메라, 성계에서 아직 찾지 못한 모든 신호, `FssHUDApp` 텍스트를 읽습니다.
-   - `datastore_bridge.py` 및 `status_bridge.py`: 네이티브 C++ `DataStore`와 `StatusManager` 풀을 읽습니다.
+   - `ship_state/bridges/radar.py` 및 `sensor.py`: `RadarRenderSystem` 함선 기준 3D 블립과 `SensorSystem` 일반 우주 실거리(m) 접촉·변환 행렬을 읽습니다.
+   - `ship_state/bridges/collision.py`: `CollisionWarning` 전방 충돌·근접 상태, 충돌 거리·법선, 함선 4x4 월드 변환을 읽습니다.
+   - `ship_state/bridges/docking.py`: `DockingHudCtrl` -> `ShipDockingComponent`로 수동 도킹 패드 정렬(`pad_x/y/z`, 요 오차, 도킹 단계)을 읽습니다.
+   - `universe/fss_reader.py`(`UniverseHub.read_fss()` 경유): 전체 스펙트럼 스캐너의 `FSSCtrl`, 스캐너 카메라, 성계에서 아직 찾지 못한 모든 신호, `FssHUDApp` 텍스트를 읽습니다.
+   - `core/datastore.py` 및 `core/status.py`: 네이티브 C++ `DataStore`와 `StatusManager` 풀을 읽습니다.
 4. **공식 파일 텔레메트리 (`src/elite_access/state_catalog.py`, `official_data.py`, `ship_feedback.py`, `accessibility.py`):**
    - `Journal.*.log`와 `Status.json`, `Cargo.json`, `NavRoute.json`, `ModulesInfo.json`을 UTC 시계 오차 보정(`OfficialClockSync`) 및 0바이트 재시도와 함께 안전하게 읽습니다.
    - `Status.json`의 이산 `Flags` / `Flags2` 토글은 최소 지연으로 즉시 발화합니다.
@@ -85,9 +85,9 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 ## 4. 오프라인으로 기능 추가·수정하기
 
 ### A. Scaleform UI 리더 수정
-1. `native/scaleform/`에서 대상 화면·HUD 모듈(`labels.py`, `screens/`, `hud/`, `focus*.py`, `root_select.py`)을 찾습니다.
+1. `native/hubs/scaleform/`에서 대상 화면·HUD 모듈(`labels.py`, `screens/`, `hud/`, `focus*.py`, `root_select.py`)을 찾습니다.
 2. 게임 원본 라벨은 그대로 두고, 모드 자체 보조어(단위, 순번, 아이콘 전용 폴백 등)에만 `_pick(ko, en)` / `_t(ko, en, ...)`을 사용합니다.
-3. `native/test_scaleform_ui_handler.py` 또는 `native/test_stage2_scaleform_ui.py`에 합성 테스트를 추가하고 `ELITE_ACCESS_LANG=ko`와 `en` 양쪽에서 확인합니다.
+3. `native/tests/test_scaleform_ui_handler.py` 또는 `native/tests/test_stage2_scaleform_ui.py`에 합성 테스트를 추가하고 `ELITE_ACCESS_LANG=ko`와 `en` 양쪽에서 확인합니다.
 
 ### B. Journal 또는 `Status.json` 기능 추가
 1. `src/elite_access/state_catalog.py`와 `src/elite_access/ship_feedback.py`를 확인합니다.
@@ -102,7 +102,7 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 ### D. 네이티브 3D 브리지 또는 텔레메트리 허브 수정
 1. 검증된 구조체 오프셋과 좌표축 규약은 각 브리지 모듈 상단 독스트링에 정리되어 있습니다.
 2. 모든 리더는 순수 읽기 전용·안전 차단(빌드 SHA-256, 포인터 정렬, 경계, 유한 부동소수점 검증) 원칙을 유지합니다.
-3. `native/test_radar_bridge.py`, `native/test_docking_bridge.py`, `native/test_collision_bridge.py`, `native/test_native_root_hub.py`, `native/test_ship_state_hub.py`에 합성 버퍼 테스트를 추가합니다.
+3. `native/tests/test_radar_bridge.py`, `native/tests/test_docking_bridge.py`, `native/tests/test_collision_bridge.py`, `native/tests/test_native_root_hub.py`, `native/tests/test_ship_state_hub.py`, `native/tests/test_universe_hub.py`에 합성 버퍼 테스트를 추가합니다.
 
 ### E. 비포커스 `왼쪽 Alt + 방향키` 리뷰 표면 추가하기
 포커스가 닿지 않는 화면 영역은 `ReviewCursorRouter`(`src/elite_access/review_cursor.py`)가 단일 2축 규약으로 중계합니다. `왼쪽 Alt + 위/아래`는 세로(줄·행), `왼쪽 Alt + 좌/우`는 가로(열·객체) 이동을 담당하며, 사용하지 않는 축은 비활성으로 유지해 해당 방향키를 게임에 그대로 통과시킵니다.
@@ -124,8 +124,8 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 Frontier가 새 `EliteDangerous64.exe` 패치를 배포하면 실행 파일 SHA-256이 바뀌고, 메모리 브리지는 안전을 위해 새 빌드가 검증될 때까지 자동으로 비활성화(fail-closed)됩니다.
 
 1. 공식 `Journal`, `Status.json`, `Cargo.json`, `NavRoute.json`, `ModulesInfo.json` 기반 안내는 메모리 오프셋 없이 계속 동작합니다.
-2. `uv run python scripts/diagnose_live.py --no-live --exe "<path-to-EliteDangerous64.exe>"`(또는 게임 실행 중 `--no-live` 없이 실행)으로 새 실행 파일 SHA-256과 `native/build_support.py` 기능별 활성·비활성 상태를 확인합니다.
-3. 체크섬이 검증된 `native/profiles/<build_id>.json` 프로필을 추가·갱신합니다(`native/build_profiles.py`가 로드 시 스키마와 `content_sha256`을 검증). 아직 `BuildProfile`로 통합되지 않은 빌드별 브리지 테이블도 함께 갱신합니다.
+2. `uv run python scripts/diagnose_live.py --no-live --exe "<path-to-EliteDangerous64.exe>"`(또는 게임 실행 중 `--no-live` 없이 실행)으로 새 실행 파일 SHA-256과 `native/hubs/build_support.py` 기능별 활성·비활성 상태를 확인합니다.
+3. 체크섬이 검증된 `native/core/profiles/<build_id>.json` 프로필을 추가·갱신합니다(`native/core/build_profiles.py`가 로드 시 스키마와 `content_sha256`을 검증). 아직 `BuildProfile`로 통합되지 않은 빌드별 브리지 테이블도 함께 갱신합니다.
 4. 포터블 릴리스 태그를 올리기 전에 한/영 오프라인 전체 테스트, `scripts/check_pr_hygiene.py`, `scripts/diagnose_live.py` 기반 읽기 전용 실게임 스모크 검증을 통과시킵니다.
 
 ---
@@ -140,17 +140,17 @@ uv run python -m compileall -q native src tests scripts access.py access_gui.py
 # C++ 헬퍼 빌드 및 배치 프로토콜 테스트
 ./native/build.ps1 -Test
 ./runner/build.ps1
-uv run python -m unittest native/test_collector_batch.py -q
+uv run python -m unittest native/tests/test_collector_batch.py -q
 
 # 전체 오프라인 테스트 (한국어)
 $env:ELITE_ACCESS_LANG='ko'
 uv run python -m unittest discover -s tests -q
-uv run python -m unittest native/test_scaleform_ui_handler.py native/test_stage2_scaleform_ui.py native/test_scaleform_core_invariants.py native/test_scaleform_companion_input.py native/test_scaleform_shipyard_model_first.py native/test_galaxy_map_reader.py native/test_map_focus_zones.py native/test_radar_bridge.py native/test_docking_bridge.py native/test_collision_bridge.py native/test_native_root_hub.py native/test_ship_state_hub.py native/test_universe_hub.py native/test_frontier_tokens.py native/test_as3_catalog.py native/test_module_watch.py native/test_ui_scheduler_discovery.py native/test_ui_scheduler_registry.py native/test_packet_session.py native/test_scaleform_constants.py -q
+uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
 
 # 전체 오프라인 테스트 (영어)
 $env:ELITE_ACCESS_LANG='en'
 uv run python -m unittest discover -s tests -q
-uv run python -m unittest native/test_scaleform_ui_handler.py native/test_stage2_scaleform_ui.py native/test_scaleform_core_invariants.py native/test_scaleform_companion_input.py native/test_scaleform_shipyard_model_first.py native/test_galaxy_map_reader.py native/test_map_focus_zones.py native/test_radar_bridge.py native/test_docking_bridge.py native/test_collision_bridge.py native/test_native_root_hub.py native/test_ship_state_hub.py native/test_universe_hub.py native/test_frontier_tokens.py native/test_as3_catalog.py native/test_module_watch.py native/test_ui_scheduler_discovery.py native/test_ui_scheduler_registry.py native/test_packet_session.py native/test_scaleform_constants.py -q
+uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
 
 # PR 위생 검사 (800줄 상한, 한/영 문서 동기화, 안전 스캔)
 uv run python scripts/check_pr_hygiene.py --base origin/main --head HEAD

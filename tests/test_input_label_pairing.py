@@ -9,8 +9,8 @@ from __future__ import annotations
 import unittest
 
 from elite_access.i18n import use_language
-from native.scaleform.focus_walk import _walk_focus_tree
-from native.scaleform.screens.text_input import _extract_text_input_context, _preceding_sibling_label
+from native.hubs.scaleform.focus_walk import _walk_focus_tree
+from native.hubs.scaleform.screens.text_input import _extract_text_input_context, _preceding_sibling_label
 from test_focus_never_silent import _ROOT, _Tree
 
 

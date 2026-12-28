@@ -5,7 +5,7 @@ import io
 import unittest
 import wave
 
-from native.scaleform.models import CompassSnapshot
+from native.hubs.scaleform.models import CompassSnapshot
 from elite_access.dashboard_input import DashboardKeyGate, FLIGHT_HOTKEY_MAP
 from elite_access.spatial_beacon import (
     SpatialCompassBeacon,
@@ -371,7 +371,7 @@ class SpatialBeaconTests(unittest.TestCase):
 
     def test_resolve_steering_keys_ship_context_and_escape_aligned_callback(self):
         from elite_access.compass_align_assist import CompassAlignAssist, resolve_steering_keys
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         # environment.read_bindings() stores ship preset under actions_by_context['ship'] without 'device' key
         bindings = {
@@ -813,8 +813,8 @@ class SpatialBeaconTests(unittest.TestCase):
     def test_location_pointer_vector_direction_formatting_and_align_skip_ko_en(self):
         from elite_access.compass_align_assist import CompassAlignAssist
         from elite_access.i18n import use_language
-        from native.scaleform.models import CompassSnapshot
-        from native.scaleform.hud.compass_math import (
+        from native.hubs.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.hud.compass_math import (
             format_compass_direction,
             location_pointer_vector_from_deg,
         )
@@ -891,7 +891,7 @@ class SpatialBeaconTests(unittest.TestCase):
         def fake_cls(_g, obj, _c):
             return 'components::TargetData' if obj['as3'] == 0x302 else 'components::LocationPointer'
 
-        from native.scaleform.hud import compass as compass_mod
+        from native.hubs.scaleform.hud import compass as compass_mod
         with mock.patch.object(compass_mod, '_read_reference_fast', return_value={'as3': 0x300, 'own_visible': True}), \
              mock.patch.object(compass_mod, '_display_node_for_ref', return_value=large_node), \
              mock.patch.object(compass_mod, '_cached_class_name', side_effect=fake_cls):

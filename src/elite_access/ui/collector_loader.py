@@ -1,4 +1,4 @@
-"""Native collector binary resolution and lazy native-module loaders."""
+"""Native collector binary resolution and lazy native-hub module loaders."""
 from __future__ import annotations
 
 import hashlib
@@ -8,9 +8,6 @@ from pathlib import Path
 
 STANDARD_COLLECTOR_RELATIVE = Path('native/build/elite-native-collector.exe')
 _SCALEFORM_HANDLER = None
-_DOCKING_BRIDGE = None
-_COLLISION_BRIDGE = None
-_RADAR_BRIDGE = None
 _ROOT_HUB_MOD = None
 _SHIP_STATE_HUB_MOD = None
 _DATA_FLOW_HUB_MOD = None
@@ -21,7 +18,7 @@ def _universe_hub_mod():
     global _UNIVERSE_HUB_MOD
     mod = _UNIVERSE_HUB_MOD
     if mod is None:
-        from native import universe as mod
+        from native.hubs import universe as mod
         _UNIVERSE_HUB_MOD = mod
     return mod
 
@@ -30,7 +27,7 @@ def _data_flow_hub_mod():
     global _DATA_FLOW_HUB_MOD
     mod = _DATA_FLOW_HUB_MOD
     if mod is None:
-        from native import data_flow as mod
+        from native.hubs import data_flow as mod
         _DATA_FLOW_HUB_MOD = mod
     return mod
 
@@ -39,7 +36,7 @@ def _ship_state_hub_mod():
     global _SHIP_STATE_HUB_MOD
     mod = _SHIP_STATE_HUB_MOD
     if mod is None:
-        from native import ship_state as mod
+        from native.hubs import ship_state as mod
         _SHIP_STATE_HUB_MOD = mod
     return mod
 
@@ -48,35 +45,8 @@ def _root_hub_mod():
     global _ROOT_HUB_MOD
     mod = _ROOT_HUB_MOD
     if mod is None:
-        from native import ui_root as mod
+        from native.hubs import ui_root as mod
         _ROOT_HUB_MOD = mod
-    return mod
-
-
-def _docking_bridge():
-    global _DOCKING_BRIDGE
-    mod = _DOCKING_BRIDGE
-    if mod is None:
-        from native import docking_bridge as mod
-        _DOCKING_BRIDGE = mod
-    return mod
-
-
-def _collision_bridge():
-    global _COLLISION_BRIDGE
-    mod = _COLLISION_BRIDGE
-    if mod is None:
-        from native import collision_bridge as mod
-        _COLLISION_BRIDGE = mod
-    return mod
-
-
-def _radar_bridge():
-    global _RADAR_BRIDGE
-    mod = _RADAR_BRIDGE
-    if mod is None:
-        from native import radar_bridge as mod
-        _RADAR_BRIDGE = mod
     return mod
 
 
@@ -84,7 +54,7 @@ def _scaleform_handler():
     global _SCALEFORM_HANDLER
     mod = _SCALEFORM_HANDLER
     if mod is None:
-        from native import scaleform as mod
+        from native.hubs import scaleform as mod
         _SCALEFORM_HANDLER = mod
     return mod
 

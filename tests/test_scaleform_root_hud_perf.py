@@ -12,15 +12,15 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from native.scaleform_constants import BUILD_ID
-from native.packet_session import Limits
-from native.module_watch import ModuleWatchReads
-from native.scaleform.hud._fast_root import capture_hud_fast_entry, validate_hud_roots_fast
-from native.scaleform.models import UISessionCache
-from native.scaleform.resources import _read_resource_chain_fast
-from native.test_fixtures_scaleform import RegisteredOptionsMemory
-from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
-from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
+from native.hubs.scaleform.constants import BUILD_ID
+from native.collector.packet_session import Limits
+from native.hubs.scaleform.watch_reads import ModuleWatchReads
+from native.hubs.scaleform.hud._fast_root import capture_hud_fast_entry, validate_hud_roots_fast
+from native.hubs.scaleform.models import UISessionCache
+from native.hubs.scaleform.resources import _read_resource_chain_fast
+from native.tests.test_fixtures_scaleform import RegisteredOptionsMemory
+from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA
+from native.hubs.scaleform.scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 
 
 class _BatchMemoryGraph:
@@ -255,7 +255,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         cache = UISessionCache(mem.module_base)
 
         # Cold group scan populates io._button_group_meta.
-        from native.scaleform.resources import _read_registered_resources_fast
+        from native.hubs.scaleform.resources import _read_registered_resources_fast
         reg = mem.registry_dict()
         grp = _read_registered_resources_fast(io, mem.module_base, reg['components'][0])
         self.assertTrue(grp['settled'])
@@ -369,24 +369,24 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         self.assertEqual(cache.resource_classes.get(res0), 'MainMenuApp')
 
     def test_h20_hud_readers_warm_hit_skips_scheduler_scan(self) -> None:
-        from native.scaleform.hud.combat import read_combat_hud
-        from native.scaleform.hud.compass import read_compass_state
-        from native.scaleform.hud.orbital import read_orbital_hud
-        from native.scaleform.hud.ship_computer import read_ship_computer_hud
-        from native.scaleform.hud.survival import read_survival_hud
-        from native.scaleform.hud.telemetry import read_hud_telemetry
-        from native.scaleform.screens.map_ui import _read_galaxy_map_labels_overlay
+        from native.hubs.scaleform.hud.combat import read_combat_hud
+        from native.hubs.scaleform.hud.compass import read_compass_state
+        from native.hubs.scaleform.hud.orbital import read_orbital_hud
+        from native.hubs.scaleform.hud.ship_computer import read_ship_computer_hud
+        from native.hubs.scaleform.hud.survival import read_survival_hud
+        from native.hubs.scaleform.hud.telemetry import read_hud_telemetry
+        from native.hubs.scaleform.screens.map_ui import _read_galaxy_map_labels_overlay
 
         cases = [
-            ('telemetry', 'CockpitGaugePanelApp', 'native.scaleform.hud.telemetry',
+            ('telemetry', 'CockpitGaugePanelApp', 'native.hubs.scaleform.hud.telemetry',
              lambda s, c, m: read_hud_telemetry(s, game=m.game, topic='speed', cache=c)),
-            ('orbital', 'OrbitalHudApp', 'native.scaleform.hud.orbital',
+            ('orbital', 'OrbitalHudApp', 'native.hubs.scaleform.hud.orbital',
              lambda s, c, m: read_orbital_hud(s, game=m.game, cache=c, fast_attitude=True)),
-            ('combat_ring', 'CockpitHUDRingApp', 'native.scaleform.hud.combat',
+            ('combat_ring', 'CockpitHUDRingApp', 'native.hubs.scaleform.hud.combat',
              lambda s, c, m: read_combat_hud(s, game=m.game, cache=c, include_target_sights=False)),
-            ('survival', 'InterdictionApp', 'native.scaleform.hud.survival',
+            ('survival', 'InterdictionApp', 'native.hubs.scaleform.hud.survival',
              lambda s, c, m: read_survival_hud(s, game=m.game, cache=c)),
-            ('ship_computer_info', 'CockpitInfoPanelApp', 'native.scaleform.hud.ship_computer',
+            ('ship_computer_info', 'CockpitInfoPanelApp', 'native.hubs.scaleform.hud.ship_computer',
              lambda s, c, m: read_ship_computer_hud(s, game=m.game, cache=c, skip_overlay_scan=True)),
         ]
 
@@ -401,7 +401,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
                     return {'as3': addr + 0x100, 'traits': 0x777, 'display': addr, 'owner_slot': slot, 'own_visible': False}
 
                 with patch(f'{mod_path}.read_ui_scheduler_components', side_effect=lambda *_a, **_k: mem.registry_dict()), \
-                     patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
+                     patch('native.hubs.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
                      patch(f'{mod_path}._cached_class_name', return_value=cls_name), \
                      patch(f'{mod_path}._read_field_fast', return_value=False), \
                      patch(f'{mod_path}._read_reference_fast', return_value=None):
@@ -424,9 +424,9 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
             )
 
         for hud_key, cls_name, mod_path, fn_call in (
-            ('compass', 'CockpitGaugePanelApp', 'native.scaleform.hud.compass',
+            ('compass', 'CockpitGaugePanelApp', 'native.hubs.scaleform.hud.compass',
              lambda s, c, m: read_compass_state(s, game=m.game, cache=c)),
-            ('galaxy_map_labels', 'GalaxyMapLabelsApp', 'native.scaleform.screens.map_ui',
+            ('galaxy_map_labels', 'GalaxyMapLabelsApp', 'native.hubs.scaleform.screens.map_ui',
              _call_map_overlay),
         ):
             with self.subTest(hud_key=hud_key):
@@ -462,7 +462,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
 
                 with patch(f'{mod_path}.read_ui_scheduler_components', side_effect=lambda *_a, **_k: mem.registry_dict()), \
                      patch(f'{mod_path}._read_resource_chain_fast', side_effect=_fake_chain), \
-                     patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display2), \
+                     patch('native.hubs.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display2), \
                      patch(f'{mod_path}._cached_class_name', side_effect=_cls_map), \
                      patch(f'{mod_path}._read_field_fast', return_value=False), \
                      patch(f'{mod_path}._read_reference_fast', return_value=None):
@@ -473,12 +473,12 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
                     self.assertEqual(mem.scheduler_calls, 1)
 
     def test_m22_batched_fields_and_refs_across_hud_widgets_and_root_select(self) -> None:
-        from native.scaleform.hud.combat import _read_cockpit_hud_ring, _read_target_sights, _read_weapon_slot_item
-        from native.scaleform.hud.ship_computer import _is_check_item_completed, _read_objectives_panel
-        from native.scaleform.hud.survival import _read_interdiction_app
-        from native.scaleform.hud.telemetry import _read_target_shields_state
-        from native.scaleform.root_select import _is_chat_overlay_active
-        from native.scaleform.screens.widgets import (
+        from native.hubs.scaleform.hud.combat import _read_cockpit_hud_ring, _read_target_sights, _read_weapon_slot_item
+        from native.hubs.scaleform.hud.ship_computer import _is_check_item_completed, _read_objectives_panel
+        from native.hubs.scaleform.hud.survival import _read_interdiction_app
+        from native.hubs.scaleform.hud.telemetry import _read_target_shields_state
+        from native.hubs.scaleform.root_select import _is_chat_overlay_active
+        from native.hubs.scaleform.screens.widgets import (
             _peek_active_panel_tab_title,
             _read_numeric_stepper_texts,
             _read_slider_texts,
@@ -686,7 +686,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
 
         # 7. root_select._try_select_active_root_fast preserves hud_roots_fast on isOpen change,
         #    and clears hud_roots_fast on structural scheduler/group mismatch.
-        from native.scaleform.root_select import _try_select_active_root_fast
+        from native.hubs.scaleform.root_select import _try_select_active_root_fast
         mem_rs = _SchedulerHudMemory()
         sess_rs = mem_rs.make_session(supports_read_batch=True)
         sess_rs.begin()
@@ -704,7 +704,7 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
 
     def test_m25_map_ui_removes_unused_current_item_details_read(self) -> None:
         from unittest.mock import Mock
-        from native.scaleform.screens.map_ui import _read_galaxy_map_labels_overlay
+        from native.hubs.scaleform.screens.map_ui import _read_galaxy_map_labels_overlay
 
         fake_io = Mock()
         module_base = 0x2000
@@ -733,19 +733,19 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         fake_graph.nodes = {}
         fake_graph.from_display.return_value = {'as3': 0x320, 'own_visible': True}
 
-        with patch('native.scaleform.screens.map_ui.read_ui_scheduler_components',
+        with patch('native.hubs.scaleform.screens.map_ui.read_ui_scheduler_components',
                    return_value={'components': [0]}), \
-             patch('native.scaleform.screens.map_ui._read_registered_resources_fast',
+             patch('native.hubs.scaleform.screens.map_ui._read_registered_resources_fast',
                    return_value={'settled': True, 'manager': '0x10', 'resources': [{'resource': '0x100', 'node': '0x200'}]}), \
-             patch('native.scaleform.screens.map_ui._read_resource_chain_fast',
+             patch('native.hubs.scaleform.screens.map_ui._read_resource_chain_fast',
                    return_value={'root': '0x320', 'root_owner_slot': '0x321', 'holder': '0x520'}), \
-             patch('native.scaleform.screens.map_ui.DiscoveryPacket', return_value=fake_graph), \
-             patch('native.scaleform.screens.map_ui._cached_class_name', return_value='GalaxyMapLabelsApp'), \
-             patch('native.scaleform.screens.map_ui._read_field_fast',
+             patch('native.hubs.scaleform.screens.map_ui.DiscoveryPacket', return_value=fake_graph), \
+             patch('native.hubs.scaleform.screens.map_ui._cached_class_name', return_value='GalaxyMapLabelsApp'), \
+             patch('native.hubs.scaleform.screens.map_ui._read_field_fast',
                    side_effect=lambda _g, obj, fld, _k, _c: fields.get((obj['as3'], fld))), \
-             patch('native.scaleform.screens.map_ui._read_string_field_fast',
+             patch('native.hubs.scaleform.screens.map_ui._read_string_field_fast',
                    side_effect=lambda _g, obj, fld, _c: strings.get((obj['as3'], fld))), \
-             patch('native.scaleform.screens.map_ui._read_reference_fast', side_effect=_fake_ref):
+             patch('native.hubs.scaleform.screens.map_ui._read_reference_fast', side_effect=_fake_ref):
             res = _read_galaxy_map_labels_overlay(fake_io, module_base, UISessionCache(module_base))
             self.assertIsNotNone(res)
             self.assertEqual(res['focused']['label'], 'SOL')
@@ -761,8 +761,8 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
             self.assertNotIn('currentItemDetails', seen_flds)
 
     def test_h20_compass_early_break_does_not_poison_warm_location_pointer(self) -> None:
-        from native.scaleform.hud.compass import read_compass_state
-        from native.scaleform.hud.compass_math import _DISPLAY_GEOM_PTR_OFFSET
+        from native.hubs.scaleform.hud.compass import read_compass_state
+        from native.hubs.scaleform.hud.compass_math import _DISPLAY_GEOM_PTR_OFFSET
 
         mem = _SchedulerHudMemory(app_cls='CockpitGaugePanelApp')
         sess = mem.make_session(supports_read_batch=True)
@@ -806,14 +806,14 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         mem.heap_mem[(0xB0003 + _DISPLAY_GEOM_PTR_OFFSET, 8)] = struct.pack('<Q', 0xD0000)
         mem.heap_mem[(0xD0000, 8)] = struct.pack('<2i', 0, 0)
 
-        with patch('native.scaleform.hud.compass.read_ui_scheduler_components',
+        with patch('native.hubs.scaleform.hud.compass.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem.registry_dict()), \
-             patch('native.scaleform.hud.compass._read_resource_chain_fast', side_effect=_fake_chain), \
-             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
-             patch('native.scaleform.hud.compass._cached_class_name', side_effect=_fake_cls), \
-             patch('native.scaleform.hud.compass._read_field_fast', side_effect=_fake_field), \
-             patch('native.scaleform.hud.compass._read_reference_fast', side_effect=_fake_ref), \
-             patch('native.scaleform.hud.compass._read_location_pointer', return_value=('Target', 45.0, True)):
+             patch('native.hubs.scaleform.hud.compass._read_resource_chain_fast', side_effect=_fake_chain), \
+             patch('native.hubs.scaleform.discovery_packet.DiscoveryPacket.from_display', _fake_from_display), \
+             patch('native.hubs.scaleform.hud.compass._cached_class_name', side_effect=_fake_cls), \
+             patch('native.hubs.scaleform.hud.compass._read_field_fast', side_effect=_fake_field), \
+             patch('native.hubs.scaleform.hud.compass._read_reference_fast', side_effect=_fake_ref), \
+             patch('native.hubs.scaleform.hud.compass._read_location_pointer', return_value=('Target', 45.0, True)):
             snap_cold = read_compass_state(sess, game=mem.game, cache=cache)
             self.assertIsNotNone(snap_cold)
             self.assertTrue(snap_cold.active)
@@ -829,9 +829,9 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
             self.assertEqual(snap_warm.target_name, 'Target')
 
     def test_h20_transient_resource_failure_does_not_poison_hud_roots_fast(self) -> None:
-        from native.scaleform.hud.combat import read_combat_hud
-        from native.scaleform.hud.ship_computer import _read_notification_queue_text, _read_objectives_panel
-        from native.scaleform.hud.survival import read_survival_hud
+        from native.hubs.scaleform.hud.combat import read_combat_hud
+        from native.hubs.scaleform.hud.ship_computer import _read_notification_queue_text, _read_objectives_panel
+        from native.hubs.scaleform.hud.survival import read_survival_hud
 
         # 1. survival: if an optional HUD resource (res1 = InterdictionApp) transiently fails
         #    during cold discovery, cache.hud_roots_fast['survival'] MUST NOT be poisoned.
@@ -859,13 +859,13 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         def _sv_cls(_g, obj: dict, _c) -> str:
             return 'NotificationsApp' if obj['display'] == mem_sv.rom.root else 'InterdictionApp'
 
-        with patch('native.scaleform.hud.survival.read_ui_scheduler_components',
+        with patch('native.hubs.scaleform.hud.survival.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem_sv.registry_dict()), \
-             patch('native.scaleform.hud.survival._read_resource_chain_fast', side_effect=_sv_chain), \
-             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
-             patch('native.scaleform.hud.survival._cached_class_name', side_effect=_sv_cls), \
-             patch('native.scaleform.hud.survival._read_field_fast', return_value=False), \
-             patch('native.scaleform.hud.survival._read_reference_fast', return_value=None):
+             patch('native.hubs.scaleform.hud.survival._read_resource_chain_fast', side_effect=_sv_chain), \
+             patch('native.hubs.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
+             patch('native.hubs.scaleform.hud.survival._cached_class_name', side_effect=_sv_cls), \
+             patch('native.hubs.scaleform.hud.survival._read_field_fast', return_value=False), \
+             patch('native.hubs.scaleform.hud.survival._read_reference_fast', return_value=None):
             snap1 = read_survival_hud(sess_sv, game=mem_sv.game, cache=cache_sv)
             self.assertIsNotNone(snap1)
             self.assertNotIn('survival', cache_sv.hud_roots_fast)
@@ -898,13 +898,13 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         def _cb_cls(_g, obj: dict, _c) -> str:
             return 'CockpitHUDRingApp' if obj['display'] == mem_cb.rom.root else 'TargetSightsApp'
 
-        with patch('native.scaleform.hud.combat.read_ui_scheduler_components',
+        with patch('native.hubs.scaleform.hud.combat.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem_cb.registry_dict()), \
-             patch('native.scaleform.hud.combat._read_resource_chain_fast', side_effect=_cb_chain), \
-             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
-             patch('native.scaleform.hud.combat._cached_class_name', side_effect=_cb_cls), \
-             patch('native.scaleform.hud.combat._read_field_fast', return_value=False), \
-             patch('native.scaleform.hud.combat._read_reference_fast', return_value=None):
+             patch('native.hubs.scaleform.hud.combat._read_resource_chain_fast', side_effect=_cb_chain), \
+             patch('native.hubs.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
+             patch('native.hubs.scaleform.hud.combat._cached_class_name', side_effect=_cb_cls), \
+             patch('native.hubs.scaleform.hud.combat._read_field_fast', return_value=False), \
+             patch('native.hubs.scaleform.hud.combat._read_reference_fast', return_value=None):
             snap_cb1 = read_combat_hud(sess_cb, game=mem_cb.game, cache=cache_cb, include_target_sights=True)
             self.assertIsNotNone(snap_cb1)
             self.assertNotIn('combat_all', cache_cb.hud_roots_fast)
@@ -918,14 +918,14 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
         # 3. _UNSET sentinel parity: explicit q_ref=None / nps_ref=None must not trigger duplicate ref reads.
         ref_calls: list[str] = []
         fake_g = SimpleNamespace(nodes={}, menu=SimpleNamespace(children=lambda _n: []))
-        with patch('native.scaleform.hud.ship_computer._read_reference_fast',
+        with patch('native.hubs.scaleform.hud.ship_computer._read_reference_fast',
                    side_effect=lambda _g, _o, fld, _c, **_kw: ref_calls.append(fld) or None):
             self.assertIsNone(_read_notification_queue_text(fake_g, {}, 'middleNotification', None, q_ref=None))
             self.assertEqual(_read_objectives_panel(fake_g, {}, None, nps_ref=None), ())
             self.assertEqual(ref_calls, [])
 
     def test_h20_ship_computer_overlay_only_does_not_poison_info_or_all_cache(self) -> None:
-        from native.scaleform.hud.ship_computer import read_ship_computer_hud
+        from native.hubs.scaleform.hud.ship_computer import read_ship_computer_hud
 
         mem = _SchedulerHudMemory(app_cls='HeadlockedTextApp', count=2)
         sess = mem.make_session(supports_read_batch=True)
@@ -963,14 +963,14 @@ class ScaleformRootHudPerfTests(unittest.TestCase):
                 return 'HOLD TO LAUNCH'
             return None
 
-        with patch('native.scaleform.hud.ship_computer.read_ui_scheduler_components',
+        with patch('native.hubs.scaleform.hud.ship_computer.read_ui_scheduler_components',
                    side_effect=lambda *_a, **_k: mem.registry_dict()), \
-             patch('native.scaleform.hud.ship_computer._read_resource_chain_fast', side_effect=_sc_chain), \
-             patch('native.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
-             patch('native.scaleform.hud.ship_computer._cached_class_name', side_effect=_sc_cls), \
-             patch('native.scaleform.hud.ship_computer._read_field_fast', return_value=False), \
-             patch('native.scaleform.hud.ship_computer._read_reference_fast', side_effect=_sc_ref), \
-             patch('native.scaleform.hud.ship_computer._read_text_ref', side_effect=_sc_text):
+             patch('native.hubs.scaleform.hud.ship_computer._read_resource_chain_fast', side_effect=_sc_chain), \
+             patch('native.hubs.scaleform.discovery_packet.DiscoveryPacket.from_display', _from_disp), \
+             patch('native.hubs.scaleform.hud.ship_computer._cached_class_name', side_effect=_sc_cls), \
+             patch('native.hubs.scaleform.hud.ship_computer._read_field_fast', return_value=False), \
+             patch('native.hubs.scaleform.hud.ship_computer._read_reference_fast', side_effect=_sc_ref), \
+             patch('native.hubs.scaleform.hud.ship_computer._read_text_ref', side_effect=_sc_text):
             # 1. skip_overlay_scan=True with CockpitInfoPanelApp absent must NOT cache ship_computer_info.
             cache_info = UISessionCache(mem.module_base)
             snap_info = read_ship_computer_hud(sess, game=mem.game, cache=cache_info, skip_overlay_scan=True)

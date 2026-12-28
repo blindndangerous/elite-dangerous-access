@@ -5,8 +5,8 @@ import math
 from types import SimpleNamespace
 import unittest
 
-from native.radar_bridge import RadarBlip, RadarSnapshot
-from native.data_flow.models import (
+from native.hubs.ship_state.bridges.radar import RadarBlip, RadarSnapshot
+from native.hubs.data_flow.models import (
     CargoItemView,
     DataFlowSnapshot,
     InventoryModulesView,
@@ -14,7 +14,7 @@ from native.data_flow.models import (
     RefineryView,
     ResourceIgnoreListView,
 )
-from native.ship_state.views import (
+from native.hubs.ship_state.views import (
     LimpetControllerView,
     ShipAssistView,
     ShipCargoView,
@@ -22,7 +22,7 @@ from native.ship_state.views import (
     ShipMiningView,
     ShipStateSnapshot,
 )
-from native.universe.models import (
+from native.hubs.universe.models import (
     AsteroidMaterialView,
     LocalEnvironmentView,
     MacroSystemView,

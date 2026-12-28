@@ -21,8 +21,8 @@ from elite_access.i18n import use_language
 from elite_access.runtime import ProductWorker
 from elite_access.spatial_beacon import SOLID_MAX_GAIN
 from elite_access.star_avoidance import StarAvoidanceAdvisor
-from native.radar_bridge import RadarSnapshot, RadarSphere, compute_star_escape_vector
-from native.scaleform.models import CompassSnapshot
+from native.hubs.ship_state.bridges.radar import RadarSnapshot, RadarSphere, compute_star_escape_vector
+from native.hubs.scaleform.models import CompassSnapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
