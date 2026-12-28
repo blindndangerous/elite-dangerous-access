@@ -280,27 +280,34 @@ def run_packet_tests(collector, digest):
         passed("packet_partial_object_field_failure_is_terminal_not_accepted_snapshot")
 
     with packet_fixture(collector, digest) as (fixture, ready, _, server):
-        server.send("begin 50 10000")
         fixture.send("churn")
-        for _ in range(50):
-            response = server.send(object_command(ready))
-            if response["kind"] == "native_error":
-                invalid(server, response, "unstable_double_read")
-                diagnostic = response["payload"]["diagnostic"]
-                assert diagnostic["stage"] == "double_read" and diagnostic["target"] == "object_field"
-                assert int(diagnostic["address"], 16) == int(ready["address"], 16) + 264
-                assert diagnostic["size"] == 16 and 0 <= diagnostic["first_difference_offset"] < 8
-                assert {"first_hex", "second_hex", "excerpt_offset"}.isdisjoint(diagnostic)
+        saw_unstable = False
+        for _attempt in range(5):
+            started = server.send("begin 50 10000")
+            assert started["kind"] == "native_packet_started", started
+            packet_id = started["payload"]["packet_id"]
+            for _ in range(50):
+                response = server.send(object_command(ready))
+                if response["kind"] == "native_error":
+                    invalid(server, response, "unstable_double_read", packet_id=packet_id)
+                    diagnostic = response["payload"]["diagnostic"]
+                    assert diagnostic["stage"] == "double_read" and diagnostic["target"] == "object_field"
+                    assert int(diagnostic["address"], 16) == int(ready["address"], 16) + 264
+                    assert diagnostic["size"] == 16 and 0 <= diagnostic["first_difference_offset"] < 8
+                    assert {"first_hex", "second_hex", "excerpt_offset"}.isdisjoint(diagnostic)
+                    saw_unstable = True
+                    break
+                pending(response, "native_pending_object_snapshot", packet_id=packet_id)
+            if saw_unstable:
                 break
-            pending(response, "native_pending_object_snapshot")
-        else:
-            raise AssertionError("fixture did not expose a changing field in 50 attempts")
+            finished = server.send(f"end {packet_id}")
+            assert finished["kind"] == "native_packet_finished", finished
+        assert saw_unstable, "fixture did not expose a changing field in 250 attempts"
         fixture.send("stop-churn")
         passed("packet_changing_bytes_invalidate_entire_scope")
 
     for target in ("data", "module"):
         with packet_fixture(collector, digest) as (fixture, ready, _, server):
-            server.send("begin 50 10000")
             rva = int(fixture.send("churn")["payload"]["module_counter_rva"], 16)
             if target == "data":
                 owner = int(ready["address"], 16)
@@ -313,24 +320,33 @@ def run_packet_tests(collector, digest):
                 request = f"module {rva} {size}"
                 kind = "native_pending_module_sample"
                 address = int(server.identity["payload"]["module_base"], 16) + rva
-            for _ in range(50):
-                response = server.send(request)
-                if response["kind"] == "native_error":
-                    invalid(server, response, "unstable_double_read")
-                    diagnostic = response["payload"]["diagnostic"]
-                    assert diagnostic["stage"] == "double_read" and diagnostic["target"] == target
-                    assert int(diagnostic["address"], 16) == address and diagnostic["size"] == size
-                    offset, difference = diagnostic["excerpt_offset"], diagnostic["first_difference_offset"]
-                    first, second = map(bytes.fromhex, (diagnostic["first_hex"], diagnostic["second_hex"]))
-                    assert counter_offset <= difference < counter_offset + 8
-                    assert offset == max(0, difference - 8)
-                    assert len(first) == len(second) == min(16, size - offset)
-                    assert first[:difference - offset] == second[:difference - offset]
-                    assert first[difference - offset] != second[difference - offset]
+            saw_unstable = False
+            for _attempt in range(5):
+                started = server.send("begin 50 10000")
+                assert started["kind"] == "native_packet_started", started
+                packet_id = started["payload"]["packet_id"]
+                for _ in range(50):
+                    response = server.send(request)
+                    if response["kind"] == "native_error":
+                        invalid(server, response, "unstable_double_read", packet_id=packet_id)
+                        diagnostic = response["payload"]["diagnostic"]
+                        assert diagnostic["stage"] == "double_read" and diagnostic["target"] == target
+                        assert int(diagnostic["address"], 16) == address and diagnostic["size"] == size
+                        offset, difference = diagnostic["excerpt_offset"], diagnostic["first_difference_offset"]
+                        first, second = map(bytes.fromhex, (diagnostic["first_hex"], diagnostic["second_hex"]))
+                        assert counter_offset <= difference < counter_offset + 8
+                        assert offset == max(0, difference - 8)
+                        assert len(first) == len(second) == min(16, size - offset)
+                        assert first[:difference - offset] == second[:difference - offset]
+                        assert first[difference - offset] != second[difference - offset]
+                        saw_unstable = True
+                        break
+                    pending(response, kind, packet_id=packet_id)
+                if saw_unstable:
                     break
-                pending(response, kind)
-            else:
-                raise AssertionError(f"fixture did not expose changing {target} bytes in 50 attempts")
+                finished = server.send(f"end {packet_id}")
+                assert finished["kind"] == "native_packet_finished", finished
+            assert saw_unstable, f"fixture did not expose changing {target} bytes in 250 attempts"
             fixture.send("stop-churn")
             passed(f"packet_changing_{target}_retains_only_bounded_difference_excerpt")
 
