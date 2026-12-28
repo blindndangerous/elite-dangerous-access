@@ -7,7 +7,7 @@ import time
 
 from ..accessibility import AccessibilityEngine
 from ..combat_arbiter import detect_defense_modules, evaluate_combat_range, resolve_firing_cone_deg
-from ..combat_tactical_monitor import _parse_pct
+from ..combat_tactical_monitor import _parse_pct, resolve_target_subsystem_state
 from ..proximity_beacon import ProximityAudioBeacon
 from ..scoop_target_filter import (
     COLLECTED_GRACE_S,
@@ -625,16 +625,9 @@ class TacticalMonitorsMixin:
             if not isinstance(td_m, bool) and isinstance(td_m, (int, float)) and math.isfinite(td_m) and td_m >= 0.0:
                 from ..star_avoidance import format_radar_distance
                 t_dist_txt = format_radar_distance(float(td_m)) or None
-        in_range, _rng_reason, _dist_m = evaluate_combat_range(
-            combat_snap,
-            target_distance_text=t_dist_txt,
-            was_in_range=was_in_range,
-        )
+        in_range, _rng_reason, _dist_m = evaluate_combat_range(combat_snap, target_distance_text=t_dist_txt, was_in_range=was_in_range)
 
-        cone, has_scb, has_heatsink = self._resolve_tactical_loadout_and_cone(
-            combat_snap,
-            now_m=now_m,
-        )
+        cone, has_scb, has_heatsink = self._resolve_tactical_loadout_and_cone(combat_snap, now_m=now_m)
 
         flags['combat_in_range'] = in_range
         flags['firing_cone_enter_deg'] = cone.enter_deg
@@ -688,6 +681,9 @@ class TacticalMonitorsMixin:
             getattr(hud_snap, 'target_hull_text', None)
             if (hud_snap is not None and getattr(hud_snap, 'target_hull_text', None) is not None)
             else _val('target.hull_percent')
+        )
+        sub_box_vis, t_sub_name, t_sub_health = resolve_target_subsystem_state(
+            combat_snap, hud_snap, _val('target.subsystem'), _val('target.subsystem_health'),
         )
         ship_snap_fn = getattr(self, '_latest_ship_state_snapshot', None)
         ship_snap = ship_snap_fn() if callable(ship_snap_fn) else None
@@ -760,6 +756,7 @@ class TacticalMonitorsMixin:
             target_distance_text=t_dist_txt,
             target_shield_pct=t_shield,
             target_hull_pct=t_hull,
+            subtarget_box_visible=sub_box_vis, target_subsystem_name=t_sub_name, target_subsystem_health=t_sub_health,
             own_shields_up=own_shields_up,
             own_shield_pct=own_shield_pct,
             own_hull_pct=own_hull_pct,
