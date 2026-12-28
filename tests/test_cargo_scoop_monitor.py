@@ -105,6 +105,37 @@ class CargoScoopMonitorTests(unittest.TestCase):
             k100 = mon.update(_snap(), _compass(target_distance='99m'), 11.0)
             self.assertEqual(k100, [('100미터', 50, 'flight:scoop_dist_100')])
 
+    def test_flight_state_monitor_drives_cargo_scoop_in_srv_normal_space_ko_en(self) -> None:
+        from elite_access.flight_monitor import FlightStateMonitor
+
+        for lang, dist_text in (('ko', '50미터'), ('en', '50 meters')):
+            with self.subTest(lang=lang), use_language(lang):
+                fm = FlightStateMonitor()
+                c1 = SimpleNamespace(
+                    active=True, source='cargo_scoop', scoop_warning='',
+                    scoop_out_of_cone=False, target_name='Iron', target_distance='80m',
+                    azimuth_deg=0.0, elevation_deg=0.0,
+                )
+                self.assertEqual(
+                    fm.update(
+                        _snap(speed_text='12'),
+                        supercruise=False, docked=False, cargo_scoop=True,
+                        compass_snap=c1, now_mono=1.0,
+                    ),
+                    [],
+                )
+                c2 = SimpleNamespace(
+                    active=True, source='cargo_scoop', scoop_warning='',
+                    scoop_out_of_cone=False, target_name='Iron', target_distance='48m',
+                    azimuth_deg=0.0, elevation_deg=0.0,
+                )
+                alerts = fm.update(
+                    _snap(speed_text='12'),
+                    supercruise=False, docked=False, cargo_scoop=True,
+                    compass_snap=c2, now_mono=2.0,
+                )
+                self.assertEqual(alerts, [(dist_text, 50, 'flight:scoop_dist_50')])
+
 
 if __name__ == '__main__':
     unittest.main()

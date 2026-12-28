@@ -481,6 +481,11 @@ KEYBOARD_PRESET_SPECS: tuple[PresetBindingSpec, ...] = (
         label_en='SRV Toggle Drive Assist',
     ),
     PresetBindingSpec(
+        'AutoBreakBuggyButton', 'Key_X', 'SRV 수동 브레이크', 'X',
+        context='srv',
+        label_en='SRV Handbrake',
+    ),
+    PresetBindingSpec(
         'ToggleBuggyTurretButton', 'Key_U', 'SRV 포탑 모드 전환', 'Ctrl+U',
         context='srv',
         modifiers=('Key_LeftControl',),

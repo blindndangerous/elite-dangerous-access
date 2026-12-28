@@ -330,6 +330,8 @@ class KeyboardPresetTests(unittest.TestCase):
         self.assertEqual(srv['BuggyTurretYawRightButton'][0]['key'], 'Key_L')
         self.assertEqual(srv['ToggleBuggyTurretButton'][0]['modifiers'], ['Key_LeftControl'])
         self.assertEqual(srv['RecallDismissShip'][0]['modifiers'], ['Key_LeftControl'])
+        self.assertEqual(srv['AutoBreakBuggyButton'][0]['key'], 'Key_X')
+        self.assertEqual(srv['AutoBreakBuggyButton'][0]['modifiers'], [])
         self.assertEqual(srv['BuggyPrimaryFireButton'][0]['key'], 'Key_Space')
         self.assertEqual(srv['VerticalThrustersButton'][0]['key'], 'Key_F')
         self.assertNotIn('PhotoCameraToggle_Buggy', srv)

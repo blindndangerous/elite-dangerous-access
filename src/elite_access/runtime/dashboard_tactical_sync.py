@@ -390,12 +390,12 @@ class DashboardTacticalSyncMixin:
         want_cs_monitor = (
             in_game_now
             and isinstance(self.provider, UIProvider)
-            and vehicle_ctx == 'ship'
+            and vehicle_ctx in ('ship', 'srv')
             and not docked_now
             and gui_focus in (None, 0)
             and not dash_open
         )
-        desired_cs_read_combat = not supercruise_now
+        desired_cs_read_combat = (vehicle_ctx == 'ship' and not supercruise_now)
         desired_cs_interval = (
             0.45
             if (interdicted_now or scooping_now or fsd_charging_now or (hardpoints_now and not mining_sonar_fast_pose))
@@ -548,7 +548,7 @@ class DashboardTacticalSyncMixin:
         if prox_beacon is not None:
             hard_suppressed = bool(
                 (not in_game_now)
-                or vehicle_ctx == 'on_foot'
+                or vehicle_ctx != 'ship'
                 or docked_now
                 or gui_focus not in (None, 0)
                 or dash_open

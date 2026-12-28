@@ -10,6 +10,7 @@ from ..ui import UIProvider
 from ..ui.fss_polling import FSS_GUI_FOCUS
 from ..windows import foreground_pid
 from .native_data_readers import is_transient_zero_status_dict
+from .srv_guard_helpers import teardown_stream_ended_assists
 
 
 class DashboardSyncMixin:
@@ -119,6 +120,9 @@ class DashboardSyncMixin:
         hud_topic_upgrade_needed = bool(
             in_game_key and (pre_rad_h or pre_rad_tgt_ship) and getattr(self, '_hud_monitor_topic', None) != 'all'
         )
+        align_vehicle_blocked = bool(
+            align_enabled and self._read_valid_state('context.vehicle') in ('srv', 'on_foot')
+        )
         if (rev is not None and not fsd_charging_active
                 and not post_jump_active and not self._prev_fsd_jump_flag
                 and not getattr(self, '_hyperspace_jump_in_progress', False)
@@ -127,6 +131,7 @@ class DashboardSyncMixin:
                 and not docking_err_pending and not proximity_err_pending
                 and not combat_audio_err_pending and not mining_err_pending
                 and not hud_topic_upgrade_needed
+                and not align_vehicle_blocked
                 and not shutdown_teardown_pending
                 and sync_key == self._last_dashboard_sync_key):
             sync_mfg = getattr(self, '_sync_map_focus_guard_fast', None)
@@ -251,73 +256,20 @@ class DashboardSyncMixin:
                 self._drain_in_game_sample_queues()
         self._was_in_game_cockpit = in_game
         if stream_ended and not getattr(self, '_shutdown_teardown_done', False):
-            self._manual_beacon_enabled = False
-            self._horizon_beacon_enabled = False
-            self._seamless_beacon_auto_active = False
-            self._scoop_auto_beacon_active = False
-            self._interdiction_auto_beacon_active = False
-            self._escape_align_active = False
-            self._escape_align_is_jump = False
-            self._escape_probe_active = False
-            self._pending_fsd_jump_arrival = None
-            self._last_beacon_mode_decision = None
-            self._last_crosshair_locked = False
-            if callable(getattr(self, '_reset_turn_countdown', None)):
-                self._reset_turn_countdown(drain_speech=True)
-            if self.spatial_beacon is not None:
-                if hasattr(self.spatial_beacon, 'set_combat_state'):
-                    self.spatial_beacon.set_combat_state(pursuit=False, yield_to_crosshair=False)
-                if getattr(self.spatial_beacon, 'enabled', False):
-                    self.spatial_beacon.set_enabled(False)
-            if self.horizon_beacon is not None:
-                if hasattr(self.horizon_beacon, 'update_orbital'):
-                    self.horizon_beacon.update_orbital(None)
-                if getattr(self.horizon_beacon, 'enabled', False):
-                    self.horizon_beacon.set_enabled(False)
-            if combat_audio_chk is not None:
-                if getattr(combat_audio_chk, 'enabled', False):
-                    combat_audio_chk.set_enabled(False)
-                combat_audio_chk.update_crosshair(None)
-                combat_audio_chk.update_hostiles(())
-            if dock_beacon_chk is not None:
-                if hasattr(dock_beacon_chk, 'update_pad'):
-                    dock_beacon_chk.update_pad(None)
-                if getattr(dock_beacon_chk, 'enabled', False):
-                    dock_beacon_chk.set_enabled(False)
-            if prox_beacon_chk is not None:
-                if hasattr(prox_beacon_chk, 'update_proximity'):
-                    prox_beacon_chk.update_proximity(0, impact=False, suppressed=True)
-                if getattr(prox_beacon_chk, 'enabled', False):
-                    prox_beacon_chk.set_enabled(False)
-            collider_snd_chk = getattr(self, 'collider_soundscape', None)
-            if collider_snd_chk is not None:
-                if hasattr(collider_snd_chk, 'update_colliders'):
-                    collider_snd_chk.update_colliders(())
-                if getattr(collider_snd_chk, 'enabled', False):
-                    collider_snd_chk.set_enabled(False)
-            if self.compass_align is not None:
-                if hasattr(self.compass_align, 'set_escape_vector_mode'):
-                    self.compass_align.set_escape_vector_mode(False)
-                if self.compass_align.status().get('enabled'):
-                    self.compass_align.set_enabled(False)
-            if self.post_jump_avoidance is not None and callable(getattr(self.post_jump_avoidance, 'reset', None)):
-                self.post_jump_avoidance.reset()
-            if isinstance(self.provider, UIProvider) and getattr(self.provider, '_compass_streaming', False):
-                self.provider.set_compass_streaming(False, callback=None)
-            td_gal = getattr(self, '_teardown_galaxy_map_state', None)
-            if callable(td_gal):
-                td_gal(close_snap=False)
-            reset_ms = getattr(self, '_reset_mining_sonar_state', None)
-            if callable(reset_ms):
-                reset_ms(disable=True)
-            self._shutdown_teardown_done = True
+            teardown_stream_ended_assists(
+                self,
+                combat_audio_chk=combat_audio_chk,
+                dock_beacon_chk=dock_beacon_chk,
+                prox_beacon_chk=prox_beacon_chk,
+            )
         if isinstance(self.provider, UIProvider):
             self.provider.set_gui_focus(gui_focus, paused_for_dashboard=dash_open)
+        self._cached_vehicle_ctx = effective_vehicle
         docked_now = self._read_valid_state('vehicle.docked') is True
         want_hud_monitor = (
             in_game
             and isinstance(self.provider, UIProvider)
-            and effective_vehicle == 'ship'
+            and effective_vehicle in ('ship', 'srv')
             and not docked_now
             and gui_focus in (None, 0)
             and not dash_open
@@ -605,7 +557,7 @@ class DashboardSyncMixin:
         want_scoop_assist = (
             in_game
             and isinstance(self.provider, UIProvider)
-            and effective_vehicle == 'ship'
+            and effective_vehicle in ('ship', 'srv')
             and not docked_now
             and not supercruise_now
             and cargo_scoop_now
@@ -621,7 +573,8 @@ class DashboardSyncMixin:
         scoop_hud_active = bool(cargo_scoop_now and not supercruise_now and not docked_now)
         sc_mon = getattr(self, 'ship_computer_monitor', None)
         prox_hud_active = bool(
-            not supercruise_now
+            effective_vehicle == 'ship'
+            and not supercruise_now
             and not docked_now
             and sc_mon is not None
             and (sc_mon.proximity_active() or sc_mon.recent_impact())
@@ -745,7 +698,7 @@ class DashboardSyncMixin:
                 self._ensure_beacon_and_align()
                 if self.spatial_beacon is not None and not self.spatial_beacon.enabled:
                     self.spatial_beacon.set_enabled(True)
-                if self.compass_align is not None:
+                if self.compass_align is not None and effective_vehicle in ('ship', 'fighter'):
                     self.compass_align.set_enabled(True)
                 self.provider.set_compass_streaming(True, callback=self._on_compass_sample)
             self.record('system', 'cargo_scoop_assist', {'active': True})
@@ -766,6 +719,8 @@ class DashboardSyncMixin:
                     self.provider.set_compass_streaming(False, callback=None)
                     self._latest_raw_compass_snap, self._latest_raw_compass_snap_mono = None, 0.0
             self.record('system', 'cargo_scoop_assist', {'active': False})
+        if effective_vehicle in ('srv', 'on_foot') and self.compass_align is not None and self.compass_align.status().get('enabled'):
+            self.compass_align.set_enabled(False)
 
 
         self._sync_dashboard_assists_and_monitors(

@@ -33,6 +33,7 @@ _MODULE_SKIP_SLOT_PREFIXES = (
 )
 _PANEL_FOCUS_ACTIONS = frozenset({
     'FocusLeftPanel', 'FocusRightPanel', 'FocusCommsPanel', 'FocusRadarPanel',
+    'FocusLeftPanel_Buggy', 'FocusRightPanel_Buggy', 'FocusCommsPanel_Buggy', 'FocusRadarPanel_Buggy',
 })
 _HUD_FORMATTERS: tuple[Any, Any] | None = None
 
@@ -242,6 +243,30 @@ _CONTROLLABLE_SPECS: tuple[
     ('ctrl.panel_right', '우측 내부 패널 열기', 'Open right internal panel', 'navigation.gui_focus', 'FocusRightPanel', None),
     ('ctrl.panel_comms', '통신 패널 열기', 'Open comms panel', 'navigation.gui_focus', 'FocusCommsPanel', None),
     ('ctrl.panel_role', '역할 패널 열기', 'Open role panel', 'navigation.gui_focus', 'FocusRadarPanel', None),
+)
+
+_SRV_CONTROLLABLE_SPECS: tuple[
+    tuple[str, str, str, str | None, str, tuple[tuple[str, str], tuple[str, str]] | None],
+    ...,
+] = (
+    ('ctrl.srv_handbrake', 'SRV 수동 브레이크', 'SRV handbrake', 'controls.srv_handbrake', 'AutoBreakBuggyButton', (('켜짐', '꺼짐'), ('on', 'off'))),
+    ('ctrl.srv_drive_assist', 'SRV 주행 보조', 'SRV drive assist', 'controls.srv_drive_assist', 'ToggleDriveAssist', (('켜짐', '꺼짐'), ('on', 'off'))),
+    ('ctrl.srv_cargo_scoop', '화물 스쿠프', 'Cargo scoop', 'controls.cargo_scoop', 'ToggleCargoScoop_Buggy', (('전개', '수납'), ('deployed', 'retracted'))),
+    ('ctrl.srv_turret', 'SRV 포탑 모드', 'SRV turret mode', 'controls.srv_turret', 'ToggleBuggyTurretButton', (('켜짐', '꺼짐'), ('on', 'off'))),
+    ('ctrl.srv_headlights', 'SRV 상향등', 'SRV high beam', 'controls.srv_high_beam', 'HeadlightsBuggyButton', (('켜짐', '꺼짐'), ('on', 'off'))),
+    ('ctrl.srv_recall_ship', '함선 호출 / 귀환', 'Recall / dismiss ship', None, 'RecallDismissShip', None),
+    ('ctrl.srv_hud_mode', 'HUD 모드', 'HUD mode', 'controls.hud_analysis_mode', 'PlayerHUDModeToggle_Buggy', (('분석 모드', '전투 모드'), ('Analysis mode', 'Combat mode'))),
+    ('ctrl.night_vision', '야간 투시', 'Night vision', 'controls.night_vision', 'NightVisionToggle', (('켜짐', '꺼짐'), ('on', 'off'))),
+    ('ctrl.srv_fire_group', '사격 그룹 전환', 'Cycle fire group', 'controls.fire_group', 'BuggyCycleFireGroupNext', None),
+    ('ctrl.srv_pips_sys', '전력 배분: 시스템 증가', 'Power distribution: increase Systems', 'controls.pips', 'IncreaseSystemsPower_Buggy', None),
+    ('ctrl.srv_pips_eng', '전력 배분: 엔진 증가', 'Power distribution: increase Engines', 'controls.pips', 'IncreaseEnginesPower_Buggy', None),
+    ('ctrl.srv_pips_wep', '전력 배분: 무기 증가', 'Power distribution: increase Weapons', 'controls.pips', 'IncreaseWeaponsPower_Buggy', None),
+    ('ctrl.srv_pips_reset', '전력 배분: 균형 초기화', 'Power distribution: reset balanced', 'controls.pips', 'ResetPowerDistribution_Buggy', None),
+    ('ctrl.srv_target_ahead', '전방 표적 선택', 'Select target ahead', 'target.ship', 'SelectTarget_Buggy', None),
+    ('ctrl.srv_panel_left', '좌측 외부 패널 열기', 'Open left external panel', 'navigation.gui_focus', 'FocusLeftPanel_Buggy', None),
+    ('ctrl.srv_panel_right', '우측 내부 패널 열기', 'Open right internal panel', 'navigation.gui_focus', 'FocusRightPanel_Buggy', None),
+    ('ctrl.srv_panel_comms', '통신 패널 열기', 'Open comms panel', 'navigation.gui_focus', 'FocusCommsPanel_Buggy', None),
+    ('ctrl.srv_panel_role', '역할 패널 열기', 'Open role panel', 'navigation.gui_focus', 'FocusRadarPanel_Buggy', None),
 )
 
 QUICK_KEY_MAP = {
@@ -978,9 +1003,12 @@ class ShipDashboard:
         if cat_id == 'controls':
             items = []
             ko_mode = is_korean()
+            vehicle_val = state_entry_value(by_id.get('context.vehicle'))
+            active_ctx = 'srv' if vehicle_val == 'srv' else 'ship'
+            specs = _SRV_CONTROLLABLE_SPECS if active_ctx == 'srv' else _CONTROLLABLE_SPECS
             ship_state = self._ship_state_snapshot()
             ship_assist = getattr(ship_state, 'assist', None) if ship_state is not None else None
-            for item_id, label_ko, label_en, state_key, action_name, bool_pairs in _CONTROLLABLE_SPECS:
+            for item_id, label_ko, label_en, state_key, action_name, bool_pairs in specs:
                 label = label_ko if ko_mode else label_en
                 bool_labels = (bool_pairs[0] if ko_mode else bool_pairs[1]) if bool_pairs is not None else None
                 if (
@@ -996,7 +1024,9 @@ class ShipDashboard:
                         if state_key
                         else pick('실행 명령', 'Command')
                     )
-                binding = self._lookup_binding(action_name, 'ship')
+                if item_id == 'ctrl.srv_turret' and self._entry_flag_true(by_id.get('controls.srv_turret_retracted')):
+                    state_val = f"{state_val}, {pick('포탑 수납됨', 'turret retracted')}"
+                binding = self._lookup_binding(action_name, active_ctx)
                 if binding is not None:
                     formatted_key = format_binding_entry(binding)
                     if binding.get('key') == 'Key_Insert' and not binding.get('modifiers'):
@@ -1014,7 +1044,7 @@ class ShipDashboard:
                     )
                 items.append(DashboardItem(
                     item_id, label, f'{state_val}, {key_hint}',
-                    action_name=action_name, action_context='ship',
+                    action_name=action_name, action_context=active_ctx,
                 ))
                 if (item_id == 'ctrl.stop_speed'
                         and callable(self._post_jump_avoidance_getter)

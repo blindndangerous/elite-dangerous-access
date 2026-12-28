@@ -3470,6 +3470,361 @@ class ProductWorkerTests(unittest.TestCase):
         self.assertTrue(self.worker.state.get('recovery_exhausted'))
         self.assertEqual(self.worker.state.get('recovery_attempts'), self.worker.RECOVERY_PENDING_MAX_ATTEMPTS)
 
+    def test_srv_activity_scoped_runtime_guards_ko_en(self):
+        from types import SimpleNamespace
+        from elite_access.accessibility import AccessibilityEngine
+        from elite_access.ui import UIProvider
+        from native.hubs.scaleform.models import (
+            CompassSnapshot, HudTelemetrySnapshot, ShipComputerSnapshot, SurvivalHudSnapshot,
+        )
+
+        class _SrvStubProvider(UIProvider):
+            def __init__(self):
+                self._compass_streaming = False
+                self.hud_calls = []
+                self.sc_calls = []
+                self.orbital_calls = []
+                self.docking_calls = []
+                self.cs_calls = []
+                self.collision_calls = []
+                self.radar_calls = []
+                self.compass_calls = []
+                self._compass = None
+
+            def in_text_input(self):
+                return False
+
+            def set_gui_focus(self, *a, **kw):
+                pass
+
+            def set_compass_streaming(self, enabled, *, callback=None):
+                self._compass_streaming = bool(enabled)
+                self.compass_calls.append(bool(enabled))
+
+            def set_hud_monitoring(self, enabled, *, callback=None, interval_s=1.25, topic='distance'):
+                self.hud_calls.append((bool(enabled), topic, interval_s))
+
+            def set_ship_computer_monitoring(self, enabled, *, callback=None, interval_s=1.0):
+                self.sc_calls.append((bool(enabled), interval_s))
+
+            def set_orbital_monitoring(self, enabled, *, callback=None, interval_s=0.14):
+                self.orbital_calls.append(bool(enabled))
+
+            def set_docking_monitoring(self, enabled, *, callback=None, interval_s=0.35):
+                self.docking_calls.append(bool(enabled))
+
+            def set_combat_survival_monitoring(self, enabled, *, callback=None, interval_s=1.1, read_combat=True):
+                self.cs_calls.append((bool(enabled), bool(read_combat)))
+
+            def set_collision_monitoring(self, enabled, *, callback=None, interval_s=0.28):
+                self.collision_calls.append(bool(enabled))
+
+            def set_radar_monitoring(self, enabled, *, callback=None, interval_s=0.35):
+                self.radar_calls.append(bool(enabled))
+
+            def latest_compass_snapshot(self, *, max_age_s=1.5):
+                return self._compass
+
+            def latest_hud_snapshot(self, *, topic='all', max_age_s=2.5):
+                return None
+
+            def latest_radar_snapshot(self, *, max_age_s=2.5):
+                return None
+
+            def latest_ship_state_snapshot(self, *, max_age_s=6.0):
+                return None
+
+            def latest_universe_snapshot(self, *, max_age_s=6.0):
+                return None
+
+            def latest_data_flow_snapshot(self, *, max_age_s=6.0):
+                return None
+
+            def stop(self):
+                return ProviderStopProof(no_attach_verified=True, recovery_required=False, detail='stub')
+
+        for lang, dist_text in (('ko', '50미터'), ('en', '50 meters')):
+            with self.subTest(lang=lang), use_language(lang):
+                self.assertTrue(self.worker.start_cycle())
+                orig_provider = self.worker.provider
+                try:
+                    now = datetime(2026, 12, 18, 8, 0, 0, tzinfo=timezone.utc)
+                    real_engine = AccessibilityEngine(
+                        expected_build_id=self.worker.install['build_id'],
+                        expected_session_id=self.config['session_id'],
+                        now=lambda: now,
+                    )
+                    # Start in ship with compass_align enabled, then switch to SRV with CargoScoop deployed.
+                    real_engine.consume(Observation(
+                        self.worker.install['build_id'], self.config['session_id'], 1, now.isoformat(),
+                        'status', 'Status', {
+                            'event': 'Status', 'timestamp': now.isoformat(),
+                            'Flags': (1 << 24) | (1 << 9), 'Flags2': 0, 'GuiFocus': 0,
+                        },
+                    ))
+                    self.worker.engine = real_engine
+                    self.worker.controller = AssistiveController(real_engine, mode='product')
+                    self.worker.dashboard = ShipDashboard(real_engine)
+                    stub_provider = _SrvStubProvider()
+                    self.worker.provider = stub_provider
+                    self.worker._last_dashboard_sync_key = None
+                    self.worker._awaiting_cockpit_location = False
+                    self.worker._proximity_audio_enabled = False
+                    self.worker.spatial_beacon = Mock(enabled=False, status=Mock(return_value={}))
+                    self.worker.compass_align = Mock(status=Mock(return_value={'enabled': True}))
+                    speech = self.attach_mock_speech()
+
+                    now = now + timedelta(seconds=1)
+                    real_engine.consume(Observation(
+                        self.worker.install['build_id'], self.config['session_id'], 2, now.isoformat(),
+                        'status', 'Status', {
+                            'event': 'Status', 'timestamp': now.isoformat(),
+                            'Flags': (1 << 26) | (1 << 9), 'Flags2': 0, 'GuiFocus': 0,
+                        },
+                    ))
+                    self.worker._last_dashboard_sync_key = None
+                    with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=self.identity['pid']):
+                        self.worker._sync_dashboard_context()
+
+                    self.assertTrue(self.worker._hud_monitor_active)
+                    self.assertTrue(self.worker._scoop_auto_beacon_active)
+                    self.assertTrue(stub_provider.compass_calls[-1])
+                    self.assertFalse(self.worker._sc_monitor_active)
+                    self.assertFalse(self.worker._orbital_monitor_active)
+                    self.assertFalse(self.worker._docking_monitor_active)
+                    self.assertFalse(self.worker._collision_monitor_active)
+                    self.assertFalse(self.worker._radar_monitor_active)
+                    self.assertFalse(self.worker._escape_align_active)
+                    self.assertFalse(self.worker._escape_probe_active)
+                    self.assertFalse(self.worker._interdiction_auto_beacon_active)
+                    # NotificationsApp monitor stays active in SRV with read_combat=False.
+                    self.assertTrue(self.worker._cs_monitor_active)
+                    self.assertEqual(stub_provider.cs_calls[-1], (True, False))
+                    # Ship CompassAlignAssist must be disabled in SRV.
+                    self.worker.compass_align.set_enabled.assert_called_with(False)
+
+                    # Ship-computer GPWS/impact alarms are suppressed when vehicle_now == 'srv'.
+                    speech.enqueue.reset_mock()
+                    self.worker._ship_computer_samples.put(ShipComputerSnapshot(
+                        log_last_index=0, alarm_text='IMPACT', danger_visible=True,
+                        proximity_alarm_state=2, validated=True,
+                    ))
+                    with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=self.identity['pid']):
+                        self.worker._poll_ship_computer_monitor()
+                    spoken_sc = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
+                    self.assertEqual(spoken_sc, [])
+
+                    # CargoScoopMonitor remains active in SRV while ship maneuver coaching is suppressed.
+                    speech.enqueue.reset_mock()
+                    stub_provider._compass = CompassSnapshot(
+                        active=True, source='cargo_scoop', target_name='Nickel',
+                        target_distance='80m', in_front=True, azimuth_deg=0.0, elevation_deg=0.0,
+                        off_axis_deg=0.0, validated=True,
+                    )
+                    self.worker._flight_hud_samples.put(HudTelemetrySnapshot(
+                        speed_text='12', throttle_desired=0.95, validated=True,
+                    ))
+                    self.worker._poll_flight_monitor()
+                    stub_provider._compass = CompassSnapshot(
+                        active=True, source='cargo_scoop', target_name='Nickel',
+                        target_distance='48m', in_front=True, azimuth_deg=0.0, elevation_deg=0.0,
+                        off_axis_deg=0.0, validated=True,
+                    )
+                    self.worker._flight_hud_samples.put(HudTelemetrySnapshot(
+                        speed_text='12', throttle_desired=0.95, validated=True,
+                    ))
+                    self.worker._poll_flight_monitor()
+                    spoken_scoop = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
+                    self.assertEqual(spoken_scoop, [dist_text])
+
+                    # NotificationsApp toasts continue speaking in SRV.
+                    speech.enqueue.reset_mock()
+                    self.worker._combat_survival_samples.put((
+                        None,
+                        SurvivalHudSnapshot(
+                            notifications=(SimpleNamespace(
+                                label='CARGO ACQUIRED', description='Nickel', active=True, important=False,
+                            ),),
+                            validated=True,
+                        ),
+                    ))
+                    self.worker._poll_combat_survival_monitor()
+                    spoken_toast = [m.text for call in speech.enqueue.call_args_list for m in call.args[0]]
+                    self.assertTrue(any('CARGO ACQUIRED' in txt for txt in spoken_toast), spoken_toast)
+                finally:
+                    self.worker.provider = orig_provider
+                    self.assertTrue(self.worker.pause())
+
+    def test_srv_suppresses_compass_align_stale_flight_alerts_and_proximity_beacon(self):
+        from elite_access.accessibility import AccessibilityEngine
+        from elite_access.ui import UIProvider
+        from native.hubs.scaleform.models import (
+            CompassSnapshot, HudTelemetrySnapshot, ShipComputerSnapshot,
+        )
+
+        class _SrvGateProvider(UIProvider):
+            def __init__(self):
+                self._compass_streaming = False
+                self._compass = None
+
+            def in_text_input(self):
+                return False
+
+            def set_gui_focus(self, *a, **kw):
+                pass
+
+            def set_compass_streaming(self, enabled, *, callback=None):
+                self._compass_streaming = bool(enabled)
+
+            def set_hud_monitoring(self, *a, **kw):
+                pass
+
+            def set_ship_computer_monitoring(self, *a, **kw):
+                pass
+
+            def set_orbital_monitoring(self, *a, **kw):
+                pass
+
+            def set_docking_monitoring(self, *a, **kw):
+                pass
+
+            def set_combat_survival_monitoring(self, *a, **kw):
+                pass
+
+            def set_collision_monitoring(self, *a, **kw):
+                pass
+
+            def set_radar_monitoring(self, *a, **kw):
+                pass
+
+            def latest_compass_snapshot(self, *, max_age_s=1.5):
+                return self._compass
+
+            def request_compass_snapshot(self, timeout=0.5):
+                return self._compass
+
+            def latest_hud_snapshot(self, *, topic='all', max_age_s=2.5):
+                return None
+
+            def latest_radar_snapshot(self, *, max_age_s=2.5):
+                return None
+
+            def latest_radar_snapshot_with_timestamp(self, *, max_age_s=2.5):
+                return (None, 0.0)
+
+            def latest_ship_state_snapshot(self, *, max_age_s=6.0):
+                return None
+
+            def latest_universe_snapshot(self, *, max_age_s=6.0):
+                return None
+
+            def latest_data_flow_snapshot(self, *, max_age_s=6.0):
+                return None
+
+            def stop(self):
+                return ProviderStopProof(no_attach_verified=True, recovery_required=False, detail='stub')
+
+        self.assertTrue(self.worker.start_cycle())
+        orig_provider = self.worker.provider
+        try:
+            now = datetime(2026, 12, 18, 9, 0, 0, tzinfo=timezone.utc)
+            real_engine = AccessibilityEngine(
+                expected_build_id=self.worker.install['build_id'],
+                expected_session_id=self.config['session_id'],
+                now=lambda: now,
+            )
+            real_engine.consume(Observation(
+                self.worker.install['build_id'], self.config['session_id'], 1, now.isoformat(),
+                'status', 'Status', {
+                    'event': 'Status', 'timestamp': now.isoformat(),
+                    'Flags': (1 << 24) | (1 << 9), 'Flags2': 0, 'GuiFocus': 0,
+                },
+            ))
+            self.worker.engine = real_engine
+            self.worker.controller = AssistiveController(real_engine, mode='product')
+            self.worker.dashboard = ShipDashboard(real_engine)
+            stub_provider = _SrvGateProvider()
+            self.worker.provider = stub_provider
+            self.worker._last_dashboard_sync_key = None
+            self.worker._awaiting_cockpit_location = False
+            self.worker._proximity_audio_enabled = True
+            self.worker.proximity_beacon = Mock(status=Mock(return_value={'enabled': True}))
+            self.worker.spatial_beacon = Mock(
+                enabled=False, toggle=Mock(return_value=True), status=Mock(return_value={'enabled': True}),
+            )
+            self.worker.compass_align = Mock(enabled=False, status=Mock(return_value={'enabled': False}))
+
+            def _set_align(val):
+                self.worker.compass_align.enabled = bool(val)
+                self.worker.compass_align.status.return_value = {'enabled': bool(val)}
+
+            self.worker.compass_align.set_enabled.side_effect = _set_align
+            self.worker.combat_audio = Mock(enabled=False, status=Mock(return_value={'enabled': False}))
+            speech = self.attach_mock_speech()
+
+            with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=self.identity['pid']):
+                self.worker._sync_dashboard_context()
+
+            # Seed active ship proximity & station drop before deploying SRV.
+            self.worker._ship_computer_samples.put(ShipComputerSnapshot(
+                log_last_index=0, proximity_alarm_state=2, validated=True,
+            ))
+            with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=self.identity['pid']):
+                self.worker._poll_ship_computer_monitor()
+            self.worker.flight_monitor.on_station_drop('Jameson Memorial')
+
+            # Switch to SRV with CargoScoop deployed.
+            now = now + timedelta(seconds=1)
+            real_engine.consume(Observation(
+                self.worker.install['build_id'], self.config['session_id'], 2, now.isoformat(),
+                'status', 'Status', {
+                    'event': 'Status', 'timestamp': now.isoformat(),
+                    'Flags': (1 << 26) | (1 << 9), 'Flags2': 0, 'GuiFocus': 0,
+                },
+            ))
+            self.worker._last_dashboard_sync_key = None
+            with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=self.identity['pid']):
+                self.worker._sync_dashboard_context()
+
+            # 1) Proximity audio beacon must be cleared when leaving ship for SRV.
+            with self.subTest(check='proximity_beacon_cleared_in_srv'):
+                self.assertTrue(
+                    any(call.args and call.args[0] == 0 for call in self.worker.proximity_beacon.update_proximity.call_args_list),
+                    self.worker.proximity_beacon.update_proximity.call_args_list,
+                )
+
+            # 2) Driving slowly in SRV must not emit stale ship blocked_obstacle or docking_range alerts.
+            with self.subTest(check='no_stale_ship_flight_alerts_in_srv'):
+                speech.enqueue.reset_mock()
+                fake_now = [100.0]
+                with patch('elite_access.flight_monitor.time.monotonic', side_effect=lambda: fake_now[0]):
+                    for dt, dist in ((0.0, '10km'), (1.0, '10km'), (2.5, '5km')):
+                        fake_now[0] += dt
+                        self.worker._flight_hud_samples.put(HudTelemetrySnapshot(
+                            speed_text='1', throttle_desired=0.5, target_distance=dist, validated=True,
+                        ))
+                        self.worker._poll_flight_monitor()
+                spoken_flight = [(m.key, m.text) for call in speech.enqueue.call_args_list for m in call.args[0]]
+                self.assertEqual(spoken_flight, [])
+
+            # 3) Toggling 3D compass beacon in SRV must never leave CompassAlignAssist enabled or feed it snapshots.
+            with self.subTest(check='compass_align_suppressed_on_srv_beacon_toggle'):
+                with patch('elite_access.runtime.dashboard_sync.foreground_pid', return_value=self.identity['pid']):
+                    self.worker._handle_compass_beacon_toggle()
+                self.assertFalse(self.worker.compass_align.status().get('enabled'))
+                stub_provider._compass = CompassSnapshot(
+                    active=True, source='compass', in_front=True,
+                    azimuth_deg=25.0, elevation_deg=0.0, off_axis_deg=25.0, validated=True,
+                )
+                self.worker._on_compass_sample(stub_provider._compass, from_callback=False, enqueue_speech=False)
+                self.assertTrue(
+                    all(call.args[0] is None for call in self.worker.compass_align.update_compass.call_args_list),
+                    self.worker.compass_align.update_compass.call_args_list,
+                )
+        finally:
+            self.worker.provider = orig_provider
+            self.assertTrue(self.worker.pause())
+
 
 class RunnerFeedbackBilingualTests(unittest.TestCase):
     def test_failure_reason_classifies_korean_english_and_structured_code(self):

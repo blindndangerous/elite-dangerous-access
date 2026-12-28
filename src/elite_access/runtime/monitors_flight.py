@@ -375,10 +375,12 @@ class FlightMonitorsMixin:
             else None
         )
         sc_mon = getattr(self, 'ship_computer_monitor', None)
-        supercruise_now = _val('flight.supercruise') is True
+        vehicle_now = _val('context.vehicle')
+        non_ship_vehicle = vehicle_now in ('srv', 'fighter', 'on_foot')
+        supercruise_now = (_val('flight.supercruise') is True) and not non_ship_vehicle
         docked_now = _val('vehicle.docked') is True
-        prox_now = (sc_mon.proximity_active() if sc_mon is not None else False)
-        impact_now = (sc_mon.recent_impact() if sc_mon is not None else False)
+        prox_now = (not non_ship_vehicle) and (sc_mon.proximity_active() if sc_mon is not None else False)
+        impact_now = (not non_ship_vehicle) and (sc_mon.recent_impact() if sc_mon is not None else False)
         ship_fb = getattr(self.controller, '_ship_feedback', None) if self.controller is not None else None
         dest_fallback = self._recent_destination_name()
         if not dest_fallback and ship_fb is not None and getattr(ship_fb, 'settlement_docking_armed', False):
@@ -393,14 +395,15 @@ class FlightMonitorsMixin:
             cargo_scoop=(_val('controls.cargo_scoop') is True),
             compass_snap=latest_cmp,
             generic_message=self._last_generic_hud_message,
-            near_planet=(self._orbital_monitor_active or self._orbital_hud_live),
-            scooping_fuel=(_val('flight.scooping_fuel') is True),
+            near_planet=(not non_ship_vehicle and (self._orbital_monitor_active or self._orbital_hud_live)),
+            scooping_fuel=(not non_ship_vehicle and (_val('flight.scooping_fuel') is True)),
             fuel_ratio=fuel_ratio,
-            supercruise_overcharge=(_val('flight.supercruise_overcharge') is True),
-            supercruise_assist=(_val('flight.supercruise_assist') is True),
+            supercruise_overcharge=(not non_ship_vehicle and (_val('flight.supercruise_overcharge') is True)),
+            supercruise_assist=(not non_ship_vehicle and (_val('flight.supercruise_assist') is True)),
             proximity_active=prox_now,
             recent_impact=impact_now,
-            suppress_destination_approach=suppress_dest_approach,
+            suppress_destination_approach=(suppress_dest_approach or non_ship_vehicle),
+            suppress_ship_flight_alerts=non_ship_vehicle,
         )
         verbosity = getattr(self.controller, 'verbosity', 'normal') if self.controller is not None else 'normal'
         speed_ms = None
@@ -430,7 +433,7 @@ class FlightMonitorsMixin:
             (last_mode_dec is not None and getattr(last_mode_dec, 'is_combat', False))
             or getattr(self, '_cached_combat_context_active', False)
         )
-        coach_alerts = [] if combat_now else self.flight_monitor.evaluate_maneuver_coaching(
+        coach_alerts = [] if (combat_now or non_ship_vehicle) else self.flight_monitor.evaluate_maneuver_coaching(
             latest_cmp,
             speed_ms=speed_ms,
             throttle_ratio=throttle_ratio,
