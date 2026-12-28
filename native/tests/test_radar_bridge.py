@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import struct
+from typing import Any
 import unittest
 
 from elite_access.native_client import NativeReadError

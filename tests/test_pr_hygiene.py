@@ -16,8 +16,16 @@ import check_pr_hygiene  # noqa: E402
 
 
 def _git(root: Path, *args: str) -> str:
+    cmd = ['git', '-C', str(root)]
+    if args and args[0] == 'commit':
+        cmd.extend([
+            '-c', 'user.email=test@example.com',
+            '-c', 'user.name=Test User',
+            '-c', 'commit.gpgsign=false',
+        ])
+    cmd.extend(args)
     res = subprocess.run(
-        ['git', '-C', str(root), *args],
+        cmd,
         text=True,
         capture_output=True,
         encoding='utf-8',
@@ -27,9 +35,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _init_repo(root: Path, *, with_private_re: bool = False) -> str:
-    _git(root, 'init', '-b', 'main')
-    _git(root, 'config', 'user.email', 'test@example.com')
-    _git(root, 'config', 'user.name', 'Test User')
+    _git(root, 'init', '-q', '-b', 'main')
     (root / 'src' / 'pkg').mkdir(parents=True)
     (root / 'native').mkdir(parents=True)
     (root / 'README.md').write_text('# EN\n', encoding='utf-8')

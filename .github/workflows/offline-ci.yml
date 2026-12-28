@@ -11,6 +11,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pr-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv and Python 3.11
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Check fatal Python errors (ruff)
+        run: uvx ruff==0.17.8 check --select F821,F822,F823,F601,F631,F632,F633,E9 native src tests scripts access.py access_gui.py
+
+      - name: Run PR hygiene checks
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_pr_hygiene.py --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
+
   offline-tests:
     runs-on: windows-latest
     defaults:
@@ -28,14 +48,14 @@ jobs:
       - name: Sync locked environment
         run: uv sync --frozen
 
+      - name: Syntax check Python modules
+        run: uv run python -m compileall -q native src tests scripts access.py access_gui.py
+
       - name: Build and test native C++ helpers
         run: |
           ./native/build.ps1 -Test
           ./runner/build.ps1
           uv run python -m unittest native/tests/test_collector_batch.py -q
-
-      - name: Syntax check Python modules
-        run: uv run python -m compileall -q native src tests scripts access.py access_gui.py
 
       - name: Run offline unit tests (Korean locale)
         env:
@@ -45,7 +65,7 @@ jobs:
       - name: Run native bridge unit tests (Korean locale)
         env:
           ELITE_ACCESS_LANG: ko
-        run: uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
+        run: uv run python scripts/run_native_tests.py -q
 
       - name: Run offline unit tests (English locale)
         env:
@@ -55,4 +75,4 @@ jobs:
       - name: Run native bridge unit tests (English locale)
         env:
           ELITE_ACCESS_LANG: en
-        run: uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
+        run: uv run python scripts/run_native_tests.py -q

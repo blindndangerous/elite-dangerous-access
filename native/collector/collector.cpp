@@ -883,6 +883,7 @@ int fixture() {
     require(VirtualProtect(static_cast<char*>(allocation) + 4096, 4096, PAGE_NOACCESS, &oldProtection) != 0, "fixture_protect_failed");
     volatile uint64_t ownerSlot = reinterpret_cast<uint64_t>(allocation);
     std::atomic<bool> churning{false};
+    std::atomic<bool> churnStarted{false};
     std::thread churn;
     auto stopChurn = [&]() { churning = false; if (churn.joinable()) churn.join(); };
     emit("fixture_ready", "{\"pid\":" + std::to_string(GetCurrentProcessId()) + ",\"creation_filetime\":" + quote(std::to_string(creationTime(GetCurrentProcess()))) + ",\"address\":" + quote(hex(reinterpret_cast<uint64_t>(allocation))) + ",\"owner_address\":" + quote(hex(reinterpret_cast<uint64_t>(&ownerSlot))) + ",\"heap_owner_address\":" + quote(hex(reinterpret_cast<uint64_t>(allocation) + 64)) + ",\"guard_address\":" + quote(hex(reinterpret_cast<uint64_t>(allocation) + 4096)) + ",\"wide_address\":" + quote(hex(wideAddress)) + ",\"wide_high_address\":" + quote(hex(wideHigh)) + ",\"vtable_rva\":" + quote(hex(table - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr)))) + "}");
@@ -890,14 +891,22 @@ int fixture() {
     while (std::getline(std::cin, command)) {
         if (command == "exit") break;
         if (command == "churn") {
-            stopChurn(); churning = true;
+            stopChurn();
+            churnStarted.store(false, std::memory_order_relaxed);
+            churning.store(true, std::memory_order_relaxed);
             churn = std::thread([&]() {
                 auto counter = reinterpret_cast<volatile LONG64*>(static_cast<char*>(allocation) + 264);
+                bool signaled = false;
                 while (churning.load(std::memory_order_relaxed)) {
                     InterlockedIncrement64(counter);
                     InterlockedIncrement64(&fixtureModuleCounter);
+                    if (!signaled) {
+                        churnStarted.store(true, std::memory_order_release);
+                        signaled = true;
+                    }
                 }
             });
+            while (!churnStarted.load(std::memory_order_acquire)) Sleep(0);
             const auto rva = reinterpret_cast<uint64_t>(&fixtureModuleCounter)
                 - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
             emit("fixture_churning", "{\"module_counter_rva\":" + quote(hex(rva)) + "}");

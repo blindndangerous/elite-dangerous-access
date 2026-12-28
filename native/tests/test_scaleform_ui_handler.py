@@ -1071,7 +1071,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
     def test_large_list_over_64_children_and_batched_menu_children(self):
         from native.collector.packet_session import Limits, PacketReads
         from native.hubs.scaleform.menu_packet import MenuPacket
-        from native.tests.test_fixtures_scaleform import MemoryFixture
+        from native.tests.fixtures_scaleform import MemoryFixture
 
         # 1. MenuPacket.children with 90 children (>64) using read_batch.
         memory = MemoryFixture()
@@ -1150,7 +1150,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         from native.collector.packet_session import Limits
         from native.hubs.scaleform.menu_packet import HelpPacket
         from native.collector.packet_session import WatchReads
-        from native.tests.test_fixtures_scaleform import HelpMemory
+        from native.tests.fixtures_scaleform import HelpMemory
 
         mem = HelpMemory()
         batch_calls = [0]
@@ -1349,7 +1349,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             _read_registered_resources_fast,
             _read_resource_chain_fast,
         )
-        from native.tests.test_fixtures_scaleform import GroupMemory, RegisteredOptionsMemory
+        from native.tests.fixtures_scaleform import GroupMemory, RegisteredOptionsMemory
 
         # 1. _read_registered_resources_fast skips gates (+0x478), metadata (+0x108), and
         #    redundant manager re-reads via resource+0x100, and uses span 0x3b0 + read_batch.
@@ -1450,8 +1450,8 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         from native.hubs.scaleform.menu_packet import HelpPacket
         from native.collector.packet_session import WatchReads
         from native.hubs.scaleform.resources import _read_resource_chain_fast
-        from native.tests.test_fixtures_scaleform import HelpMemory
-        from native.tests.test_fixtures_scaleform import RegisteredOptionsMemory
+        from native.tests.fixtures_scaleform import HelpMemory
+        from native.tests.fixtures_scaleform import RegisteredOptionsMemory
 
         # 1. HelpPacket.display must NOT touch +0x38 or +0x6a when vtable is invalid.
         mem = HelpMemory()
@@ -1732,7 +1732,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
     def test_menu_packet_children_does_not_leak_partial_nodes_when_wave2_fails(self):
         from native.collector.packet_session import Limits, PacketReads
         from native.hubs.scaleform.menu_packet import MenuPacket
-        from native.tests.test_fixtures_scaleform import MemoryFixture
+        from native.tests.fixtures_scaleform import MemoryFixture
 
         memory = MemoryFixture()
         parent = memory.node('parentList')
@@ -4549,7 +4549,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         from native.hubs.scaleform.hud.ship_computer import read_ship_computer_hud
         from native.hubs.scaleform.models import UISessionCache
         from native.hubs.scaleform.resources import _read_resource_chain_fast
-        from native.tests.test_fixtures_scaleform import RegisteredOptionsMemory
+        from native.tests.fixtures_scaleform import RegisteredOptionsMemory
 
         # 1. Real byte-fixture _read_resource_chain_fast(..., manager=None) must NOT crash on hex(None).
         rom = RegisteredOptionsMemory()
