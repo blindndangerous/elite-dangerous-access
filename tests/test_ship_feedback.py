@@ -1317,6 +1317,104 @@ class ShipFeedbackTests(unittest.TestCase):
                 mc = self._emit('journal', 'NavRouteClear', {'event': 'NavRouteClear', 'timestamp': self.now.isoformat()})
                 self.assertEqual([m.text for m in mc], [exp_clr])
 
+    def test_powerplay_journal_events_ko_and_en(self):
+        cases = [
+            (
+                'PowerplayJoin',
+                {'Power': 'Aisling Duval'},
+                'Aisling Duval 세력에 서약했습니다',
+                'Pledged to Aisling Duval',
+            ),
+            (
+                'PowerplayLeave',
+                {'Power': 'Aisling Duval'},
+                'Aisling Duval 세력 서약을 탈퇴했습니다',
+                'Left Aisling Duval',
+            ),
+            (
+                'PowerplayDefect',
+                {'FromPower': 'Aisling Duval', 'ToPower': 'Jerome Archer'},
+                'Aisling Duval에서 Jerome Archer 세력으로 전향했습니다',
+                'Defected from Aisling Duval to Jerome Archer',
+            ),
+            (
+                'PowerplayVote',
+                {'Power': 'Jerome Archer', 'Votes': 5, 'System': 'Sol'},
+                'Jerome Archer 세력, Sol에 5표 투표',
+                'Cast 5 votes for Jerome Archer in Sol',
+            ),
+            (
+                'PowerplayVote',
+                {'Power': 'Jerome Archer', 'Votes': 1},
+                'Jerome Archer 세력에 1표 투표',
+                'Cast 1 vote for Jerome Archer',
+            ),
+            (
+                'PowerplayMerits',
+                {'Power': 'Jerome Archer', 'MeritsGained': 250, 'TotalMerits': 1500},
+                'Jerome Archer 공적 250점 획득, 누적 1,500점',
+                'Earned 250 merits for Jerome Archer, total 1,500',
+            ),
+            (
+                'PowerplayRank',
+                {'Power': 'Jerome Archer', 'Rank': 7},
+                'Jerome Archer 세력 등급 7 달성',
+                'Reached Jerome Archer rank 7',
+            ),
+            (
+                'PowerplaySalary',
+                {'Power': 'Jerome Archer', 'Amount': 500000},
+                'Jerome Archer 주간 급여 500,000 크레딧 수령',
+                'Collected Jerome Archer salary, 500,000 credits',
+            ),
+            (
+                'PowerplayVoucher',
+                {'Power': 'Jerome Archer', 'Systems': ['Sol', 'Alpha Centauri']},
+                'Jerome Archer 세력 바우처 수령, Sol, Alpha Centauri',
+                'Redeemed Jerome Archer vouchers for Sol, Alpha Centauri',
+            ),
+            (
+                'PowerplayFastTrack',
+                {'Power': 'Jerome Archer', 'Cost': 100000},
+                'Jerome Archer 할당량 즉시 충원, 비용 100,000 크레딧',
+                'Fast-tracked Jerome Archer allocation, cost 100,000 credits',
+            ),
+        ]
+
+        for lang, idx in (('ko', 2), ('en', 3)):
+            with self.subTest(lang=lang), use_language(lang):
+                for ev_name, payload, exp_ko, exp_en in cases:
+                    self.now += timedelta(seconds=1)
+                    expected = exp_ko if lang == 'ko' else exp_en
+                    msgs = self._emit('journal', ev_name, {
+                        'event': ev_name,
+                        'timestamp': self.now.isoformat(),
+                        **payload,
+                    })
+                    self.assertEqual([m.text for m in msgs], [expected], f'{lang} {ev_name}')
+
+        # Quiet mode suppresses routine Powerplay events; unresolved $-tokens and empty merits stay safe.
+        with use_language('en'):
+            self.now += timedelta(seconds=1)
+            self.assertEqual(
+                self._emit('journal', 'PowerplayJoin', {
+                    'event': 'PowerplayJoin', 'timestamp': self.now.isoformat(), 'Power': 'Aisling Duval',
+                }, verbosity='quiet'),
+                [],
+            )
+            self.now += timedelta(seconds=1)
+            self.assertEqual(
+                self._emit('journal', 'PowerplayMerits', {
+                    'event': 'PowerplayMerits', 'timestamp': self.now.isoformat(), 'Power': '$UNRESOLVED_TOKEN;',
+                }),
+                [],
+            )
+            self.now += timedelta(seconds=1)
+            fallback_join = self._emit('journal', 'PowerplayJoin', {
+                'event': 'PowerplayJoin', 'timestamp': self.now.isoformat(), 'Power': '$UNRESOLVED_TOKEN;',
+            })
+            self.assertEqual([m.text for m in fallback_join], ['Pledged to Powerplay power'])
+
 
 if __name__ == '__main__':
     unittest.main()

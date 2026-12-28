@@ -300,6 +300,14 @@ class AudioPlayerRootView:
     playlist_count: int = 0
     playlist_titles: tuple[str, ...] = ()
 
+    @property
+    def is_playing(self) -> bool:
+        return self.state == 1
+
+    @property
+    def is_paused(self) -> bool:
+        return self.state == 2
+
 
 @dataclass(frozen=True)
 class OutfittingGroupView:
@@ -557,6 +565,7 @@ class PowerplayRootView:
     power_count: int = 0
     power_names: tuple[str, ...] = ()
     assignments_count: int = 0
+    cycle_end: str = ''
 
 
 @dataclass(frozen=True)

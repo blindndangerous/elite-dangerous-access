@@ -73,6 +73,8 @@ ROOT_PRIORITY: Mapping[str, tuple[int, str, str]] = MappingProxyType({
     'StationContactApp': (2, 'station_service', 'Station Facilities'),
     'LiveryApp': (2, 'station_service', 'Livery'),
     'CodexApp': (2, 'codex', 'Codex'),
+    'NewsApp': (2, 'overlay_panel', 'GalNet News'),
+    'PowerplayPledgeApp': (2, 'overlay_panel', 'Powerplay'),
     'Squadrons2App': (2, 'overlay_panel', 'Squadrons'),
     'CommanderLogApp': (2, 'overlay_panel', 'Commander Log'),
     'SessionReportApp': (2, 'dialog_overlay', 'Session Report'),

@@ -57,6 +57,9 @@ from native.hubs.scaleform.screens.missions_and_codex import (
     _peek_codex_context, _peek_livery_context, _peek_mission_board_context,
     _peek_mission_board_wait_state,
 )
+from native.hubs.scaleform.screens.news_powerplay import (
+    _peek_news_context, _peek_powerplay_context,
+)
 from native.hubs.scaleform.screens.options_controls import _peek_options_context
 from native.hubs.scaleform.screens.outfitting import _resolve_outfitting_section_context
 from native.hubs.scaleform.screens.outfitting_helpers import (
@@ -450,6 +453,14 @@ def _extract_focused_node_hit(
     elif root_class == 'DeathInsuranceMenu2App':
         section_label, popup_label, texts, description = _peek_death_insurance_context(
             graph, node, short_cls, ancestors, section_label, popup_label, texts, description, cache,
+        )
+    elif root_class == 'NewsApp':
+        section_label, popup_label, texts, description = _peek_news_context(
+            graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
+        )
+    elif root_class == 'PowerplayPledgeApp':
+        section_label, popup_label, texts, description = _peek_powerplay_context(
+            graph, node, obj, short_cls, ancestors, section_label, popup_label, texts, description, cache,
         )
 
     # ComboBox / ComboBoxItemRenderer: surface _menuVisible as expanded/collapsed state.

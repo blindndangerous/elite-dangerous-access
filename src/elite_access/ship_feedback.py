@@ -1673,4 +1673,172 @@ class ShipOperationFeedback:
                         t('통신, {text}', 'Comms, {text}', text=text),
                         INFO, 'ship:comms', scope='journal_event',
                     ))
+        elif event and event.startswith('Powerplay') and verbosity != 'quiet':
+            pp_msg = self._handle_powerplay_journal(event, data)
+            if pp_msg is not None:
+                messages.append(pp_msg)
         return messages
+
+    def _handle_powerplay_journal(self, event: str, data: Mapping[str, Any]) -> SpeechMessage | None:
+        power = self._clean_target_str(data.get('Power'))
+        if event == 'PowerplayJoin':
+            text = (
+                t('{power} 세력에 서약했습니다', 'Pledged to {power}', power=power)
+                if power
+                else pick('파워플레이 세력에 서약했습니다', 'Pledged to Powerplay power')
+            )
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_join', scope='journal_event')
+        if event == 'PowerplayLeave':
+            text = (
+                t('{power} 세력 서약을 탈퇴했습니다', 'Left {power}', power=power)
+                if power
+                else pick('파워플레이 세력 서약을 탈퇴했습니다', 'Left Powerplay power')
+            )
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_leave', scope='journal_event')
+        if event == 'PowerplayDefect':
+            from_p = self._clean_target_str(data.get('FromPower'))
+            to_p = self._clean_target_str(data.get('ToPower'))
+            if from_p and to_p:
+                text = t(
+                    '{from_p}에서 {to_p} 세력으로 전향했습니다',
+                    'Defected from {from_p} to {to_p}',
+                    from_p=from_p, to_p=to_p,
+                )
+            elif to_p:
+                text = t('{to_p} 세력으로 전향했습니다', 'Defected to {to_p}', to_p=to_p)
+            elif from_p:
+                text = t('{from_p} 세력에서 전향했습니다', 'Defected from {from_p}', from_p=from_p)
+            else:
+                text = pick('파워플레이 세력을 전향했습니다', 'Defected Powerplay power')
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_defect', scope='journal_event')
+        if event == 'PowerplayVote':
+            votes = data.get('Votes')
+            has_votes = type(votes) is int and votes > 0
+            sys_name = self._clean_target_str(data.get('System'))
+            if power and has_votes and sys_name:
+                text = t(
+                    '{power} 세력, {system}에 {votes}표 투표',
+                    'Cast {vote_str} for {power} in {system}',
+                    power=power, system=sys_name, votes=votes, vote_str=plural_en(votes, 'vote'),
+                )
+            elif power and has_votes:
+                text = t(
+                    '{power} 세력에 {votes}표 투표',
+                    'Cast {vote_str} for {power}',
+                    power=power, votes=votes, vote_str=plural_en(votes, 'vote'),
+                )
+            elif power and sys_name:
+                text = t(
+                    '{power} 세력, {system} 투표 완료',
+                    'Voted for {power} in {system}',
+                    power=power, system=sys_name,
+                )
+            elif power:
+                text = t('{power} 세력에 투표 완료', 'Voted for {power}', power=power)
+            elif has_votes:
+                text = t(
+                    '파워플레이 {votes}표 투표 완료',
+                    'Cast {vote_str} in Powerplay',
+                    votes=votes, vote_str=plural_en(votes, 'vote'),
+                )
+            else:
+                text = pick('파워플레이 투표 완료', 'Powerplay vote recorded')
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_vote', scope='journal_event')
+        if event == 'PowerplayMerits':
+            gained = data.get('MeritsGained')
+            total = data.get('TotalMerits')
+            has_gained = type(gained) is int and gained > 0
+            has_total = type(total) is int and total >= 0
+            if has_gained:
+                gained_s = f'{gained:,}'
+                total_s = t(', 누적 {total:,}점', ', total {total:,}', total=total) if has_total else ''
+                if power:
+                    text = t(
+                        '{power} 공적 {gained}점 획득{total}',
+                        'Earned {gained} merits for {power}{total}',
+                        power=power, gained=gained_s, total=total_s,
+                    )
+                else:
+                    text = t(
+                        '공적 {gained}점 획득{total}',
+                        'Earned {gained} merits{total}',
+                        gained=gained_s, total=total_s,
+                    )
+                return self.engine.make_message(text, INFO, 'ship:powerplay_merits', scope='journal_event')
+            if has_total:
+                text = (
+                    t('{power} 누적 공적 {total:,}점', '{power} merits, total {total:,}', power=power, total=total)
+                    if power
+                    else t('파워플레이 누적 공적 {total:,}점', 'Powerplay merits, total {total:,}', total=total)
+                )
+                return self.engine.make_message(text, INFO, 'ship:powerplay_merits', scope='journal_event')
+            return None
+        if event == 'PowerplayRank':
+            rank = data.get('Rank')
+            if type(rank) is int and rank >= 0:
+                text = (
+                    t('{power} 세력 등급 {rank} 달성', 'Reached {power} rank {rank}', power=power, rank=rank)
+                    if power
+                    else t('파워플레이 등급 {rank} 달성', 'Reached Powerplay rank {rank}', rank=rank)
+                )
+            else:
+                text = (
+                    t('{power} 세력 등급 상승', '{power} rank increased', power=power)
+                    if power
+                    else pick('파워플레이 등급 상승', 'Powerplay rank increased')
+                )
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_rank', scope='journal_event')
+        if event == 'PowerplaySalary':
+            amount = data.get('Amount')
+            if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0:
+                amt_s = format_credits(int(round(amount)))
+                text = (
+                    t('{power} 주간 급여 {amt} 수령', 'Collected {power} salary, {amt}', power=power, amt=amt_s)
+                    if power
+                    else t('파워플레이 급여 {amt} 수령', 'Collected Powerplay salary, {amt}', amt=amt_s)
+                )
+            else:
+                text = (
+                    t('{power} 주간 급여 수령', 'Collected {power} salary', power=power)
+                    if power
+                    else pick('파워플레이 급여 수령', 'Collected Powerplay salary')
+                )
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_salary', scope='journal_event')
+        if event == 'PowerplayVoucher':
+            raw_systems = data.get('Systems')
+            systems = (
+                [s.strip() for s in raw_systems if isinstance(s, str) and s.strip() and not s.strip().startswith('$')][:4]
+                if isinstance(raw_systems, list)
+                else []
+            )
+            if power and systems:
+                text = t(
+                    '{power} 세력 바우처 수령, {systems}',
+                    'Redeemed {power} vouchers for {systems}',
+                    power=power, systems=', '.join(systems),
+                )
+            elif power:
+                text = t('{power} 세력 바우처 수령', 'Redeemed {power} vouchers', power=power)
+            elif systems:
+                text = t(
+                    '파워플레이 바우처 수령, {systems}',
+                    'Redeemed Powerplay vouchers for {systems}',
+                    systems=', '.join(systems),
+                )
+            else:
+                text = pick('파워플레이 바우처 수령', 'Redeemed Powerplay vouchers')
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_voucher', scope='journal_event')
+        if event == 'PowerplayFastTrack':
+            cost = data.get('Cost')
+            cost_s = (
+                t(', 비용 {amt}', ', cost {amt}', amt=format_credits(int(round(cost))))
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0
+                else ''
+            )
+            text = (
+                t('{power} 할당량 즉시 충원{cost}', 'Fast-tracked {power} allocation{cost}', power=power, cost=cost_s)
+                if power
+                else t('파워플레이 할당량 즉시 충원{cost}', 'Fast-tracked Powerplay allocation{cost}', cost=cost_s)
+            )
+            return self.engine.make_message(text, FOCUS, 'ship:powerplay_fast_track', scope='journal_event')
+        return None

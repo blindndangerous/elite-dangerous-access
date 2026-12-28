@@ -307,6 +307,7 @@ class PollingMixin:
                             'CockpitRolePanelApp',
                             'CodexApp',
                             'PowerplayPledgeApp',
+                            'NewsApp',
                         )
                         _POWERPLAY_UI_APPS = ('PowerplayPledgeApp',)
                         ran_pre_refresh = False
@@ -383,7 +384,7 @@ class PollingMixin:
                                             include_main_menu=False,
                                             include_powerplay=want_pp,
                                             include_player_data=False,
-                                            include_audio_player=False,
+                                            include_audio_player=(snap_root_cls == 'NewsApp'),
                                             include_extra_contexts=False,
                                             max_attempts=1,
                                             timeout_ms=(450 if snap_root_cls == 'MapUIApp' else 800),
