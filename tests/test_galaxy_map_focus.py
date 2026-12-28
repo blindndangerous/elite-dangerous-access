@@ -1198,6 +1198,46 @@ class GalaxyMapFocusTest(unittest.TestCase):
             gate.handle_key(VK_TAB, False)
             self.assertEqual(gate.commands.get_nowait(), 'map_zone_next')
 
+    def test_orrery_gui_focus_8_enables_focus_guard_and_zone_switch(self) -> None:
+        from unittest.mock import patch
+        from elite_access.runtime.galaxy_map_mixin import GalaxyMapRuntimeMixin
+
+        gate = DashboardKeyGate()
+        gate.configure(in_game_blocked=False)
+        snap = _snap('left_menu', 'left_level0', at_top=True, at_bottom=False)
+
+        class _OrreryHarness(GalaxyMapRuntimeMixin):
+            def __init__(self) -> None:
+                self.stop = threading.Event()
+                self.state = {'product_running': True}
+                self.provider = type('P', (), {'current_focus_snapshot': lambda _s: (snap, 1)})()
+                self.dashboard_gate = gate
+                self.galaxy_map_focus = None
+                self.galaxy_map_snap = None
+                self.bindings = None
+                self._galaxy_map_review_registered = True
+                self._last_synced_gui_focus = 8
+                self._last_map_focus_guard_on = False
+                self._last_map_focus_guard_sig = None
+                self._last_map_focus_guard_sync_mono = 0.0
+
+            def _read_valid_state(self, key: str):
+                return 8 if key == 'navigation.gui_focus' else None
+
+            def _is_game_foreground(self) -> bool:
+                return True
+
+        h = _OrreryHarness()
+        with patch('elite_access.runtime.galaxy_map_mixin.time.monotonic', return_value=200.0):
+            h._sync_map_focus_guard_fast(in_game_now=True, is_fg=True, dash_open=False)
+        self.assertTrue(h._map_focus_context_ok())
+        self.assertTrue(gate.handle_key(VK_UP, True, live_modifiers=(False, False, False)))
+        gate.handle_key(VK_UP, False)
+        self.assertEqual(gate.commands.get_nowait(), 'map_edge_up')
+        self.assertTrue(gate.handle_key(VK_TAB, True, live_modifiers=(False, False, False)))
+        gate.handle_key(VK_TAB, False)
+        self.assertEqual(gate.commands.get_nowait(), 'map_zone_next')
+
 
 if __name__ == '__main__':
     unittest.main()

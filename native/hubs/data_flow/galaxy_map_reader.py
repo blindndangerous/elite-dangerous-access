@@ -651,6 +651,8 @@ class NativeGalaxyMapReader:
         cnt, ptr, hdr_off = (b1_cnt, b1_ptr, 0xD90) if active_idx == 1 else (b0_cnt, b0_ptr, 0xD78)
         cur_buf_sig = (int(active_idx), int(cnt), int(ptr))
 
+        limit = max(1, int(max_stars if max_stars is not None else self._max_stars))
+
         def _reuse_cached_snapshot(stars_tup: tuple[GalaxyMapStarView, ...]) -> GalaxyMapSnapshot:
             sec_cached = resolve_sector_name_at_pos(piv_g[0], piv_g[1], piv_g[2], phoneme_tables, regions)
             cam_eff = replace(cam_view, camera_sector=sec_cached) if sec_cached else cam_view
@@ -663,6 +665,7 @@ class NativeGalaxyMapReader:
                 active_render_count=int(cnt),
                 hovered_star=by_a.get(cam_eff.hovered_system_address) if cam_eff.hovered_system_address else None,
                 selected_star=by_a.get(cam_eff.selected_system_address) if cam_eff.selected_system_address else None,
+                max_stars=limit,
             )
 
         center = self._regions_center
@@ -723,7 +726,6 @@ class NativeGalaxyMapReader:
         if cam_sector:
             cam_view = replace(cam_view, camera_sector=cam_sector)
 
-        limit = max(1, int(max_stars if max_stars is not None else self._max_stars))
         n = min(int(cnt), limit)
         stars: list[GalaxyMapStarView] = []
         if n > 0 and _is_plausible_user_ptr(ptr):
@@ -808,6 +810,7 @@ class NativeGalaxyMapReader:
             active_render_count=int(cnt),
             hovered_star=hovered_star,
             selected_star=selected_star,
+            max_stars=limit,
         )
         staged['last_snapshot'] = snap
         staged['last_stars_cam_sig'] = cur_cam_sig

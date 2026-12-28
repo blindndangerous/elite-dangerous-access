@@ -199,6 +199,7 @@ class GalaxyMapSnapshot:
     active_render_count: int = 0
     hovered_star: GalaxyMapStarView | None = None
     selected_star: GalaxyMapStarView | None = None
+    max_stars: int | None = None
 
 
 @dataclass(frozen=True)

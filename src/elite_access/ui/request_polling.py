@@ -52,7 +52,7 @@ class RequestPollingMixin:
                                     if norm_gf != 5:
                                         self._outfitting_header_announced = False
                                         self._last_outfitting_header_text = None
-                                    if norm_gf != 6 and getattr(self, '_on_map_canvas', False):
+                                    if norm_gf not in (6, 7, 8) and getattr(self, '_on_map_canvas', False):
                                         self._on_map_canvas = False
                                         self.publication_ready.set()
                                     if norm_gf is not None:

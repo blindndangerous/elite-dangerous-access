@@ -104,6 +104,8 @@ class DashboardKeyGate:
         self._review_next_repeat_mono: dict[int, float] = {}
         self._galaxy_map_active = False
         self._galaxy_map_select_active = False
+        self._map_canvas_active = True
+        self._map_ui_active = False
         self._map_select_armed = False
         self._map_snap_running = False
         self._toggle_vk = toggle_vk
@@ -213,6 +215,8 @@ class DashboardKeyGate:
                 self._review_h_repeat = False
                 self._review_next_repeat_mono.clear()
                 self._map_step_next_repeat_mono.clear()
+                self._map_canvas_active = True
+                self._map_ui_active = False
                 self._map_select_armed = False
                 self._map_snap_running = False
                 self._map_focus_guard_active = False
@@ -230,7 +234,7 @@ class DashboardKeyGate:
                     self._map_step_next_repeat_mono.clear()
                     self._map_select_armed = False
                     self._map_snap_running = False
-            if self._text_input_blocked and not self._galaxy_map_active:
+            if self._text_input_blocked and not self._galaxy_map_active and not self._map_ui_active:
                 self._review_next_repeat_mono.clear()
             if galaxy_map_select_active is not None:
                 self._galaxy_map_select_active = bool(galaxy_map_select_active)
@@ -243,6 +247,8 @@ class DashboardKeyGate:
         running: bool | None = None,
         armed: bool | None = None,
         select_active: bool | None = None,
+        map_canvas_active: bool | None = None,
+        map_ui_active: bool | None = None,
     ) -> None:
         """Update Space-to-snap armed/running flags from the product worker thread."""
         with self._lock:
@@ -250,6 +256,14 @@ class DashboardKeyGate:
                 self._galaxy_map_select_active = bool(select_active) and self._galaxy_map_active
                 if not self._galaxy_map_select_active:
                     self._map_select_armed = False
+            if map_canvas_active is not None:
+                self._map_canvas_active = bool(map_canvas_active)
+                if not self._map_canvas_active:
+                    self._map_step_next_repeat_mono.clear()
+            if map_ui_active is not None:
+                self._map_ui_active = bool(map_ui_active)
+                if self._text_input_blocked and not self._galaxy_map_active and not self._map_ui_active:
+                    self._review_next_repeat_mono.clear()
             if running is not None:
                 self._map_snap_running = bool(running)
             if armed is not None:
@@ -361,6 +375,8 @@ class DashboardKeyGate:
             self._held_modifiers.clear()
             self._suppressed_vks.clear()
             self._map_step_next_repeat_mono.clear()
+            self._map_canvas_active = False
+            self._map_ui_active = False
             self._map_select_armed = False
             self._map_snap_running = False
             self._map_focus_guard_active = False
@@ -484,7 +500,7 @@ class DashboardKeyGate:
                         if (axis_ok and left_alt_down and not right_alt_down
                                 and not ctrl_down and not shift_down
                                 and not self._in_game_blocked
-                                and (not self._text_input_blocked or self._galaxy_map_active)):
+                                and (not self._text_input_blocked or self._galaxy_map_active or self._map_ui_active)):
                             now = float(self._clock())
                             if now >= self._review_next_repeat_mono[vk]:
                                 self._review_next_repeat_mono[vk] = now + self._review_repeat_interval_s
@@ -494,7 +510,10 @@ class DashboardKeyGate:
                     if vk in self._map_step_next_repeat_mono:
                         if (not alt_down and not ctrl_down and not shift_down
                                 and not self._in_game_blocked
-                                and self._galaxy_map_active and 0x41 <= vk <= 0x5A):
+                                and self._galaxy_map_active
+                                and self._map_canvas_active
+                                and not self._map_focus_guard_active
+                                and 0x41 <= vk <= 0x5A):
                             map_topic = GALAXY_MAP_PLAIN_HOTKEY_MAP.get(chr(vk).lower())
                             if map_topic in _GALAXY_MAP_REPEAT_TOPICS:
                                 now = float(self._clock())
@@ -574,10 +593,13 @@ class DashboardKeyGate:
                     self._map_select_armed = False
                     self._enqueue('hud:map_select')
                     return True
-                # Galaxy Map 3D keyboard navigator plain step keys (J/K, outside text inputs).
+                # Galaxy Map 3D keyboard navigator plain step keys (J/K, active map canvas only).
                 if (not alt_down and not ctrl_down and not shift_down
                         and not self._in_game_blocked
-                        and self._galaxy_map_active and 0x41 <= vk <= 0x5A):
+                        and self._galaxy_map_active
+                        and self._map_canvas_active
+                        and not self._map_focus_guard_active
+                        and 0x41 <= vk <= 0x5A):
                     step_topic = GALAXY_MAP_PLAIN_HOTKEY_MAP.get(chr(vk).lower())
                     if step_topic is not None:
                         self._suppressed_vks.add(vk)
@@ -586,24 +608,27 @@ class DashboardKeyGate:
                         self._map_select_armed = True
                         self._enqueue(f'hud:{step_topic}')
                         return True
-                # Galaxy Map 3D keyboard navigator action hotkeys (Left Alt + I/C/F/S/D/R).
+                # Galaxy Map 3D keyboard navigator action hotkeys (Left Alt + I/C/F/S/D/R, active map canvas only).
                 if (left_alt_down and not right_alt_down and not shift_down
                         and not self._in_game_blocked
-                        and self._galaxy_map_active and 0x41 <= vk <= 0x5A):
+                        and self._galaxy_map_active
+                        and self._map_canvas_active
+                        and not self._map_focus_guard_active
+                        and 0x41 <= vk <= 0x5A):
                     map_topic = GALAXY_MAP_HOTKEY_MAP.get(chr(vk).lower())
                     if map_topic is not None:
                         self._suppressed_vks.add(vk)
                         self._enqueue(f'hud:{map_topic}')
                         return True
                 # One-stroke flight telemetry hotkeys (Left Alt + letter) and 4-way review cursor
-                # (Left Alt + arrows; allowed on Galaxy Map outside active text input).
+                # (Left Alt + arrows; allowed on MapUIApp outside active text input).
                 if (left_alt_down and not right_alt_down and not shift_down
                         and not self._in_game_blocked):
                     topic = None
                     if 0x41 <= vk <= 0x5A:
                         if not self._text_input_blocked:
                             topic = FLIGHT_HOTKEY_MAP.get(chr(vk).lower())
-                    elif not self._text_input_blocked or self._galaxy_map_active:
+                    elif not self._text_input_blocked or self._galaxy_map_active or self._map_ui_active:
                         spec = REVIEW_CURSOR_VK_MAP.get(vk)
                         if spec is not None:
                             cand_topic, axis = spec

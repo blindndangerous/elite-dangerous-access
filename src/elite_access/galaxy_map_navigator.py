@@ -20,6 +20,7 @@ FILTER_MODES: tuple[str, ...] = ('all', 'scoopable', 'special')
 DIRECTION_MODES: tuple[str, ...] = ('camera', 'galactic')
 
 _DEFAULT_SETTLE_SECONDS = 0.14
+_DEFAULT_STAR_CAP = 1500
 _STREAM_WAIT_MAX_S = 0.35
 _STREAM_USABLE_STARS = 5
 _PAN_TICKER_INTERVAL_S = 1.15
@@ -273,11 +274,12 @@ def _is_zoomed_out_overview(snap: GalaxyMapSnapshot) -> bool:
 
 def _is_streaming_incomplete(snap: GalaxyMapSnapshot) -> bool:
     """True while Stellar Forge has reserved render slots that are not yet populated."""
-    return (
-        snap.active_render_count > 0
-        and len(snap.stars) < snap.active_render_count
-        and not _is_zoomed_out_overview(snap)
-    )
+    if snap.active_render_count <= 0 or _is_zoomed_out_overview(snap):
+        return False
+    cap = getattr(snap, 'max_stars', None)
+    star_cap = cap if (type(cap) is int and cap > 0) else _DEFAULT_STAR_CAP
+    expected = min(snap.active_render_count, star_cap)
+    return len(snap.stars) < expected
 
 
 def _visible_local_stars(snap: GalaxyMapSnapshot) -> tuple[GalaxyMapStarView, ...]:

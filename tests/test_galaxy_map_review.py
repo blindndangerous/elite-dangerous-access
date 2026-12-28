@@ -649,6 +649,74 @@ class GalaxyMapReviewTests(unittest.TestCase):
         gate2.handle_key(VK_SPACE, False)
         self.assertEqual(gate2.commands.get_nowait(), 'hud:map_select')
 
+    def test_map_panel_containment_blocks_jk_and_alt_map_hotkeys_while_allowing_orrery_review(self) -> None:
+        gate = DashboardKeyGate()
+        gate.configure(
+            in_game_blocked=False,
+            text_input_blocked=True,
+            galaxy_map_active=True,
+            galaxy_map_select_active=False,
+            review_v_active=True,
+            review_h_active=False,
+        )
+        # In left_menu / right_panel / popup (map_canvas_active=False), J/K and Left Alt+I/C/F/S/D/R must pass through.
+        gate.set_galaxy_map_snap_state(map_canvas_active=False, map_ui_active=True)
+        for ch in ('J', 'K'):
+            self.assertFalse(gate.handle_key(ord(ch), True, live_modifiers=(False, False, False)))
+        for ch in ('I', 'C', 'F', 'S', 'D', 'R'):
+            self.assertFalse(gate.handle_key(ord(ch), True, **ALT))
+
+        # Meanwhile Left Alt+Down review cursor remains active across MapUIApp (6/7/8), even in Orrery (galaxy_map_active=False).
+        gate.configure(galaxy_map_active=False, text_input_blocked=True, review_v_active=True, review_h_active=False)
+        self.assertTrue(gate.handle_key(VK_DOWN, True, **ALT))
+        self.assertEqual(gate.commands.get_nowait(), 'hud:review_down')
+        self.assertTrue(gate.handle_key(VK_DOWN, False, **ALT))
+
+        # Back on 3D Galaxy Map canvas, J/K and Left Alt+C work again.
+        gate.configure(galaxy_map_active=True, text_input_blocked=True)
+        gate.set_galaxy_map_snap_state(map_canvas_active=True, map_ui_active=True)
+        self.assertTrue(gate.handle_key(ord('K'), True, live_modifiers=(False, False, False)))
+        self.assertEqual(gate.commands.get_nowait(), 'hud:map_next')
+        self.assertTrue(gate.handle_key(ord('K'), False, live_modifiers=(False, False, False)))
+        self.assertTrue(gate.handle_key(ord('C'), True, **ALT))
+        self.assertEqual(gate.commands.get_nowait(), 'hud:map_copy')
+
+    def test_orrery_review_repeat_survives_configure(self) -> None:
+        now_s = [100.0]
+        gate = DashboardKeyGate(_clock=lambda: now_s[0], review_repeat_interval_s=0.05)
+        gate.configure(
+            in_game_blocked=False,
+            text_input_blocked=True,
+            galaxy_map_active=False,
+            review_v_active=True,
+            review_v_repeat=True,
+        )
+        gate.set_galaxy_map_snap_state(map_canvas_active=False, map_ui_active=True)
+        self.assertTrue(gate.handle_key(VK_DOWN, True, **ALT))
+        self.assertEqual(gate.commands.get_nowait(), 'hud:review_down')
+
+        # Periodic dashboard_sync gate.configure() on System Map (7) / Orrery (8) must NOT wipe active review repeat.
+        gate.configure(
+            in_game_blocked=False,
+            text_input_blocked=True,
+            galaxy_map_active=False,
+            galaxy_map_select_active=False,
+        )
+        now_s[0] += 0.1
+        self.assertTrue(gate.handle_key(VK_DOWN, True, **ALT))
+        self.assertEqual(gate.commands.get_nowait(), 'hud:review_down')
+        self.assertTrue(gate.handle_key(VK_DOWN, False, **ALT))
+
+    def test_force_close_fails_closed_for_map_hotkeys_in_panel(self) -> None:
+        gate = DashboardKeyGate()
+        # force_close() while inside left_menu/popup must fail closed (never re-arm map_canvas_active=True).
+        gate.configure(in_game_blocked=False, text_input_blocked=True, galaxy_map_active=True)
+        gate.set_galaxy_map_snap_state(map_canvas_active=False, map_ui_active=True)
+        gate.force_close()
+        self.assertFalse(gate.handle_key(ord('J'), True, live_modifiers=(False, False, False)))
+        self.assertFalse(gate.handle_key(ord('I'), True, **ALT))
+        self.assertTrue(gate.commands.empty())
+
 
 if __name__ == '__main__':
     unittest.main()

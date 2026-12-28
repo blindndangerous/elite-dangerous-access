@@ -437,6 +437,10 @@ _MAP_SYSTEM_HEADINGS = (
     'astronomical information',
     'body information',
     'system summary',
+    '성계 정보',
+    '천문 정보',
+    '천체 정보',
+    '성계 요약',
 )
 
 
@@ -463,7 +467,7 @@ def map_ui_panel_match_mode(focus_snapshot: object, view: MapUIRootView) -> str 
         for n in (view.selected_system_name, view.selected_body_name)
         if isinstance(n, str) and n.strip()
     ]
-    has_sys_info = any('system information' in lc for lc in texts_cf)
+    has_sys_info = any(hd in lc for hd in _MAP_SYSTEM_HEADINGS for lc in texts_cf)
     if any('powerplay' in lc for lc in texts_cf) and not has_sys_info:
         if not (view.powerplay_info is not None or view.powerplay_details or view.powerplay_summary):
             return None

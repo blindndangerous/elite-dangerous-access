@@ -378,6 +378,8 @@ def format_ui_focus(obs: UIFocusSnapshot, *,
         parts.append(_pick('펼쳐짐', 'expanded') if obs.expanded else _pick('접힘', 'collapsed'))
     if obs.toggled is True:
         parts.append(_pick('선택됨', 'selected'))
+    elif obs.toggled is False:
+        parts.append(_pick('선택 해제됨', 'not selected'))
     if obs.enabled is False:
         parts.append(_pick('사용할 수 없음', 'unavailable'))
     if type(obs.focused_index) is int and obs.focused_index >= 0 and not is_fire_group:

@@ -166,7 +166,7 @@ class GalaxyMapRuntimeMixin:
                 gal_snap_obj.cancel(silent=True)
         if gal_nav is not None:
             self.state['galaxy_map'] = gal_nav.status()
-        if want_galmap_monitor:
+        if want_galmap_monitor or (in_game_now and is_fg and not dash_open and gui_focus in (6, 7, 8)):
             self._ensure_galaxy_map_review_registered()
         self._sync_map_focus_guard(
             in_game_now=in_game_now,
@@ -184,7 +184,7 @@ class GalaxyMapRuntimeMixin:
     ) -> None:
         """Refresh MapUIApp edge/Tab guard on ``_sync_dashboard_context`` cache hits without catalog reads."""
         gui_focus = getattr(self, '_last_synced_gui_focus', None)
-        if gui_focus not in (6, 7) and not getattr(self, '_last_map_focus_guard_on', False):
+        if gui_focus not in (6, 7, 8) and not getattr(self, '_last_map_focus_guard_on', False):
             return
         self._sync_map_focus_guard(
             in_game_now=in_game_now,
@@ -223,11 +223,14 @@ class GalaxyMapRuntimeMixin:
         focus_running = bool(
             getattr(getattr(self, 'galaxy_map_focus', None), 'active', False)
         )
-        on_map = bool(in_game_now and is_fg and not dash_open and gui_focus in (6, 7))
+        on_map = bool(in_game_now and is_fg and not dash_open and gui_focus in (6, 7, 8))
+        set_snap = getattr(gate, 'set_galaxy_map_snap_state', None)
         if on_map:
             self._ensure_galaxy_map_review_registered()
         if not on_map:
             self._cancel_map_focus_switch(silent=True)
+            if callable(set_snap):
+                set_snap(map_canvas_active=True, map_ui_active=False)
             if getattr(self, '_last_map_focus_guard_on', False):
                 self._last_map_focus_guard_on = False
                 self._last_map_focus_guard_sig = None
@@ -237,6 +240,8 @@ class GalaxyMapRuntimeMixin:
 
         if zone == 'popup' or is_editing:
             self._cancel_map_focus_switch(silent=True)
+            if callable(set_snap):
+                set_snap(map_canvas_active=False, map_ui_active=(not is_editing))
             if getattr(self, '_last_map_focus_guard_on', False):
                 self._last_map_focus_guard_on = False
                 self._last_map_focus_guard_sig = None
@@ -246,12 +251,24 @@ class GalaxyMapRuntimeMixin:
         if not isinstance(meta, dict):
             if focus_running:
                 return
+            if callable(set_snap):
+                on_canvas_fb = bool(
+                    gui_focus == 6
+                    and not is_editing
+                    and provider is not None
+                    and callable(getattr(provider, 'on_map_canvas', None))
+                    and provider.on_map_canvas()
+                )
+                set_snap(map_canvas_active=on_canvas_fb, map_ui_active=(not is_editing))
             if getattr(self, '_last_map_focus_guard_on', False):
                 self._last_map_focus_guard_on = False
                 self._last_map_focus_guard_sig = None
                 self._last_map_focus_guard_sync_mono = 0.0
                 cfg_fn(active=False, tab_enabled=False)
             return
+
+        if callable(set_snap):
+            set_snap(map_canvas_active=(gui_focus == 6 and zone == 'map_canvas'), map_ui_active=True)
 
         nav = resolve_map_ui_nav_bindings(getattr(self, 'bindings', None))
         block_up, block_down, block_right = extract_boundary_from_snapshot(snap)
@@ -293,7 +310,7 @@ class GalaxyMapRuntimeMixin:
     def _map_focus_context_ok(self) -> bool:
         if self.stop.is_set() or not self.state.get('product_running'):
             return False
-        if self._read_valid_state('navigation.gui_focus') not in (6, 7):
+        if self._read_valid_state('navigation.gui_focus') not in (6, 7, 8):
             return False
         if self.dashboard_gate is not None and self.dashboard_gate.is_open:
             return False

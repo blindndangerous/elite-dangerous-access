@@ -330,15 +330,25 @@ class UIRootHub(UIRootViewBuildersMixin, OutfittingViewBuilderMixin):
         map_is_system = False
         if include_map_ui:
             live_gf = live_status.gui_focus if live_status is not None else None
-            if live_gf == 6 and isinstance(raw_gmap, dict) and raw_gmap:
-                map_enabled = raw_gmap
-            elif isinstance(raw_smap, dict) and raw_smap:
-                map_enabled = raw_smap
-                map_is_system = True
-            elif isinstance(raw_gmap, dict) and raw_gmap:
-                map_enabled = raw_gmap
-            elif isinstance(raw_mapui, dict) and raw_mapui:
-                map_enabled = raw_mapui
+            if live_gf == 6:
+                if isinstance(raw_gmap, dict) and raw_gmap:
+                    map_enabled = raw_gmap
+                elif isinstance(raw_mapui, dict) and raw_mapui:
+                    map_enabled = raw_mapui
+            elif live_gf in (7, 8):
+                if isinstance(raw_smap, dict) and raw_smap:
+                    map_enabled = raw_smap
+                    map_is_system = True
+                elif isinstance(raw_mapui, dict) and raw_mapui:
+                    map_enabled = raw_mapui
+            elif live_gf is None:
+                if isinstance(raw_smap, dict) and raw_smap:
+                    map_enabled = raw_smap
+                    map_is_system = True
+                elif isinstance(raw_gmap, dict) and raw_gmap:
+                    map_enabled = raw_gmap
+                elif isinstance(raw_mapui, dict) and raw_mapui:
+                    map_enabled = raw_mapui
 
         raw_codex = trees.get('/Codex')
         codex_enabled = raw_codex if (include_codex and isinstance(raw_codex, dict) and raw_codex) else None

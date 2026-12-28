@@ -610,6 +610,18 @@ class UIProviderTests(unittest.TestCase):
             provider.set_gui_focus(cleared)
             self.assertIsNone(provider._gui_focus)
 
+        # _on_map_canvas stays alive across MapUIApp modes (6, 7, 8) and resets on exit.
+        from types import SimpleNamespace
+        provider.set_gui_focus(6)
+        provider._current_snapshot = SimpleNamespace(screen_kind='map_ui', gui_focus=6)
+        provider._on_map_canvas = True
+        provider.set_gui_focus(7)
+        self.assertTrue(provider._on_map_canvas)
+        provider.set_gui_focus(8)
+        self.assertTrue(provider._on_map_canvas)
+        provider.set_gui_focus(0)
+        self.assertFalse(provider._on_map_canvas)
+
     def test_status_text_resolves_ko_and_en_dynamically(self):
         provider = UIProvider(
             Path('C:/synthetic'),
