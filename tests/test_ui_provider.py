@@ -3929,6 +3929,24 @@ class CollectorResolutionTests(unittest.TestCase):
                 self.assertTrue(prov2._wake.is_set())
                 self.assertGreaterEqual(woken[0], 1)
 
+    def test_uninitialized_ui_provider_subclass_latest_getters_return_none(self):
+        class _MinimalStubProvider(UIProvider):
+            def __init__(self):
+                pass
+
+        class _LockOnlyStubProvider(UIProvider):
+            def __init__(self):
+                self._lock = threading.RLock()
+
+        for lang in ('ko', 'en'):
+            with self.subTest(lang=lang), use_language(lang):
+                for stub in (_MinimalStubProvider(), _LockOnlyStubProvider()):
+                    self.assertIsNone(stub.latest_native_status_dict(max_age_s=6.0))
+                    self.assertIsNone(stub.latest_outfitting_root(max_age_s=2.0))
+                    self.assertIsNone(stub.latest_ship_state_snapshot(max_age_s=6.0))
+                    self.assertIsNone(stub.latest_ui_root_snapshot(max_age_s=5.0))
+                    self.assertIsNone(stub.latest_ui_root_snapshot(max_age_s=5.0, full_only=True))
+
 
 if __name__ == '__main__':
     unittest.main()

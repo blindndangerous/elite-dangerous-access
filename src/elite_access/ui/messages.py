@@ -211,9 +211,12 @@ class MessagesMixin:
 
     def latest_native_status_dict(self, *, max_age_s: float = 4.0) -> tuple[dict, int] | None:
         """Return latest direct-memory StatusManager dict if fresher than ``max_age_s``."""
-        with self._lock:
-            snap = self._last_native_status
-            ts = self._last_native_status_ns
+        lock = getattr(self, '_lock', None)
+        if lock is None:
+            return None
+        with lock:
+            snap = getattr(self, '_last_native_status', None)
+            ts = getattr(self, '_last_native_status_ns', None)
         if snap is None or ts is None:
             return None
         if 0 <= time.monotonic_ns() - ts <= int(max_age_s * 1_000_000_000):
@@ -222,9 +225,12 @@ class MessagesMixin:
 
     def latest_outfitting_root(self, *, max_age_s: float = 2.0):
         """Return latest direct-memory DataStore+Localisation OutfittingRootView if fresh."""
-        with self._lock:
-            view = self._last_outfitting_root
-            ts = self._last_outfitting_root_ns
+        lock = getattr(self, '_lock', None)
+        if lock is None:
+            return None
+        with lock:
+            view = getattr(self, '_last_outfitting_root', None)
+            ts = getattr(self, '_last_outfitting_root_ns', None)
         if view is None or ts is None:
             return None
         if 0 <= time.monotonic_ns() - ts <= int(max_age_s * 1_000_000_000):
@@ -253,9 +259,12 @@ class MessagesMixin:
 
     def latest_ship_state_snapshot(self, *, max_age_s: float = 6.0):
         """Return latest centralized ShipStateSnapshot if fresher than ``max_age_s``."""
-        with self._lock:
-            snap = self._last_ship_state_snapshot
-            ts = self._last_ship_state_ns
+        lock = getattr(self, '_lock', None)
+        if lock is None:
+            return None
+        with lock:
+            snap = getattr(self, '_last_ship_state_snapshot', None)
+            ts = getattr(self, '_last_ship_state_ns', None)
         if snap is None or ts is None:
             return None
         if 0 <= time.monotonic_ns() - ts <= int(max_age_s * 1_000_000_000):
@@ -320,10 +329,13 @@ class MessagesMixin:
 
     def latest_ui_root_snapshot(self, *, max_age_s: float = 5.0, full_only: bool = False):
         """Return latest centralized UIRootSnapshot if fresher than ``max_age_s``."""
-        with self._lock:
-            snap = self._last_ui_root_snapshot
-            ts = self._last_ui_root_ns
-            is_full = self._last_ui_root_is_full
+        lock = getattr(self, '_lock', None)
+        if lock is None:
+            return None
+        with lock:
+            snap = getattr(self, '_last_ui_root_snapshot', None)
+            ts = getattr(self, '_last_ui_root_ns', None)
+            is_full = getattr(self, '_last_ui_root_is_full', False)
         if snap is None or ts is None:
             return None
         if full_only and not is_full:
