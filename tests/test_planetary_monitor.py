@@ -24,6 +24,8 @@ def _orb(
     lg_state: int = 0,
     suitable: bool = False,
     locked: bool = False,
+    pitch_lock_ratio: float | None = None,
+    roll_lock_ratio: float | None = None,
     landing_feedback: str | None = None,
     rod_shown: bool = False,
     rod_danger: bool = False,
@@ -37,17 +39,26 @@ def _orb(
         landing_guide_state=lg_state,
         suitable_terrain=suitable,
         landing_locked=locked,
+        pitch_lock_ratio=pitch_lock_ratio,
+        roll_lock_ratio=roll_lock_ratio,
         landing_feedback=landing_feedback,
         rate_of_descent_shown=rod_shown,
         rate_of_descent_danger=rod_danger,
     )
 
 
-def _hud(*, dist: str | None = None, cruise_dist: str | None = None, speed: str | None = None):
+def _hud(
+    *,
+    dist: str | None = None,
+    cruise_dist: str | None = None,
+    speed: str | None = None,
+    throttle_desired: float | None = None,
+):
     return SimpleNamespace(
         target_distance=dist,
         cruise_distance=cruise_dist,
         speed_text=speed,
+        throttle_desired=throttle_desired,
     )
 
 
@@ -770,6 +781,313 @@ class PlanetaryFlightMonitorTests(unittest.TestCase):
                 r_rod_ok = mon_rod_ok.update(_orb(pitch=0.0, roll=0.0, rod_shown=True, rod_danger=True), body_name='Matet 3', altitude_m=470.0, now_mono=1.0)
                 rod_ok_txt = next(t for t, _, k in r_rod_ok.alerts if k == 'planet:rate_of_descent')
                 self.assertNotIn(inv_tok, rod_ok_txt.lower())
+
+    def test_state_catalog_parses_position_gravity_ko_en(self):
+        from datetime import datetime, timezone
+        from elite_access.accessibility import AccessibilityEngine
+        from elite_access.protocol import Observation
+
+        now = datetime(2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc)
+        for lang, expected_label in (('ko', '중력'), ('en', 'Gravity')):
+            with self.subTest(lang=lang), use_language(lang):
+                engine = AccessibilityEngine(now=lambda: now)
+                # Without HasLatLong (bit 21) -> not_applicable
+                engine.consume(Observation('b', 's', 1, now.isoformat(), 'status', 'Status', {
+                    'event': 'Status', 'timestamp': now.isoformat(),
+                    'Flags': 1 << 24, 'Gravity': 0.41,
+                }))
+                na = engine.read_state('position.gravity')
+                self.assertEqual((na.status, na.value, na.label, na.unit), ('not_applicable', None, expected_label, 'G'))
+
+                # With HasLatLong (bit 21) -> current numeric value
+                engine.consume(Observation('b', 's', 2, now.isoformat(), 'status', 'Status', {
+                    'event': 'Status', 'timestamp': now.isoformat(),
+                    'Flags': (1 << 24) | (1 << 21), 'Gravity': 1.65,
+                }))
+                cur = engine.read_state('position.gravity')
+                self.assertEqual((cur.status, cur.value, cur.label, cur.unit), ('current', 1.65, expected_label, 'G'))
+
+                # Zero gravity is accepted; negative gravity is rejected as missing_or_invalid
+                engine.consume(Observation('b', 's', 3, now.isoformat(), 'status', 'Status', {
+                    'event': 'Status', 'timestamp': now.isoformat(),
+                    'Flags': (1 << 24) | (1 << 21), 'Gravity': 0.0,
+                }))
+                zero = engine.read_state('position.gravity')
+                self.assertEqual((zero.status, zero.value), ('current', 0.0))
+
+                engine.consume(Observation('b', 's', 4, now.isoformat(), 'status', 'Status', {
+                    'event': 'Status', 'timestamp': now.isoformat(),
+                    'Flags': (1 << 24) | (1 << 21), 'Gravity': -0.5,
+                }))
+                bad = engine.read_state('position.gravity')
+                self.assertEqual((bad.status, bad.value, bad.reason), ('unknown', None, 'missing_or_invalid'))
+
+    def test_landing_lock_ratio_proximity_cues_and_20hz_ticks_ko_en(self):
+        cases = (
+            ('ko', '피치 수평 근접, 롤을 수평으로 맞추세요', '롤 수평 근접, 피치를 수평으로 맞추세요', '수평 정렬 거의 완료, 자세를 유지하세요'),
+            ('en', 'Pitch nearly level, level your roll', 'Roll nearly level, level your pitch', 'Level alignment almost locked, hold steady'),
+        )
+        for lang, pitch_cue, roll_cue, both_cue in cases:
+            with self.subTest(lang=lang), use_language(lang):
+                mon = PlanetaryFlightMonitor()
+                mon.update(
+                    _orb(pitch=-12.0, roll=25.0, lg_shown=True, lg_state=2, suitable=True,
+                         pitch_lock_ratio=0.30, roll_lock_ratio=0.20),
+                    body_name='Dromi 3 a', altitude_m=30.0, landing_gear=True, now_mono=0.0,
+                )
+                # 1. Pitch reaches >= 0.80 while roll is still low (< 0.65) over 20Hz (50ms) steps
+                alerts_p: list[str] = []
+                for step in range(1, 50):
+                    t_s = step * 0.05
+                    plr = min(0.84, 0.50 + step * 0.01)
+                    res = mon.update(
+                        _orb(pitch=-3.0, roll=20.0, lg_shown=True, lg_state=2, suitable=True,
+                             pitch_lock_ratio=plr, roll_lock_ratio=0.35),
+                        body_name='Dromi 3 a', altitude_m=28.0, landing_gear=True, now_mono=t_s,
+                    )
+                    alerts_p.extend(txt for txt, _, k in res.alerts if k == 'planet:landing_align_near')
+                self.assertEqual(alerts_p, [pitch_cue])
+
+                # 2. Roll rises to >= 0.75 as well -> transitions to 'both' after 2.0s min gap
+                r_both = mon.update(
+                    _orb(pitch=-1.5, roll=2.0, lg_shown=True, lg_state=0, suitable=True,
+                         pitch_lock_ratio=0.82, roll_lock_ratio=0.78),
+                    body_name='Dromi 3 a', altitude_m=26.0, landing_gear=True, now_mono=5.0,
+                )
+                self.assertEqual([txt for txt, _, k in r_both.alerts if k == 'planet:landing_align_near'], [both_cue])
+
+                # 3. Once locked (lg_locked=True or eff_state==1), proximity cue stops and resets
+                r_locked = mon.update(
+                    _orb(pitch=0.0, roll=0.0, lg_shown=True, lg_state=1, suitable=True, locked=True,
+                         pitch_lock_ratio=1.0, roll_lock_ratio=1.0),
+                    body_name='Dromi 3 a', altitude_m=25.0, landing_gear=True, now_mono=8.0,
+                )
+                self.assertFalse(any(k == 'planet:landing_align_near' for _, _, k in r_locked.alerts))
+
+                # 4. Separate run: roll reaches >= 0.80 while pitch is low
+                mon_r = PlanetaryFlightMonitor()
+                mon_r.update(
+                    _orb(pitch=-18.0, roll=0.5, lg_shown=True, lg_state=2, suitable=True,
+                         pitch_lock_ratio=0.20, roll_lock_ratio=0.50),
+                    body_name='Dromi 3 a', altitude_m=30.0, landing_gear=True, now_mono=0.0,
+                )
+                r_roll = mon_r.update(
+                    _orb(pitch=-15.0, roll=0.5, lg_shown=True, lg_state=2, suitable=True,
+                         pitch_lock_ratio=0.30, roll_lock_ratio=0.85),
+                    body_name='Dromi 3 a', altitude_m=29.0, landing_gear=True, now_mono=2.5,
+                )
+                self.assertEqual([txt for txt, _, k in r_roll.alerts if k == 'planet:landing_align_near'], [roll_cue])
+
+                # Quiet verbosity suppresses INFO proximity cue
+                mon_q = PlanetaryFlightMonitor()
+                mon_q.update(_orb(lg_shown=True, lg_state=0, pitch_lock_ratio=0.3, roll_lock_ratio=0.3),
+                             altitude_m=30.0, landing_gear=True, verbosity='quiet', now_mono=0.0)
+                r_q = mon_q.update(_orb(lg_shown=True, lg_state=0, pitch_lock_ratio=0.85, roll_lock_ratio=0.85),
+                                   altitude_m=29.0, landing_gear=True, verbosity='quiet', now_mono=3.0)
+                self.assertFalse(any(k == 'planet:landing_align_near' for _, _, k in r_q.alerts))
+
+    def test_low_altitude_undeployed_landing_gear_warning_and_hysteresis_ko_en(self):
+        bindings_ok = {
+            'confirmed': True,
+            'actions_by_context': {'ship': {'LandingGearToggle': [{'device': 'Keyboard', 'key': 'Key_G'}]}},
+        }
+        bindings_unbound = {'confirmed': True, 'actions_by_context': {'ship': {}}}
+        for lang, key_tok, nokey_tok in (
+            ('ko', 'G 키로 착륙 장치를 전개하세요', '착륙 장치를 전개하세요'),
+            ('en', 'press G to deploy', 'deploy landing gear'),
+        ):
+            with self.subTest(lang=lang), use_language(lang):
+                mon = PlanetaryFlightMonitor()
+                mon.update(_orb(pitch=0.0), altitude_m=80.0, landing_gear=False, now_mono=0.0, bindings=bindings_ok)
+
+                # Descending <= 50m with gear retracted triggers dynamic-key warning
+                r1 = mon.update(_orb(pitch=0.0), altitude_m=48.0, landing_gear=False, now_mono=1.0, bindings=bindings_ok)
+                gear_alerts = [(txt, prio) for txt, prio, k in r1.alerts if k == 'planet:landing_gear']
+                self.assertEqual(len(gear_alerts), 1)
+                self.assertEqual(gear_alerts[0][1], WARNING)
+                self.assertIn(key_tok, gear_alerts[0][0])
+
+                # Debounced within 12s while remaining low
+                r2 = mon.update(_orb(pitch=0.0), altitude_m=42.0, landing_gear=False, now_mono=5.0, bindings=bindings_ok)
+                self.assertFalse(any(k == 'planet:landing_gear' for _, _, k in r2.alerts))
+
+                # Unbound fallback after 12s cooldown
+                r3 = mon.update(_orb(pitch=0.0), altitude_m=38.0, landing_gear=False, now_mono=13.5, bindings=bindings_unbound)
+                self.assertTrue(any(k == 'planet:landing_gear' and nokey_tok in txt for txt, _, k in r3.alerts))
+
+                # Climb-out after takeoff (>15 deg nose-up climb) suppresses warning
+                mon_climb = PlanetaryFlightMonitor()
+                mon_climb.update(_orb(pitch=25.0), altitude_m=15.0, landing_gear=False, now_mono=0.0, bindings=bindings_ok)
+                r_cl = mon_climb.update(_orb(pitch=25.0), altitude_m=30.0, landing_gear=False, now_mono=1.0, bindings=bindings_ok)
+                self.assertFalse(any(k == 'planet:landing_gear' for _, _, k in r_cl.alerts))
+
+                # Also suppressed in supercruise/glide/mean-radius/docked/landed
+                mon_safe = PlanetaryFlightMonitor()
+                mon_safe.update(_orb(pitch=0.0), altitude_m=80.0, landing_gear=False, now_mono=0.0)
+                self.assertFalse(any(k == 'planet:landing_gear' for _, _, k in mon_safe.update(
+                    _orb(pitch=0.0), altitude_m=40.0, landing_gear=False, altitude_from_mean_radius=True, now_mono=2.0,
+                ).alerts))
+                self.assertFalse(any(k == 'planet:landing_gear' for _, _, k in mon_safe.update(
+                    _orb(pitch=0.0), altitude_m=40.0, landing_gear=False, supercruise=True, now_mono=3.0,
+                ).alerts))
+
+    def test_residual_forward_throttle_warning_and_down_thrust_binding_ko_en(self):
+        bindings_custom = {
+            'confirmed': True,
+            'actions_by_context': {
+                'ship': {
+                    'DownThrustButton': [{'device': 'Keyboard', 'key': 'Key_V'}],
+                    'SetSpeedZero': [{'device': 'Keyboard', 'key': 'Key_Z'}],
+                },
+            },
+        }
+        bindings_unconfirmed = {'confirmed': False, 'actions_by_context': {'ship': {}}}
+        for lang, down_tok, down_nokey, thr_tok, thr_nokey in (
+            ('ko', 'V 키로 천천히 하강하세요', '하강 스러스터로 천천히 하강하세요', 'Z 키로 정지하세요', '스로틀을 0으로 줄이세요'),
+            ('en', 'hold V to descend slowly', 'use downward thrusters to descend slowly', 'press Z to zero throttle', 'zero your throttle'),
+        ):
+            with self.subTest(lang=lang), use_language(lang):
+                mon = PlanetaryFlightMonitor()
+                mon.update(
+                    _orb(lg_shown=True, lg_state=3, suitable=False),
+                    altitude_m=45.0, landing_gear=True, hud_snap=_hud(speed='5', throttle_desired=0.0),
+                    now_mono=0.0, bindings=bindings_custom,
+                )
+                # Gentle vertical descent (throttle=0.0, speed=5) MUST NOT fire residual forward throttle warning
+                r_vert = mon.update(
+                    _orb(lg_shown=True, lg_state=3, suitable=False),
+                    altitude_m=35.0, landing_gear=True, hud_snap=_hud(speed='5', throttle_desired=0.0),
+                    now_mono=2.0, bindings=bindings_custom,
+                )
+                self.assertFalse(any(k == 'planet:residual_throttle' for _, _, k in r_vert.alerts))
+
+                # Residual forward throttle before touchdown -> dynamic SetSpeedZero hint
+                r_fwd = mon.update(
+                    _orb(lg_shown=True, lg_state=3, suitable=False),
+                    altitude_m=30.0, landing_gear=True, hud_snap=_hud(speed='8', throttle_desired=0.25),
+                    now_mono=3.0, bindings=bindings_custom,
+                )
+                self.assertTrue(any(k == 'planet:residual_throttle' and p == WARNING and thr_tok in txt for txt, p, k in r_fwd.alerts))
+
+                # Aligned terrain -> dynamic DownThrustButton binding ('V')
+                r_align = mon.update(
+                    _orb(lg_shown=True, lg_state=1, suitable=True, locked=True),
+                    altitude_m=28.0, landing_gear=True, hud_snap=_hud(speed='0', throttle_desired=0.0),
+                    now_mono=5.0, bindings=bindings_custom,
+                )
+                self.assertTrue(any(k == 'planet:landing_guide' and down_tok in txt for txt, _, k in r_align.alerts))
+
+                # Unconfirmed bindings never guess 'F' or 'X'
+                mon_un = PlanetaryFlightMonitor()
+                mon_un.update(_orb(lg_shown=False), altitude_m=45.0, landing_gear=True, now_mono=0.0, bindings=bindings_unconfirmed)
+                r_un = mon_un.update(
+                    _orb(lg_shown=True, lg_state=1, suitable=True, locked=True),
+                    altitude_m=30.0, landing_gear=True, hud_snap=_hud(speed='8', throttle_desired=0.20),
+                    now_mono=2.0, bindings=bindings_unconfirmed,
+                )
+                self.assertTrue(any(k == 'planet:landing_guide' and down_nokey in txt for txt, _, k in r_un.alerts))
+                self.assertTrue(any(k == 'planet:residual_throttle' and thr_nokey in txt for txt, _, k in r_un.alerts))
+
+    def test_runtime_poll_attitude_monitor_forwards_bindings(self):
+        import queue
+        import threading
+        from datetime import datetime, timezone
+        from elite_access.accessibility import AccessibilityEngine
+        from elite_access.attitude_monitor import AttitudeSpeechMonitor
+        from elite_access.runtime import ProductWorker
+        from elite_access.trace import Observation
+
+        now = datetime(2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc)
+        engine = AccessibilityEngine(now=lambda: now)
+        engine.consume(Observation('b', 's', 1, now.isoformat(), 'status', 'Status', {
+            'event': 'Status', 'timestamp': now.isoformat(),
+            'Flags': (1 << 24) | (1 << 21), 'BodyName': 'Dromi 3 a', 'Altitude': 40,
+        }))
+        w = ProductWorker.__new__(ProductWorker)
+        w.engine = engine
+        w.controller = SimpleNamespace(verbosity='normal')
+        w.provider = None
+        w.dashboard_gate = None
+        w.stop = threading.Event()
+        w._orbital_samples = queue.SimpleQueue()
+        w.attitude_monitor = AttitudeSpeechMonitor()
+        w.horizon_beacon = None
+        w.compass_align = None
+        w._horizon_error_announced = False
+        w._orbital_hud_live = False
+        w._orbital_monitor_active = True
+        w._orbital_hold_level = False
+        w._last_orbital_body_name = None
+        w._last_status_planetary_poll_mono = 0.0
+        w._is_game_foreground = lambda: True
+        w.bindings = {
+            'confirmed': True,
+            'actions_by_context': {'ship': {'DownThrustButton': [{'device': 'Keyboard', 'key': 'Key_V'}]}},
+        }
+        seen_bindings: list[object] = []
+
+        def _fake_update(*_args, **kwargs):
+            seen_bindings.append(kwargs.get('bindings'))
+            return SimpleNamespace(alerts=(), terrain_ready_chime=False, hold_level=False)
+
+        w.planetary_monitor = SimpleNamespace(update=_fake_update)
+        w.deliver = lambda _msgs: None
+        w.record = lambda *_a: None
+
+        # 1. Orbital sample path forwards w.bindings
+        w._orbital_samples.put(_orb(lg_shown=True, lg_state=1, suitable=True, locked=True))
+        w._poll_attitude_monitor()
+        # 2. Status-only fallback path (no orbital sample) also forwards w.bindings
+        w._last_status_planetary_poll_mono = 0.0
+        w._poll_attitude_monitor()
+
+        self.assertEqual(len(seen_bindings), 2)
+        self.assertIs(seen_bindings[0], w.bindings)
+        self.assertIs(seen_bindings[1], w.bindings)
+
+    def test_rejects_bool_altitude_and_invalid_gravity_and_lock_ratio_inputs(self):
+        for bad_alt in (True, False, float('nan'), float('inf'), float('-inf')):
+            with self.subTest(bad_alt=bad_alt):
+                mon = PlanetaryFlightMonitor()
+                mon.update(_orb(pitch=0.0), altitude_m=bad_alt, landing_gear=False, now_mono=0.0)
+                res = mon.update(_orb(pitch=0.0), altitude_m=bad_alt, landing_gear=False, now_mono=1.0)
+                self.assertFalse(any(k == 'planet:landing_gear' for _, _, k in res.alerts))
+
+        for bad_grav in (True, False, float('nan'), float('inf'), float('-inf'), -0.5):
+            with self.subTest(bad_grav=bad_grav):
+                mon = PlanetaryFlightMonitor()
+                res = mon.update(
+                    _orb(gravity_g=bad_grav), body_name='Dromi 3 a', altitude_m=150.0, now_mono=1.0,
+                )
+                self.assertFalse(any(k == 'planet:gravity' for _, _, k in res.alerts))
+
+        for bad_ratio in (True, False, float('nan'), float('inf'), float('-inf'), -0.5):
+            with self.subTest(bad_ratio=bad_ratio):
+                mon = PlanetaryFlightMonitor()
+                mon.update(
+                    _orb(lg_shown=True, lg_state=2, pitch_lock_ratio=bad_ratio, roll_lock_ratio=0.2),
+                    altitude_m=30.0, landing_gear=True, now_mono=0.0,
+                )
+                res = mon.update(
+                    _orb(lg_shown=True, lg_state=2, pitch_lock_ratio=bad_ratio, roll_lock_ratio=0.2),
+                    altitude_m=28.0, landing_gear=True,
+                    hud_snap=_hud(speed='5', throttle_desired=bad_ratio), now_mono=3.0,
+                )
+                self.assertFalse(any(k in ('planet:landing_align_near', 'planet:residual_throttle') for _, _, k in res.alerts))
+
+        for bad_pitch in (True, False, float('nan'), float('inf'), float('-inf')):
+            with self.subTest(bad_pitch=bad_pitch):
+                mon = PlanetaryFlightMonitor()
+                mon.update(_orb(pitch=bad_pitch), altitude_m=300.0, supercruise=True, now_mono=0.0)
+                res = mon.update(_orb(pitch=bad_pitch), altitude_m=200.0, supercruise=False, hud_snap=_hud(speed='120'), now_mono=1.0)
+                self.assertFalse(any(k in ('planet:pull_up', 'planet:too_steep', 'planet:too_shallow') for _, _, k in res.alerts))
+
+        # Touchdown (eff_state == 5) suppresses planet:landing_gear even on 1-tick Status.json gear lag
+        mon_td = PlanetaryFlightMonitor()
+        mon_td.update(_orb(lg_shown=True, lg_state=1, suitable=True, locked=True), altitude_m=5.0, landing_gear=True, now_mono=0.0)
+        res_td = mon_td.update(_orb(lg_shown=True, lg_state=5, suitable=True, locked=True), altitude_m=0.0, landing_gear=False, now_mono=1.0)
+        self.assertTrue(any(k == 'planet:landing_guide' for _, _, k in res_td.alerts))
+        self.assertFalse(any(k == 'planet:landing_gear' for _, _, k in res_td.alerts))
 
 
 if __name__ == '__main__':

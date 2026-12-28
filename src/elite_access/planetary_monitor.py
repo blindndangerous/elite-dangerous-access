@@ -14,12 +14,14 @@ debounced cockpit-instrument cues without injecting any flight controls:
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import math
 import re
 import time
 from typing import Any
 
+from .combat_arbiter import format_bound_action
 from .flight_monitor import parse_distance_km
 from .i18n import pick, t
 
@@ -40,6 +42,10 @@ DIVE_SLOPE_ENTER_MIN_DEG = 32.0
 DIVE_SLOPE_ENTER_MAX_DEG = 48.0
 DIVE_SLOPE_HOLD_MIN_DEG = 25.0
 DIVE_SLOPE_HOLD_MAX_DEG = 52.0
+LOCK_RATIO_NEAR_THRESHOLD = 0.75
+LOCK_RATIO_AXIS_THRESHOLD = 0.80
+LOCK_RATIO_AXIS_LOW = 0.65
+LOCK_RATIO_HYSTERESIS_RESET = 0.55
 
 
 def compute_glide_slope_deg(altitude_m: float | None, target_dist_km: float | None) -> float | None:
@@ -137,6 +143,11 @@ class PlanetaryFlightMonitor:
         self._prev_suitable = False
         self._last_lg_announce_at = -999.0
         self._last_terrain_chime_at = -999.0
+        self._last_lock_cue_at = -999.0
+        self._last_lock_cue_kind: str | None = None
+        self._last_gear_warn_at = -999.0
+        self._gear_warn_armed = True
+        self._last_residual_throttle_warn_at = -999.0
 
     @staticmethod
     def _clean_landing_feedback(raw: Any) -> str:
@@ -146,6 +157,25 @@ class PlanetaryFlightMonitor:
         if not cleaned or cleaned.startswith('$') or cleaned.startswith('&'):
             return ''
         return cleaned
+
+    @staticmethod
+    def _format_down_thrust_cue(bindings: Mapping[str, Any] | None) -> str:
+        if bindings is None:
+            return pick(
+                '착륙 가능 지형, 수평 정렬 완료, F 키로 천천히 하강하세요',
+                'Suitable terrain, ship aligned, hold F to descend slowly',
+            )
+        down_key = format_bound_action(bindings, 'DownThrustButton')
+        if down_key:
+            return t(
+                '착륙 가능 지형, 수평 정렬 완료, {key} 키로 천천히 하강하세요',
+                'Suitable terrain, ship aligned, hold {key} to descend slowly',
+                key=down_key,
+            )
+        return pick(
+            '착륙 가능 지형, 수평 정렬 완료, 하강 스러스터로 천천히 하강하세요',
+            'Suitable terrain, ship aligned, use downward thrusters to descend slowly',
+        )
 
     def update(
         self,
@@ -164,12 +194,17 @@ class PlanetaryFlightMonitor:
         compass_snap: Any | None = None,
         verbosity: str = 'normal',
         now_mono: float | None = None,
+        bindings: Mapping[str, Any] | None = None,
     ) -> PlanetaryCueResult:
         if docked or landed:
             self.reset()
             return PlanetaryCueResult()
         orbital_active = bool(orbital_snap is not None and getattr(orbital_snap, 'active', False))
-        alt_m = float(altitude_m) if isinstance(altitude_m, (int, float)) and math.isfinite(altitude_m) else None
+        alt_m = (
+            float(altitude_m)
+            if isinstance(altitude_m, (int, float)) and not isinstance(altitude_m, bool) and math.isfinite(altitude_m)
+            else None
+        )
         if not orbital_active and alt_m is None:
             # Keep _gravity_announced_body across transient HUD dropouts so we never
             # spam gravity briefings; full resets happen on Docked/Landed/LeaveBody/Jump.
@@ -181,18 +216,40 @@ class PlanetaryFlightMonitor:
         terrain_chime = False
 
         if orbital_active:
-            pitch_deg = getattr(orbital_snap, 'pitch_deg', None)
+            raw_pitch = getattr(orbital_snap, 'pitch_deg', None)
+            pitch_deg = (
+                float(raw_pitch)
+                if isinstance(raw_pitch, (int, float)) and not isinstance(raw_pitch, bool) and math.isfinite(raw_pitch)
+                else None
+            )
             raw_roll = getattr(orbital_snap, 'roll_deg', None)
             roll_deg = (
                 float(raw_roll)
                 if isinstance(raw_roll, (int, float)) and not isinstance(raw_roll, bool) and math.isfinite(raw_roll)
                 else None
             )
-            gravity_g = getattr(orbital_snap, 'gravity_g', None)
+            raw_g = getattr(orbital_snap, 'gravity_g', None)
+            gravity_g = (
+                float(raw_g)
+                if isinstance(raw_g, (int, float)) and not isinstance(raw_g, bool) and math.isfinite(raw_g) and raw_g >= 0.0
+                else None
+            )
             lg_shown = bool(getattr(orbital_snap, 'landing_guide_shown', False))
             lg_state = int(getattr(orbital_snap, 'landing_guide_state', 0) or 0)
             suitable = bool(getattr(orbital_snap, 'suitable_terrain', False))
             lg_locked = bool(getattr(orbital_snap, 'landing_locked', False))
+            raw_plr = getattr(orbital_snap, 'pitch_lock_ratio', None)
+            raw_rlr = getattr(orbital_snap, 'roll_lock_ratio', None)
+            pitch_lock_ratio = (
+                max(0.0, min(1.0, float(raw_plr)))
+                if isinstance(raw_plr, (int, float)) and not isinstance(raw_plr, bool) and math.isfinite(raw_plr)
+                else None
+            )
+            roll_lock_ratio = (
+                max(0.0, min(1.0, float(raw_rlr)))
+                if isinstance(raw_rlr, (int, float)) and not isinstance(raw_rlr, bool) and math.isfinite(raw_rlr)
+                else None
+            )
             lg_feedback = self._clean_landing_feedback(getattr(orbital_snap, 'landing_feedback', None))
         else:
             pitch_deg = None
@@ -202,6 +259,8 @@ class PlanetaryFlightMonitor:
             lg_state = 0
             suitable = False
             lg_locked = False
+            pitch_lock_ratio = None
+            roll_lock_ratio = None
             lg_feedback = ''
 
         is_inverted = roll_deg is not None and abs(roll_deg) > 90.0
@@ -213,9 +272,13 @@ class PlanetaryFlightMonitor:
 
         raw_dist = None
         speed_ms = None
+        throttle_desired = None
         if hud_snap is not None:
             raw_dist = getattr(hud_snap, 'cruise_distance', None) or getattr(hud_snap, 'target_distance', None)
             speed_ms = parse_normal_speed_ms(getattr(hud_snap, 'speed_text', None))
+            raw_thr = getattr(hud_snap, 'throttle_desired', None)
+            if isinstance(raw_thr, (int, float)) and not isinstance(raw_thr, bool) and math.isfinite(raw_thr):
+                throttle_desired = float(raw_thr)
         target_dist_km = parse_distance_km(raw_dist) if raw_dist else None
 
         compass_in_front = None
@@ -333,6 +396,10 @@ class PlanetaryFlightMonitor:
             self._alt_ref_m = alt_m
             self._alt_ref_mono = now if alt_m is not None else None
             self._observed_descent_mps = None
+        if supercruise or glide_mode:
+            self._last_lock_cue_kind = None
+            self._gear_warn_armed = True
+            self._last_residual_throttle_warn_at = -999.0
 
         # Track verified vertical descent rate (m/s, positive = descending) from Status.json altitude.
         if alt_m is not None:
@@ -356,7 +423,8 @@ class PlanetaryFlightMonitor:
             self._observed_descent_mps = None
 
         # 2. Normal-space climb-out & 2km mass-lock escape
-        if not supercruise and not glide_mode:
+        lg_eff_state = (1 if (suitable and lg_locked and lg_state == 0) else lg_state) if lg_shown else None
+        if not supercruise and not glide_mode and lg_eff_state != 5:
             if (prev_ml is True and mass_locked is False
                     and (alt_m is None or alt_m >= 1800.0)):
                 alerts.append((
@@ -665,6 +733,38 @@ class PlanetaryFlightMonitor:
             elif prev_alt is not None and alt_m > prev_alt + 15.0:
                 self._last_gpws_threshold = None
 
+        lg_eff_state = (1 if (suitable and lg_locked and lg_state == 0) else lg_state) if lg_shown else None
+        if not supercruise and not glide_mode and lg_eff_state != 5:
+            if landing_gear or (not lg_shown and not altitude_from_mean_radius and alt_m is not None and alt_m > 75.0):
+                self._gear_warn_armed = True
+            else:
+                low_gear_alt = not altitude_from_mean_radius and alt_m is not None and alt_m <= 50.0
+                climbing_out = (not lg_shown) and (
+                    (pitch_deg is not None and pitch_deg >= 15.0)
+                    or (self._observed_descent_mps is not None and self._observed_descent_mps <= -3.0)
+                    or (prev_alt is not None and alt_m is not None and alt_m > prev_alt + 2.0)
+                )
+                if (lg_shown or (low_gear_alt and not climbing_out)) and (
+                    (self._gear_warn_armed and (now - self._last_gear_warn_at) >= 4.0)
+                    or (now - self._last_gear_warn_at) >= 12.0
+                ):
+                    self._gear_warn_armed = False
+                    self._last_gear_warn_at = now
+                    gear_key = format_bound_action(bindings, 'LandingGearToggle')
+                    gear_msg = (
+                        t(
+                            '저고도 착륙 장치 미전개, {key} 키로 착륙 장치를 전개하세요',
+                            'Low altitude, landing gear retracted, press {key} to deploy',
+                            key=gear_key,
+                        )
+                        if gear_key
+                        else pick(
+                            '저고도 착륙 장치 미전개, 착륙 장치를 전개하세요',
+                            'Low altitude, landing gear retracted, deploy landing gear',
+                        )
+                    )
+                    alerts.append((gear_msg, WARNING, 'planet:landing_gear'))
+
         # 7. Manual surface landingGuide transitions + flat-terrain chime
         if lg_shown:
             if not suitable:
@@ -678,6 +778,7 @@ class PlanetaryFlightMonitor:
                 self._last_terrain_chime_at = now
                 terrain_chime = True
             cooldown_ok = (not self._prev_lg_shown or (now - self._last_lg_announce_at) >= 1.5)
+            emitted_lg_alert = False
             if lg_feedback:
                 if eff_state == 1:
                     fb_prio = FOCUS + 10
@@ -690,6 +791,7 @@ class PlanetaryFlightMonitor:
                         if verbosity != 'quiet' or fb_prio >= WARNING:
                             self._last_lg_announce_at = now
                             alerts.append((lg_feedback, fb_prio, 'planet:landing_guide'))
+                            emitted_lg_alert = True
                         self._prev_lg_shown = True
                         self._prev_lg_state = eff_state
                         self._prev_lg_feedback = lg_feedback
@@ -699,13 +801,7 @@ class PlanetaryFlightMonitor:
             else:
                 state_msg: tuple[str, int] | None = None
                 if eff_state == 1:
-                    state_msg = (
-                        pick(
-                            '착륙 가능 지형, 수평 정렬 완료, F 키로 천천히 하강하세요',
-                            'Suitable terrain, ship aligned, hold F to descend slowly',
-                        ),
-                        FOCUS + 10,
-                    )
+                    state_msg = (self._format_down_thrust_cue(bindings), FOCUS + 10)
                 elif eff_state == 2:
                     state_msg = (
                         pick('기체 기울기 과다, 수평을 맞추세요', 'Ship angle too steep, level out'),
@@ -735,17 +831,80 @@ class PlanetaryFlightMonitor:
                         if verbosity != 'quiet' or state_msg[1] >= WARNING:
                             self._last_lg_announce_at = now
                             alerts.append((state_msg[0], state_msg[1], 'planet:landing_guide'))
+                            emitted_lg_alert = True
                         self._prev_lg_shown = True
                         self._prev_lg_state = eff_state
                         self._prev_lg_feedback = None
                 else:
                     self._prev_lg_shown = True
                     self._prev_lg_feedback = None
+
+            if not supercruise and not glide_mode:
+                if lg_locked or eff_state in (1, 5):
+                    self._last_lock_cue_kind = None
+                elif eff_state in (0, 2):
+                    if ((pitch_lock_ratio is None or pitch_lock_ratio < LOCK_RATIO_HYSTERESIS_RESET)
+                            and (roll_lock_ratio is None or roll_lock_ratio < LOCK_RATIO_HYSTERESIS_RESET)):
+                        self._last_lock_cue_kind = None
+                    lock_kind: str | None = None
+                    lock_msg: str | None = None
+                    if pitch_lock_ratio is not None and roll_lock_ratio is not None:
+                        if pitch_lock_ratio >= LOCK_RATIO_NEAR_THRESHOLD and roll_lock_ratio >= LOCK_RATIO_NEAR_THRESHOLD:
+                            lock_kind = 'both'
+                            lock_msg = pick('수평 정렬 거의 완료, 자세를 유지하세요', 'Level alignment almost locked, hold steady')
+                        elif pitch_lock_ratio >= LOCK_RATIO_AXIS_THRESHOLD and roll_lock_ratio < LOCK_RATIO_AXIS_LOW:
+                            lock_kind = 'pitch'
+                            lock_msg = pick('피치 수평 근접, 롤을 수평으로 맞추세요', 'Pitch nearly level, level your roll')
+                        elif roll_lock_ratio >= LOCK_RATIO_AXIS_THRESHOLD and pitch_lock_ratio < LOCK_RATIO_AXIS_LOW:
+                            lock_kind = 'roll'
+                            lock_msg = pick('롤 수평 근접, 피치를 수평으로 맞추세요', 'Roll nearly level, level your pitch')
+                    elif pitch_lock_ratio is not None and pitch_lock_ratio >= LOCK_RATIO_AXIS_THRESHOLD:
+                        lock_kind = 'pitch_only'
+                        lock_msg = pick('피치 수평 근접', 'Pitch nearly level')
+                    elif roll_lock_ratio is not None and roll_lock_ratio >= LOCK_RATIO_AXIS_THRESHOLD:
+                        lock_kind = 'roll_only'
+                        lock_msg = pick('롤 수평 근접', 'Roll nearly level')
+                    if (lock_kind is not None and lock_msg is not None
+                            and verbosity != 'quiet' and not emitted_lg_alert
+                            and (now - self._last_lock_cue_at) >= 2.0
+                            and (lock_kind != self._last_lock_cue_kind or (now - self._last_lock_cue_at) >= 4.5)):
+                        self._last_lock_cue_at = now
+                        self._last_lock_cue_kind = lock_kind
+                        alerts.append((lock_msg, INFO, 'planet:landing_align_near'))
+
+                climbing_away = (
+                    (pitch_deg is not None and pitch_deg >= 15.0)
+                    or (self._observed_descent_mps is not None and self._observed_descent_mps <= -3.0)
+                )
+                near_surface = alt_m is None or (not altitude_from_mean_radius and alt_m <= 60.0)
+                residual_fwd = (
+                    (throttle_desired >= 0.08 and (speed_ms is None or speed_ms >= 2.0))
+                    if throttle_desired is not None
+                    else (speed_ms is not None and speed_ms >= 12.0)
+                )
+                if (eff_state not in (4, 5) and near_surface and not climbing_away
+                        and residual_fwd and (now - self._last_residual_throttle_warn_at) >= 8.0):
+                    self._last_residual_throttle_warn_at = now
+                    stop_key = format_bound_action(bindings, 'SetSpeedZero')
+                    thr_msg = (
+                        t(
+                            '접지 전 전진 스로틀이 남아 있습니다. {key} 키로 정지하세요',
+                            'Residual forward throttle before touchdown, press {key} to zero throttle',
+                            key=stop_key,
+                        )
+                        if stop_key
+                        else pick(
+                            '접지 전 전진 스로틀이 남아 있습니다. 스로틀을 0으로 줄이세요',
+                            'Residual forward throttle before touchdown, zero your throttle',
+                        )
+                    )
+                    alerts.append((thr_msg, WARNING, 'planet:residual_throttle'))
         elif orbital_active:
             self._prev_lg_shown = False
             self._prev_lg_state = None
             self._prev_lg_feedback = None
             self._prev_suitable = False
+            self._last_lock_cue_kind = None
 
         self._prev_alt_m = alt_m
         self._prev_target_dist_km = target_dist_km
