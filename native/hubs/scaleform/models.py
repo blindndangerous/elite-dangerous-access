@@ -341,6 +341,20 @@ class HudTelemetrySnapshot:
     target_module_name: str | None = None
     target_module_health: str | None = None
     legal_plate_text: str | None = None
+    mining_active: bool = False
+    mining_progress: float | None = None
+    mining_minigame_active: bool = False
+    mining_minigame_progress: float | None = None
+    mining_drill_state: int | None = None
+    mining_minigame_header: str | None = None
+    mining_minigame_footer: str | None = None
+    mining_density_header: str | None = None
+    mining_quality_header: str | None = None
+    mining_drill_controls: str | None = None
+    mining_prep_header: str | None = None
+    mining_prep_description: str | None = None
+    mining_extraction_succeeded: bool | None = None
+    mining_extraction_text: str | None = None
     validated: bool = False
     elapsed_ms: int = 0
     request_count: int = 0
@@ -374,6 +388,20 @@ class HudTelemetrySnapshot:
             'target_module_name': self.target_module_name,
             'target_module_health': self.target_module_health,
             'legal_plate_text': self.legal_plate_text,
+            'mining_active': self.mining_active,
+            'mining_progress': self.mining_progress,
+            'mining_minigame_active': self.mining_minigame_active,
+            'mining_minigame_progress': self.mining_minigame_progress,
+            'mining_drill_state': self.mining_drill_state,
+            'mining_minigame_header': self.mining_minigame_header,
+            'mining_minigame_footer': self.mining_minigame_footer,
+            'mining_density_header': self.mining_density_header,
+            'mining_quality_header': self.mining_quality_header,
+            'mining_drill_controls': self.mining_drill_controls,
+            'mining_prep_header': self.mining_prep_header,
+            'mining_prep_description': self.mining_prep_description,
+            'mining_extraction_succeeded': self.mining_extraction_succeeded,
+            'mining_extraction_text': self.mining_extraction_text,
             'validated': self.validated,
             'elapsed_ms': self.elapsed_ms,
             'request_count': self.request_count,
@@ -473,6 +501,20 @@ class ShipComputerSnapshot:
     headlocked_text: str | None = None
     tutorial_checklist: tuple[str, ...] = ()
     tutorial_control_info: str | None = None
+    material_scan_visible: bool = False
+    material_scan_remaining_header: str | None = None
+    material_scan_remaining_value: str | None = None
+    material_scan_details_header: str | None = None
+    material_scan_page: int | None = None
+    material_scan_total_pages: int | None = None
+    material_scan_rows: tuple[dict[str, str], ...] = ()
+    motherlode_detonation_visible: bool = False
+    motherlode_time_header: str | None = None
+    motherlode_time_value: str | None = None
+    motherlode_yield_header: str | None = None
+    motherlode_yield_status: str | None = None
+    motherlode_detonation_succeeded: bool | None = None
+    motherlode_detonation_text: str | None = None
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -499,6 +541,20 @@ class ShipComputerSnapshot:
             'headlocked_text': self.headlocked_text,
             'tutorial_checklist': list(self.tutorial_checklist),
             'tutorial_control_info': self.tutorial_control_info,
+            'material_scan_visible': self.material_scan_visible,
+            'material_scan_remaining_header': self.material_scan_remaining_header,
+            'material_scan_remaining_value': self.material_scan_remaining_value,
+            'material_scan_details_header': self.material_scan_details_header,
+            'material_scan_page': self.material_scan_page,
+            'material_scan_total_pages': self.material_scan_total_pages,
+            'material_scan_rows': [dict(item) for item in self.material_scan_rows],
+            'motherlode_detonation_visible': self.motherlode_detonation_visible,
+            'motherlode_time_header': self.motherlode_time_header,
+            'motherlode_time_value': self.motherlode_time_value,
+            'motherlode_yield_header': self.motherlode_yield_header,
+            'motherlode_yield_status': self.motherlode_yield_status,
+            'motherlode_detonation_succeeded': self.motherlode_detonation_succeeded,
+            'motherlode_detonation_text': self.motherlode_detonation_text,
             'validated': self.validated,
             'elapsed_ms': self.elapsed_ms,
             'request_count': self.request_count,
@@ -611,6 +667,11 @@ class TargetSightSnapshot:
     gunsight_lock_text: str | None = None
     missile_locking: bool = False
     missile_locked: bool = False
+    mining_marker_count: int = 0
+    mining_marker_highlighted: bool = False
+    mining_marker_ignored: bool = False
+    mining_marker_highlighted_count: int = 0
+    mining_marker_ignored_count: int = 0
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -621,6 +682,11 @@ class TargetSightSnapshot:
             'gunsight_lock_text': self.gunsight_lock_text,
             'missile_locking': self.missile_locking,
             'missile_locked': self.missile_locked,
+            'mining_marker_count': self.mining_marker_count,
+            'mining_marker_highlighted': self.mining_marker_highlighted,
+            'mining_marker_ignored': self.mining_marker_ignored,
+            'mining_marker_highlighted_count': self.mining_marker_highlighted_count,
+            'mining_marker_ignored_count': self.mining_marker_ignored_count,
         }
 
 

@@ -344,7 +344,7 @@ def _read_target_sights(
     root: dict,
     cache: UISessionCache | None,
 ) -> TargetSightSnapshot:
-    """Read active LeadingSight, SubTargetBox, Gunsight, and MissileGunsight indicators from TargetSightsApp."""
+    """Read active LeadingSight, SubTargetBox, Gunsight, MissileGunsight, and AsteroidMiningMarkersSmall indicators."""
     leading_sight_visible = False
     subtarget_box_visible = False
     gunsight_state: int | None = None
@@ -352,26 +352,47 @@ def _read_target_sights(
     gunsight_lock_text: str | None = None
     missile_locking = False
     missile_locked = False
+    mining_marker_count = 0
+    mining_marker_highlighted = False
+    mining_marker_ignored = False
+    mining_marker_highlighted_count = 0
+    mining_marker_ignored_count = 0
 
     seen_addrs: set[int] = set()
+    seen_cont_addrs: set[int] = set()
     ind_conts = _batch_refs(
-        graph, root, ('_largeIndicators', '_mediumIndicators', '_smallIndicators'),
+        graph, root, ('_largeIndicators', '_mediumIndicators', '_smallIndicators', '_indicatorPool'),
         cache, single_fn=_read_reference_fast,
     )
-    for cont_fld in ('_largeIndicators', '_mediumIndicators', '_smallIndicators'):
+    scan_containers: list[tuple[dict, int]] = []
+    for cont_fld in ('_largeIndicators', '_mediumIndicators', '_smallIndicators', '_indicatorPool'):
         cont_ref = ind_conts.get(cont_fld)
         if cont_ref is None or cont_ref.get('own_visible') is False:
             continue
         cont_node = _display_node_for_ref(graph, cont_ref)
-        if cont_node is None:
-            continue
+        if cont_node is not None:
+            caddr = cont_node.get('address')
+            if caddr and caddr not in seen_cont_addrs:
+                seen_cont_addrs.add(caddr)
+                scan_containers.append((cont_node, 128 if cont_fld == '_indicatorPool' else 96))
+        if cont_fld != '_indicatorPool':
+            pool_ref = _read_reference_fast(graph, cont_ref, '_indicatorPool', cache)
+            if pool_ref is not None and pool_ref.get('own_visible') is not False:
+                pool_node = _display_node_for_ref(graph, pool_ref)
+                if pool_node is not None:
+                    paddr = pool_node.get('address')
+                    if paddr and paddr not in seen_cont_addrs:
+                        seen_cont_addrs.add(paddr)
+                        scan_containers.append((pool_node, 128))
+
+    for cont_node, max_children in scan_containers:
         try:
             children = graph.menu.children(cont_node)
         except (NativeReadError, UIReadAborted, PacketAnchorChanged):
             raise
         except Exception:
             continue
-        for ch in children[:48]:
+        for ch in children[:max_children]:
             addr = ch.get('address')
             if (not addr or addr in seen_addrs
                     or ch.get('own_visible') is not True
@@ -388,6 +409,21 @@ def _read_target_sights(
                 continue
             if ind_cls == 'SubTargetBox' or 'SubTargetBox' in ind_cls:
                 subtarget_box_visible = True
+                continue
+            if ind_cls == 'AsteroidMiningMarkersSmall' or 'AsteroidMiningMarkers' in ind_cls:
+                mining_marker_count += 1
+                hb_refs = _batch_refs(
+                    graph, ind_obj, ('highlightBox', 'highlightBoxIgnored'),
+                    cache, single_fn=_read_reference_fast,
+                )
+                hb_ref = hb_refs.get('highlightBox')
+                hbi_ref = hb_refs.get('highlightBoxIgnored')
+                if hb_ref is not None and hb_ref.get('own_visible') is True:
+                    mining_marker_highlighted = True
+                    mining_marker_highlighted_count += 1
+                if hbi_ref is not None and hbi_ref.get('own_visible') is True:
+                    mining_marker_ignored = True
+                    mining_marker_ignored_count += 1
                 continue
 
             is_missile = ind_cls == 'MissileGunsight' or 'MissileGunsight' in ind_cls
@@ -448,6 +484,11 @@ def _read_target_sights(
         gunsight_lock_text=gunsight_lock_text,
         missile_locking=missile_locking,
         missile_locked=missile_locked,
+        mining_marker_count=mining_marker_count,
+        mining_marker_highlighted=mining_marker_highlighted,
+        mining_marker_ignored=mining_marker_ignored,
+        mining_marker_highlighted_count=mining_marker_highlighted_count,
+        mining_marker_ignored_count=mining_marker_ignored_count,
     )
 
 

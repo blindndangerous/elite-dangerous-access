@@ -237,6 +237,119 @@ def _read_target_combat_details(
     return t_sh_state, t_sh_pct, t_hull_text, tuple(t_info_lines), t_mod_name, t_mod_health, legal_text
 
 
+def _read_target_mining_details(
+    graph: DiscoveryPacket,
+    content: dict,
+    cache: UISessionCache | None = None,
+    *,
+    tgt_sub: Any = _UNSET,
+) -> tuple[
+    bool,
+    float | None,
+    bool,
+    float | None,
+    int | None,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    bool | None,
+    str | None,
+]:
+    """Read visibility-gated TargetPanel.miningInfoContainer and DisplacementMissileMiniGame state."""
+    empty = (False, None, False, None, None, None, None, None, None, None, None, None, None, None)
+    if tgt_sub is _UNSET:
+        tgt_sub = _read_reference_fast(graph, content, 'targetPanel', cache)
+    if tgt_sub is None or tgt_sub.get('own_visible') is False:
+        return empty
+
+    mc_sub = _read_reference_fast(graph, tgt_sub, 'miningInfoContainer', cache)
+    if mc_sub is None or mc_sub.get('own_visible') is not True:
+        return empty
+
+    mining_active = True
+    mining_progress: float | None = None
+    mp_val = _read_number_field(graph, mc_sub, '_miningProgress', cache)
+    if isinstance(mp_val, (int, float)) and not isinstance(mp_val, bool) and math.isfinite(mp_val) and 0.0 <= mp_val <= 100.0:
+        mining_progress = round(float(mp_val), 4)
+
+    mining_minigame_active = False
+    mining_minigame_progress: float | None = None
+    mining_drill_state: int | None = None
+    mining_minigame_header: str | None = None
+    mining_minigame_footer: str | None = None
+    mining_density_header: str | None = None
+    mining_quality_header: str | None = None
+    mining_drill_controls: str | None = None
+    mining_prep_header: str | None = None
+    mining_prep_description: str | None = None
+    mining_extraction_succeeded: bool | None = None
+    mining_extraction_text: str | None = None
+
+    dm_sub = _read_reference_fast(graph, mc_sub, '_displacementMissileMiniGame', cache)
+    if dm_sub is not None and dm_sub.get('own_visible') is True:
+        mining_minigame_active = True
+        dm_vals = _batch_fields(
+            graph,
+            dm_sub,
+            (('_currentProgress', 'number'), ('_currentDrillState', 'uint32')),
+            cache,
+            single_fn=_read_field_fast,
+            number_fn=_read_number_field,
+        )
+        cur_prog = dm_vals.get('_currentProgress')
+        if (isinstance(cur_prog, (int, float)) and not isinstance(cur_prog, bool)
+                and math.isfinite(cur_prog) and 0.0 <= cur_prog <= 100.0):
+            mining_minigame_progress = round(float(cur_prog), 4)
+        drill_st = dm_vals.get('_currentDrillState')
+        if type(drill_st) is int and drill_st in (0, 1):
+            mining_drill_state = drill_st
+
+        mining_minigame_header = _read_text_ref(graph, dm_sub, 'headerLabel', cache)
+        mining_minigame_footer = _read_text_ref(graph, dm_sub, 'footerLabel', cache)
+        mining_density_header = _read_text_ref(graph, dm_sub, 'densityHeaderLabel', cache)
+        mining_quality_header = _read_text_ref(graph, dm_sub, 'qualityHeaderLabel', cache)
+        mining_drill_controls = _read_text_ref(graph, dm_sub, 'drillControlsLabel', cache)
+        mining_prep_header = _read_text_ref(graph, dm_sub, 'miningPreparationHeaderLabel', cache)
+        mining_prep_description = _read_text_ref(graph, dm_sub, 'miningPreparationDescriptionLabel', cache)
+
+        anim_refs = _batch_refs(
+            graph,
+            dm_sub,
+            ('resourceExtractionSuccesfulAnim', 'resourceExtractionFailedAnim'),
+            cache,
+            single_fn=_read_reference_fast,
+        )
+        succ_ref = anim_refs.get('resourceExtractionSuccesfulAnim')
+        fail_ref = anim_refs.get('resourceExtractionFailedAnim')
+        if succ_ref is not None and succ_ref.get('own_visible') is True:
+            mining_extraction_succeeded = True
+            mining_extraction_text = _read_text_ref(graph, succ_ref, 'text', cache)
+        elif fail_ref is not None and fail_ref.get('own_visible') is True:
+            mining_extraction_succeeded = False
+            mining_extraction_text = _read_text_ref(graph, fail_ref, 'text', cache)
+
+    return (
+        mining_active,
+        mining_progress,
+        mining_minigame_active,
+        mining_minigame_progress,
+        mining_drill_state,
+        mining_minigame_header,
+        mining_minigame_footer,
+        mining_density_header,
+        mining_quality_header,
+        mining_drill_controls,
+        mining_prep_header,
+        mining_prep_description,
+        mining_extraction_succeeded,
+        mining_extraction_text,
+    )
+
+
 
 def _parse_percent_value(text: str | None) -> float | None:
     if not isinstance(text, str):
@@ -273,7 +386,8 @@ def read_hud_telemetry(
     need_speed = topic in ('all', 'speed', 'summary')
     need_distance = topic in ('all', 'distance', 'summary')
     need_target_combat = topic in ('all', 'combat', 'target')
-    need_target_summary = need_distance or need_target_combat
+    need_mining = topic in ('all', 'mining', 'target')
+    need_target_summary = need_distance or need_target_combat or need_mining
     need_vitals = topic in ('all', 'vitals')
     need_heat = topic in ('all', 'vitals', 'summary')
     need_docking = topic in ('all', 'summary', 'docking')
@@ -315,6 +429,20 @@ def read_hud_telemetry(
     target_module_name: str | None = None
     target_module_health: str | None = None
     legal_plate_text: str | None = None
+    mining_active = False
+    mining_progress: float | None = None
+    mining_minigame_active = False
+    mining_minigame_progress: float | None = None
+    mining_drill_state: int | None = None
+    mining_minigame_header: str | None = None
+    mining_minigame_footer: str | None = None
+    mining_density_header: str | None = None
+    mining_quality_header: str | None = None
+    mining_drill_controls: str | None = None
+    mining_prep_header: str | None = None
+    mining_prep_description: str | None = None
+    mining_extraction_succeeded: bool | None = None
+    mining_extraction_text: str | None = None
     packet_end = None
     failed = False
 
@@ -326,6 +454,12 @@ def read_hud_telemetry(
         nonlocal docking_info_text, docking_speed_text, docking_speed_correct, docking_speed_too_fast
         nonlocal target_shield_state, target_shield_pct, target_hull_text, target_info_lines
         nonlocal target_module_name, target_module_health, legal_plate_text
+        nonlocal mining_active, mining_progress, mining_minigame_active
+        nonlocal mining_minigame_progress, mining_drill_state
+        nonlocal mining_minigame_header, mining_minigame_footer
+        nonlocal mining_density_header, mining_quality_header, mining_drill_controls
+        nonlocal mining_prep_header, mining_prep_description
+        nonlocal mining_extraction_succeeded, mining_extraction_text
 
         crefs = _batch_refs(graph, root, ('_content', 'content'), cache, single_fn=_read_reference_fast)
         content = crefs.get('_content') or crefs.get('content')
@@ -444,6 +578,24 @@ def read_hud_telemetry(
                 target_module_health,
                 legal_plate_text,
             ) = _read_target_combat_details(graph, content, cache, content_refs=content_refs)
+
+        if need_mining:
+            (
+                mining_active,
+                mining_progress,
+                mining_minigame_active,
+                mining_minigame_progress,
+                mining_drill_state,
+                mining_minigame_header,
+                mining_minigame_footer,
+                mining_density_header,
+                mining_quality_header,
+                mining_drill_controls,
+                mining_prep_header,
+                mining_prep_description,
+                mining_extraction_succeeded,
+                mining_extraction_text,
+            ) = _read_target_mining_details(graph, content, cache, tgt_sub=content_refs.get('targetPanel'))
 
         if need_distance:
             cr_sub = content_refs.get('cruisePanel')
@@ -644,6 +796,20 @@ def read_hud_telemetry(
         target_module_name=target_module_name,
         target_module_health=target_module_health,
         legal_plate_text=legal_plate_text,
+        mining_active=mining_active,
+        mining_progress=mining_progress,
+        mining_minigame_active=mining_minigame_active,
+        mining_minigame_progress=mining_minigame_progress,
+        mining_drill_state=mining_drill_state,
+        mining_minigame_header=mining_minigame_header,
+        mining_minigame_footer=mining_minigame_footer,
+        mining_density_header=mining_density_header,
+        mining_quality_header=mining_quality_header,
+        mining_drill_controls=mining_drill_controls,
+        mining_prep_header=mining_prep_header,
+        mining_prep_description=mining_prep_description,
+        mining_extraction_succeeded=mining_extraction_succeeded,
+        mining_extraction_text=mining_extraction_text,
         validated=True,
         elapsed_ms=packet_end.get('elapsed_ms', 0),
         request_count=io.count,
