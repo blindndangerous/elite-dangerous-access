@@ -21,6 +21,7 @@ from .desktop import Desktop, DesktopCancelled
 from .environment import discover_install
 from .keyboard_preset import apply_keyboard_preset, keyboard_preset_status, restore_keyboard_preset
 from .launcher_settings import LauncherSettings, load_launcher_settings, save_launcher_settings
+from .launcher_uia_proxy import classify_install_source, format_open_launcher_log, launching_phase_label
 from .launcher_sync_helpers import (
     PHASE_LABELS_KR,
     VERBOSITY_LABELS_KR,
@@ -77,6 +78,7 @@ class LauncherSnapshot:
     status_text: str
     log_lines: tuple[str, ...]
     active_or_waiting: bool
+    install_source: str = 'unknown'
 
 
 def _default_worker_factory(config: dict, *, on_state_change=None):
@@ -136,6 +138,7 @@ class LauncherController:
         self._preset_ship_name: str | None = None
         self._last_error_code: str | None = None
         self._last_error_detail: str | None = None
+        self._install_source: str = 'unknown'
         self._logs: deque[str] = deque(maxlen=80)
 
         self._desired_active = False
@@ -204,6 +207,7 @@ class LauncherController:
             preset_ship = str(raw_ship) if isinstance(raw_ship, str) and raw_ship else None
         except Exception:
             pass
+        self.refresh_install_source(notify=False)
         with self._lock:
             self._game_detected = bool(found)
             self._game_pid = found[0].get('pid') if len(found) == 1 else None
@@ -211,6 +215,23 @@ class LauncherController:
             self._preset_ship_name = preset_ship
         if notify:
             self._emit_update()
+
+    @property
+    def install_source(self) -> str:
+        with self._lock:
+            return self._install_source
+
+    def refresh_install_source(self, *, notify: bool = False) -> str:
+        try:
+            source = classify_install_source(self._discover_install_fn(self._settings.install_root))
+        except Exception:
+            source = 'unknown'
+        with self._lock:
+            changed = source != self._install_source
+            self._install_source = source
+        if notify and changed:
+            self._emit_update()
+        return source
 
     def _safe_find_games(self) -> list[dict]:
         try:
@@ -221,8 +242,8 @@ class LauncherController:
 
     def snapshot(self) -> LauncherSnapshot:
         with self._lock:
-            phase = self._phase
-            label = phase_label(phase)
+            phase, install_source = self._phase, self._install_source
+            label = launching_phase_label(install_source) if phase == 'launching_game' and install_source in ('epic', 'standalone') else phase_label(phase)
             nvda_status = self._format_nvda_status_locked()
             last_error = self._format_last_error_locked()
             status_text = render_launcher_status_text(
@@ -256,6 +277,7 @@ class LauncherController:
                 status_text=status_text,
                 log_lines=tuple(self._logs),
                 active_or_waiting=active_or_waiting,
+                install_source=install_source,
             )
 
     def start(self) -> None:
@@ -467,26 +489,23 @@ class LauncherController:
             self._phase = 'launching_game'
             self._clear_error_locked()
             self._launch_stop.clear()
-            self._launch_thread = threading.Thread(
-                target=self._run_steam_launch, name='launcher-steam-start', daemon=True,
-            )
+            install_source = self._install_source
+            self._launch_thread = threading.Thread(target=self._run_steam_launch, name='launcher-steam-start', daemon=True)
             self._launch_thread.start()
-        self._append_log(
-            i18n.pick(
-                'Steam으로 Elite Dangerous 런처 열기를 요청했습니다.',
-                'Requested opening Elite Dangerous Launcher via Steam.',
-            ),
-        )
+        self._append_log(format_open_launcher_log(install_source))
         self._emit_update()
         return True
 
     def launch_game_via_steam(self) -> bool:
-        """Backward-compatible alias for opening the Elite Dangerous Launcher via Steam."""
+        """Backward-compatible alias for opening the Elite Dangerous Launcher."""
         return self.open_launcher_via_steam()
 
     def _run_steam_launch(self) -> None:
         try:
             install = self._discover_install_fn(self._settings.install_root)
+            detected_source = classify_install_source(install)
+            with self._lock:
+                self._install_source = detected_source
             desktop = self._desktop_factory(self.project)
             with self._launcher_uia_lock:
                 if self._launch_stop.is_set():

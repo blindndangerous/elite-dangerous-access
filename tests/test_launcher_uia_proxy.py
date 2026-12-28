@@ -29,6 +29,7 @@ from elite_access.launcher_uia_proxy import (
     LauncherPrimaryButton,
     LauncherUiState,
     LauncherUiaProxy,
+    classify_install_source,
     format_launcher_state_summary,
     is_allowlisted_primary_action_label,
     option_display_label,
@@ -202,6 +203,44 @@ class LauncherUiaProxyTests(unittest.TestCase):
             self.assertTrue(option_display_label(pid, lang='en'))
         self.assertEqual(option_display_label('UNKNOWN_ID', 'Fallback Label', lang='en'), 'Fallback Label')
 
+    def test_install_source_classification_and_summary_wording_ko_and_en(self):
+        self.assertEqual(classify_install_source(None), 'unknown')
+        self.assertEqual(classify_install_source({'launcher': r'C:\Games\EDLaunch.exe'}), 'unknown')
+        self.assertEqual(
+            classify_install_source({'install_root': r'C:\Steam\steamapps\common\Elite', 'steam_build_id': '123'}),
+            'steam',
+        )
+        self.assertEqual(
+            classify_install_source({'install_root': r'D:\SteamLib\steamapps\common\Elite', 'steam_build_id': None}),
+            'steam',
+        )
+        self.assertEqual(
+            classify_install_source(
+                {'install_root': r'D:\Games\ED', 'steam_build_id': None},
+                epic_roots_fn=lambda: [Path(r'D:\Games\ED')],
+            ),
+            'epic',
+        )
+        self.assertEqual(
+            classify_install_source(
+                {'install_root': r'C:\Frontier\EDLaunch', 'steam_build_id': None},
+                epic_roots_fn=lambda: [],
+            ),
+            'standalone',
+        )
+
+        for src, expected_sub in (('epic', 'Epic Games'), ('standalone', 'Standalone')):
+            for lang in ('ko', 'en'):
+                nr = format_launcher_state_summary(LauncherUiState(page='not_running'), install_source=src, lang=lang)
+                self.assertIn(expected_sub, nr)
+                self.assertNotIn('Steam', nr)
+                lg = format_launcher_state_summary(
+                    LauncherUiState(page='front', login_required=True),
+                    install_source=src,
+                    lang=lang,
+                )
+                self.assertNotIn('Steam', lg)
+
     def test_proxy_read_state_returns_not_running_when_launcher_absent(self):
         proxy = LauncherUiaProxy(self.project, process_lister=lambda _exe: [])
         state = proxy.read_state()
@@ -307,6 +346,7 @@ class EliteLauncherTabsTests(unittest.TestCase):
                     self._assert_unique_mnemonics(
                         [
                             tabs.btn_primary,
+                            tabs.btn_refresh_versions,
                             tabs.btn_check_updates,
                             tabs.btn_validate,
                             tabs.btn_focus_login,
@@ -365,6 +405,7 @@ class EliteLauncherTabsTests(unittest.TestCase):
                         self._assert_unique_mnemonics(
                             [
                                 tabs.btn_primary,
+                                tabs.btn_refresh_versions,
                                 tabs.btn_check_updates,
                                 tabs.btn_validate,
                                 tabs.btn_focus_login,
@@ -1060,6 +1101,7 @@ class EliteLauncherTabsTests(unittest.TestCase):
                         self._assert_unique_mnemonics(
                             [
                                 tabs.btn_primary,
+                                tabs.btn_refresh_versions,
                                 tabs.btn_check_updates,
                                 tabs.btn_validate,
                                 tabs.btn_focus_login,

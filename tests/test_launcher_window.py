@@ -107,43 +107,61 @@ class LauncherWindowTests(unittest.TestCase):
             preset_status_fn=lambda **_kw: {'active': False, 'ship_preset': 'KeyboardMouseOnly'},
             preset_apply_fn=lambda **_kw: {'active': True, 'ship_preset': 'EliteAccessKeyboard'},
             preset_restore_fn=lambda **_kw: {'active': False, 'ship_preset': 'KeyboardMouseOnly'},
+            discover_install_fn=lambda _root=None: (_ for _ in ()).throw(RuntimeError('none')),
         )
         self.addCleanup(self.controller.shutdown)
 
     def _assert_unique_mnemonics(self, frame: LauncherFrame) -> None:
-        controls = [
-            frame.btn_toggle,
-            frame.btn_reconnect,
-            frame.btn_restart,
-            frame.btn_exit,
-            frame.lbl_verbosity,
-            frame.lbl_language,
-            frame.lbl_audio_volume,
-            frame.chk_horizon,
-            frame.chk_proximity,
-            frame.chk_post_jump,
-            frame.chk_mining_sonar,
-            frame.chk_auto_attach,
-            frame.chk_eddn,
-            frame.chk_auto_check_updates,
-            frame.btn_preset_apply,
-            frame.btn_preset_restore,
-            frame.btn_speech_test,
-            frame.btn_help,
-            frame.btn_check_update,
-        ]
-        seen: dict[str, str] = {}
-        for ctrl in controls:
-            label = ctrl.GetLabel()
-            mnemonic = _extract_mnemonic(label)
-            self.assertIsNotNone(mnemonic, f'Missing mnemonic in label: {label!r}')
-            assert mnemonic is not None
-            self.assertNotIn(
-                mnemonic,
-                seen,
-                f'Duplicate mnemonic &{mnemonic}: {label!r} conflicts with {seen.get(mnemonic)!r}',
-            )
-            seen[mnemonic] = label
+        tab_groups = (
+            (
+                'mod',
+                [
+                    frame.btn_toggle,
+                    frame.btn_reconnect,
+                    frame.btn_restart,
+                    frame.btn_exit,
+                    frame.lbl_verbosity,
+                    frame.lbl_language,
+                    frame.lbl_audio_volume,
+                    frame.chk_horizon,
+                    frame.chk_proximity,
+                    frame.chk_post_jump,
+                    frame.chk_mining_sonar,
+                    frame.chk_auto_attach,
+                    frame.chk_eddn,
+                    frame.chk_auto_check_updates,
+                    frame.btn_preset_apply,
+                    frame.btn_preset_restore,
+                    frame.btn_speech_test,
+                    frame.btn_help,
+                    frame.btn_check_update,
+                ],
+            ),
+            (
+                'launcher_controls',
+                [
+                    frame.launcher_tabs.btn_primary,
+                    frame.launcher_tabs.btn_refresh_versions,
+                    frame.launcher_tabs.btn_check_updates,
+                    frame.launcher_tabs.btn_validate,
+                    frame.launcher_tabs.btn_focus_login,
+                ],
+            ),
+            ('launcher_settings', [frame.launcher_tabs.btn_apply_lang]),
+        )
+        for scope, controls in tab_groups:
+            seen: dict[str, str] = {}
+            for ctrl in controls:
+                label = ctrl.GetLabel()
+                mnemonic = _extract_mnemonic(label)
+                self.assertIsNotNone(mnemonic, f'Missing mnemonic in {scope} label: {label!r}')
+                assert mnemonic is not None
+                self.assertNotIn(
+                    mnemonic,
+                    seen,
+                    f'Duplicate mnemonic &{mnemonic} in {scope}: {label!r} conflicts with {seen.get(mnemonic)!r}',
+                )
+                seen[mnemonic] = label
 
     def test_window_only_frame_exposes_accessible_controls_and_persists_settings(self):
         with i18n.use_language('ko'):
@@ -639,6 +657,391 @@ class LauncherWindowTests(unittest.TestCase):
             finally:
                 if not frame._closing:
                     frame.Close()
+                self._app.ProcessPendingEvents()
+
+    def test_epic_and_standalone_ux_and_steam_fallback_ko_and_en(self):
+        from elite_access.launcher_uia_proxy import LauncherUiState
+
+        cases = [
+            (
+                'steam_explicit',
+                {
+                    'install_root': r'C:\Program Files (x86)\Steam\steamapps\common\Elite Dangerous',
+                    'launcher': r'C:\Program Files (x86)\Steam\steamapps\common\Elite Dangerous\EDLaunch.exe',
+                    'steam_build_id': '123456',
+                },
+                'steam',
+                'open_steam',
+                '엘리트 런처 열기 - Steam(&P)',
+                'Open Elite Launcher - Steam (&P)',
+                'Steam',
+                'Steam',
+            ),
+            (
+                'steam_running_no_build_id',
+                {
+                    'install_root': r'D:\SteamLibrary\steamapps\common\Elite Dangerous',
+                    'launcher': r'D:\SteamLibrary\steamapps\common\Elite Dangerous\EDLaunch.exe',
+                    'steam_build_id': None,
+                },
+                'steam',
+                'open_steam',
+                '엘리트 런처 열기 - Steam(&P)',
+                'Open Elite Launcher - Steam (&P)',
+                'Steam',
+                'Steam',
+            ),
+            (
+                'unknown_partial_mock',
+                {'launcher': r'C:\Games\EDLaunch.exe'},
+                'unknown',
+                'open_steam',
+                '엘리트 런처 열기 - Steam(&P)',
+                'Open Elite Launcher - Steam (&P)',
+                'Steam',
+                'Steam',
+            ),
+            (
+                'epic_confirmed',
+                {
+                    'install_root': r'C:\Program Files\Epic Games\EliteDangerous',
+                    'launcher': r'C:\Program Files\Epic Games\EliteDangerous\EDLaunch.exe',
+                    'steam_build_id': None,
+                },
+                'epic',
+                'open_launcher',
+                '엘리트 런처 열기 - Epic Games(&P)',
+                'Open Elite Launcher - Epic Games (&P)',
+                'Epic Games',
+                'Epic Games',
+            ),
+            (
+                'standalone_confirmed',
+                {
+                    'install_root': r'C:\Program Files (x86)\Frontier\EDLaunch',
+                    'launcher': r'C:\Program Files (x86)\Frontier\EDLaunch\EDLaunch.exe',
+                    'steam_build_id': None,
+                },
+                'standalone',
+                'open_launcher',
+                '엘리트 런처 열기 - Standalone(&P)',
+                'Open Elite Launcher - Standalone (&P)',
+                'Standalone',
+                'Standalone',
+            ),
+        ]
+        for case_name, install_record, expected_src, expected_mode, ko_btn, en_btn, ko_hint, en_hint in cases:
+            with self.subTest(case=case_name):
+                save_launcher_settings(self.project, LauncherSettings(auto_attach=False, language='ko'))
+                fake_desktop = Mock()
+                fake_desktop.launcher.return_value = {'pid': 555, 'creation': 1, 'path': install_record['launcher']}
+                ctrl = LauncherController(
+                    self.project,
+                    process_finder=lambda _exe: [],
+                    speech_factory=lambda: self.fake_speech,
+                    preset_status_fn=lambda **_kw: {'active': False, 'ship_preset': 'KeyboardMouseOnly'},
+                    discover_install_fn=lambda _root=None, rec=install_record: dict(rec),
+                    desktop_factory=lambda _proj: fake_desktop,
+                )
+                self.addCleanup(ctrl.shutdown)
+                self.assertEqual(ctrl.install_source, expected_src)
+
+                with i18n.use_language('ko'):
+                    frame = LauncherFrame(ctrl, auto_start=False)
+                    try:
+                        self.assertEqual(frame.launcher_tabs._primary_gate_mode, expected_mode)
+                        self.assertEqual(frame.btn_launch_game.GetLabel(), ko_btn)
+                        self.assertIn(ko_hint, frame.launcher_tabs.txt_status.GetValue())
+                        self._assert_unique_mnemonics(frame)
+
+                        # Switch to English live and verify wording + unique mnemonics
+                        frame.choice_language.SetSelection(VALID_LANGUAGES.index('en'))
+                        frame._on_language_changed(wx.CommandEvent(wx.wxEVT_CHOICE))
+                        self._app.ProcessPendingEvents()
+                        self.assertEqual(frame.btn_launch_game.GetLabel(), en_btn)
+                        self.assertIn(en_hint, frame.launcher_tabs.txt_status.GetValue())
+                        self._assert_unique_mnemonics(frame)
+
+                        # Monitor absent summary & login-required summary respect install_source
+                        frame.launcher_tabs._apply_state(LauncherUiState(page='not_running'), update_feedback=False)
+                        self.assertIn(en_hint, frame.launcher_tabs.txt_status.GetValue())
+                        frame.launcher_tabs._apply_state(
+                            LauncherUiState(page='front', login_required=True),
+                            update_feedback=False,
+                        )
+                        if expected_src in ('epic', 'standalone'):
+                            self.assertNotIn('Steam', frame.launcher_tabs.txt_status.GetValue())
+                        else:
+                            self.assertIn('Steam', frame.launcher_tabs.txt_status.GetValue())
+
+                        # Clicking primary gate on not_running launches with appropriate feedback and log
+                        frame.launcher_tabs._apply_state(LauncherUiState(page='not_running'), update_feedback=False)
+                        with patch('elite_access.launcher_tabs.threading.Thread'):
+                            with patch.object(ctrl, '_launch_thread', None):
+                                frame.launcher_tabs._on_primary_gate(wx.CommandEvent(wx.wxEVT_BUTTON))
+                        self.assertIn(en_hint, frame.launcher_tabs.lbl_feedback.GetLabel())
+                        self.assertIn(en_hint, '\n'.join(ctrl.snapshot().log_lines))
+                    finally:
+                        frame.Close()
+                        self._app.ProcessPendingEvents()
+
+    def test_manual_refresh_versions_button_and_async_sync_ko_and_en(self):
+        from elite_access.launcher_event_monitor import ClientLogSnapshot
+        from elite_access.launcher_uia_proxy import LauncherPrimaryButton, LauncherUiState, LauncherUiaProxy
+
+        for lang, expected_label, expected_refreshed_sub, expected_empty_sub in (
+            ('ko', '버전 새로고침(&R)', '3개를 새로고쳤습니다', '찾지 못했습니다'),
+            ('en', '&Refresh Versions', 'Refreshed 3 game version(s)', 'No available game versions'),
+        ):
+            with self.subTest(lang=lang), i18n.use_language(lang):
+                save_launcher_settings(self.project, LauncherSettings(auto_attach=False, language=lang))
+                ctrl = LauncherController(
+                    self.project,
+                    process_finder=lambda _exe: [],
+                    speech_factory=lambda: self.fake_speech,
+                    preset_status_fn=lambda **_kw: {'active': False, 'ship_preset': 'KeyboardMouseOnly'},
+                    discover_install_fn=lambda _root=None: (_ for _ in ()).throw(RuntimeError('none')),
+                )
+                self.addCleanup(ctrl.shutdown)
+                fake_proxy = MagicMock(spec=LauncherUiaProxy)
+                fake_proxy.is_game_running.return_value = False
+                fake_proxy.fetch_versions.return_value = (
+                    'Elite Dangerous: Odyssey',
+                    'Elite Dangerous: Horizons',
+                    'Legacy Horizons',
+                )
+                frame = LauncherFrame(ctrl, auto_start=False, launcher_proxy=fake_proxy)
+                try:
+                    tabs = frame.launcher_tabs
+                    self.assertEqual(tabs.btn_refresh_versions.GetLabel(), expected_label)
+                    self.assertEqual(_extract_mnemonic(tabs.btn_refresh_versions.GetLabel()), 'R')
+                    self._assert_unique_mnemonics(frame)
+
+                    # Disabled on not_running, login_required, initializing, and game_running
+                    self.assertFalse(tabs.btn_refresh_versions.IsEnabled())
+                    tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                    fake_proxy.fetch_versions.assert_not_called()
+
+                    tabs._apply_state(LauncherUiState(page='front', login_required=True), update_feedback=False)
+                    self.assertFalse(tabs.btn_refresh_versions.IsEnabled())
+                    tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                    fake_proxy.fetch_versions.assert_not_called()
+
+                    # Ready on front: button enabled; clicking runs async UIA fetch_versions
+                    ident = (4242, 777)
+                    tabs._launcher_identity = ident
+                    initial_front = LauncherUiState(
+                        page='front',
+                        selected_product='Elite Dangerous: Horizons',
+                        primary_button=LauncherPrimaryButton(label='PLAY', enabled=True, visible=True),
+                    )
+                    initial_log = ClientLogSnapshot(
+                        last_action='AvailableProjects',
+                        available_projects_count=1,
+                        versions=('Elite Dangerous: Horizons', 'Legacy Horizons'),
+                        has_unknown_sku=False,
+                    )
+                    tabs._handle_monitor_state(initial_front, ident, initial_log)
+                    tabs._monitor._last_log_snap = initial_log
+                    self.assertTrue(tabs.btn_refresh_versions.IsEnabled())
+
+                    # Select local override ('Legacy Horizons') before refreshing
+                    tabs.choice_version.SetSelection(1)
+                    tabs._on_version_choice_changed(wx.CommandEvent(wx.wxEVT_CHOICE))
+                    self.assertEqual(tabs._selected_version_override, 'Legacy Horizons')
+
+                    captured: list[tuple] = []
+                    with patch.object(
+                        tabs,
+                        '_run_async',
+                        side_effect=lambda _lbl, fn, done, **kw: captured.append((fn, done, kw)),
+                    ):
+                        tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                    self.assertEqual(len(captured), 1)
+                    fn, done, kw = captured[0]
+                    self.assertIs(kw['restore_focus_to'], tabs.btn_refresh_versions)
+                    self.assertTrue(kw['guard_focus'])
+                    self.assertTrue(kw['disable_controls'])
+
+                    refreshed = fn()
+                    fake_proxy.fetch_versions.assert_called_once_with()
+                    done(refreshed)
+                    self.assertEqual(tabs._versions, refreshed)
+                    self.assertEqual(tabs.choice_version.GetCount(), 3)
+                    # Preserved valid local override ('Legacy Horizons' is now index 2)
+                    self.assertEqual(tabs.choice_version.GetSelection(), 2)
+                    self.assertIn(expected_refreshed_sub, tabs.lbl_feedback.GetLabel())
+
+                    # Stale background Client.log monitor update with same count does NOT clobber refreshed list
+                    tabs._handle_monitor_state(initial_front, ident, initial_log)
+                    self.assertEqual(tabs._versions, refreshed)
+
+                    # Empty or None-only refresh result preserves existing choice_version and clears nothing
+                    for empty_payload in ((), [None, '  ']):
+                        fake_proxy.fetch_versions.reset_mock()
+                        fake_proxy.fetch_versions.return_value = empty_payload
+                        captured.clear()
+                        with patch.object(
+                            tabs,
+                            '_run_async',
+                            side_effect=lambda _lbl, fn, done, **kw: captured.append((fn, done, kw)),
+                        ):
+                            tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                        captured[0][1](captured[0][0]())
+                        self.assertEqual(tabs._versions, refreshed)
+                        self.assertIn(expected_empty_sub, tabs.lbl_feedback.GetLabel())
+
+                    # When game is running, refresh button disables and refuses to query EDLaunch
+                    fake_proxy.is_game_running.return_value = True
+                    tabs.sync_controller_snapshot(phase='connected', game_detected=True)
+                    self.assertFalse(tabs.btn_refresh_versions.IsEnabled())
+                    fake_proxy.fetch_versions.reset_mock()
+                    tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                    fake_proxy.fetch_versions.assert_not_called()
+                finally:
+                    frame.Close()
+                    self._app.ProcessPendingEvents()
+
+    def test_manual_refresh_ignores_stale_completion_after_launcher_exit_or_restart(self):
+        from elite_access.launcher_event_monitor import ClientLogSnapshot
+        from elite_access.launcher_uia_proxy import LauncherPrimaryButton, LauncherUiState, LauncherUiaProxy
+
+        with i18n.use_language('en'):
+            save_launcher_settings(self.project, LauncherSettings(auto_attach=False, language='en'))
+            ctrl = LauncherController(
+                self.project,
+                process_finder=lambda _exe: [],
+                speech_factory=lambda: self.fake_speech,
+                preset_status_fn=lambda **_kw: {'active': False, 'ship_preset': 'KeyboardMouseOnly'},
+                discover_install_fn=lambda _root=None: (_ for _ in ()).throw(RuntimeError('none')),
+            )
+            self.addCleanup(ctrl.shutdown)
+            fake_proxy = MagicMock(spec=LauncherUiaProxy)
+            fake_proxy.is_game_running.return_value = False
+            fake_proxy.fetch_versions.return_value = ('Elite Dangerous: Odyssey', 'Elite Dangerous: Horizons')
+            frame = LauncherFrame(ctrl, auto_start=False, launcher_proxy=fake_proxy)
+            try:
+                tabs = frame.launcher_tabs
+                ident1 = (1001, 10)
+                front = LauncherUiState(
+                    page='front',
+                    selected_product='Elite Dangerous: Horizons',
+                    primary_button=LauncherPrimaryButton(label='PLAY', enabled=True, visible=True),
+                )
+                log1 = ClientLogSnapshot(
+                    last_action='AvailableProjects',
+                    available_projects_count=1,
+                    available_skus=('FORC-FDEV-DO-38-IN-40',),
+                    versions=('Elite Dangerous: Horizons',),
+                    has_unknown_sku=False,
+                )
+                tabs._handle_monitor_state(front, ident1, log1)
+                tabs._monitor._last_log_snap = log1
+
+                # Case 1: Launcher exits while fetch_versions is in flight
+                captured: list[tuple] = []
+                with patch.object(
+                    tabs,
+                    '_run_async',
+                    side_effect=lambda _lbl, fn, done, **_kw: captured.append((fn, done)),
+                ):
+                    tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                stale_vers = captured[0][0]()
+                tabs._handle_monitor_absent()
+                captured[0][1](stale_vers)
+                self.assertEqual(tabs._versions, ())
+                self.assertEqual(tabs.choice_version.GetCount(), 0)
+                self.assertIsNone(tabs._manual_versions_for)
+
+                # Case 2: Launcher restarts to a new identity while fetch_versions is in flight
+                tabs._handle_monitor_state(front, ident1, log1)
+                tabs._monitor._last_log_snap = log1
+                captured.clear()
+                with patch.object(
+                    tabs,
+                    '_run_async',
+                    side_effect=lambda _lbl, fn, done, **_kw: captured.append((fn, done)),
+                ):
+                    tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                fake_proxy.fetch_versions.return_value = ('Legacy Horizons',)
+                old_vers = captured[0][0]()
+                ident2 = (2002, 20)
+                log2 = ClientLogSnapshot(
+                    last_action='AvailableProjects',
+                    available_projects_count=1,
+                    available_skus=('FORC-FDEV-DO-1000',),
+                    versions=('Elite Dangerous: Odyssey',),
+                    has_unknown_sku=False,
+                )
+                tabs._handle_monitor_state(front, ident2, log2)
+                captured[0][1](old_vers)
+                self.assertEqual(tabs._versions, ('Elite Dangerous: Odyssey',))
+                self.assertIsNone(tabs._manual_versions_for)
+            finally:
+                frame.Close()
+                self._app.ProcessPendingEvents()
+
+    def test_manual_refresh_accepts_client_log_overwrite_and_new_sku_arrival(self):
+        from elite_access.launcher_event_monitor import ClientLogSnapshot
+        from elite_access.launcher_uia_proxy import LauncherPrimaryButton, LauncherUiState, LauncherUiaProxy
+
+        with i18n.use_language('en'):
+            save_launcher_settings(self.project, LauncherSettings(auto_attach=False, language='en'))
+            ctrl = LauncherController(
+                self.project,
+                process_finder=lambda _exe: [],
+                speech_factory=lambda: self.fake_speech,
+                preset_status_fn=lambda **_kw: {'active': False, 'ship_preset': 'KeyboardMouseOnly'},
+                discover_install_fn=lambda _root=None: (_ for _ in ()).throw(RuntimeError('none')),
+            )
+            self.addCleanup(ctrl.shutdown)
+            fake_proxy = MagicMock(spec=LauncherUiaProxy)
+            fake_proxy.is_game_running.return_value = False
+            fake_proxy.fetch_versions.return_value = ('Legacy Horizons',)
+            frame = LauncherFrame(ctrl, auto_start=False, launcher_proxy=fake_proxy)
+            try:
+                tabs = frame.launcher_tabs
+                ident = (4242, 777)
+                front = LauncherUiState(
+                    page='front',
+                    selected_product='Elite Dangerous: Horizons',
+                    primary_button=LauncherPrimaryButton(label='PLAY', enabled=True, visible=True),
+                )
+                initial_log = ClientLogSnapshot(
+                    last_action='AvailableProjects',
+                    available_projects_count=2,
+                    available_skus=('FORC-FDEV-DO-38-IN-40', 'FORC-FDEV-D-1013'),
+                    versions=('Elite Dangerous: Horizons', 'Legacy Horizons'),
+                    has_unknown_sku=False,
+                )
+                tabs._handle_monitor_state(front, ident, initial_log)
+                tabs._monitor._last_log_snap = initial_log
+
+                captured: list[tuple] = []
+                with patch.object(
+                    tabs,
+                    '_run_async',
+                    side_effect=lambda _lbl, fn, done, **_kw: captured.append((fn, done)),
+                ):
+                    tabs._on_refresh_versions(wx.CommandEvent(wx.wxEVT_BUTTON))
+                captured[0][1](captured[0][0]())
+                self.assertEqual(tabs._versions, ('Legacy Horizons',))
+
+                # Client.log overwritten with a fresh LogStarted + AvailableProjects (count resets 2 -> 1)
+                overwritten_log = ClientLogSnapshot(
+                    last_action='AvailableProjects',
+                    available_projects_count=1,
+                    available_skus=('FORC-FDEV-DO-1000', 'FORC-FDEV-DO-38-IN-40'),
+                    versions=('Elite Dangerous: Odyssey', 'Elite Dangerous: Horizons'),
+                    has_unknown_sku=False,
+                )
+                tabs._handle_monitor_state(front, ident, overwritten_log)
+                self.assertEqual(
+                    tabs._versions,
+                    ('Elite Dangerous: Odyssey', 'Elite Dangerous: Horizons'),
+                )
+            finally:
+                frame.Close()
                 self._app.ProcessPendingEvents()
 
 
