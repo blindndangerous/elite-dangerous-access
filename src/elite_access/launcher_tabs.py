@@ -782,11 +782,11 @@ class EliteLauncherTabs:
             # Applying launcher language can reload or leave the settings page.
             self._settings_loaded_for = None
             self._set_feedback(
-                i18n.t('런처 언어를 {lang}(으)로 적용했습니다.', 'Applied launcher language: {lang}.', lang=chosen),
+                i18n.t('런처 언어를 {language}(으)로 적용했습니다.', 'Applied launcher language: {language}.', language=chosen),
             )
 
         self._run_async(
-            i18n.t('런처 언어 적용 중: {lang}', 'Applying launcher language: {lang}', lang=chosen),
+            i18n.t('런처 언어 적용 중: {language}', 'Applying launcher language: {language}', language=chosen),
             lambda: self.proxy.select_language(chosen),
             _done,
             restore_focus_to=self.btn_apply_lang,
