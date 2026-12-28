@@ -18,7 +18,7 @@ from native.hubs.scaleform.watch_reads import ModuleWatchReads
 from native.hubs.scaleform.hud._fast_root import capture_hud_fast_entry, validate_hud_roots_fast
 from native.hubs.scaleform.models import UISessionCache
 from native.hubs.scaleform.resources import _read_resource_chain_fast
-from native.tests.test_fixtures_scaleform import RegisteredOptionsMemory
+from native.tests.fixtures_scaleform import RegisteredOptionsMemory
 from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA
 from native.hubs.scaleform.scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
 

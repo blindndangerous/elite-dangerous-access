@@ -702,15 +702,16 @@ class SpatialBeaconTests(unittest.TestCase):
             assist.close()
 
         # Out-of-cone CargoScoop snapshot keeps 3D beacon active in rear pulsing mode
-        created: list[_FakeBackend] = []
+        created: list[_FakeHrtfBackend] = []
         beacon = SpatialCompassBeacon(
             backend_factory=lambda *, solid_wav, chime_wav: (
-                created.append(_FakeBackend(solid_wav=solid_wav, chime_wav=chime_wav)) or created[-1]
+                created.append(_FakeHrtfBackend(solid_wav=solid_wav, chime_wav=chime_wav)) or created[-1]
             ),
             lazy_init=False,
         )
         try:
             beacon.set_enabled(True)
+            self.assertEqual(len(created), 1)
             ooc = CompassSnapshot(
                 active=True, in_front=False, prev_dir=3,
                 vector=(0.58, -0.5, 0.64), azimuth_deg=130.8, elevation_deg=40.0, off_axis_deg=120.0,

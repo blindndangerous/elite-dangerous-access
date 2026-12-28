@@ -271,7 +271,7 @@ class Beta2HotfixRegressionTests(unittest.TestCase):
                 prov = UIProvider(
                     Path('C:/synthetic'),
                     host_check=lambda ctx, _h: HostContextProof(ctx, 'tok', True, True),
-                    _reader_factory=lambda _p: _DummyReader(),
+                    _reader_factory=lambda _p: SimpleNamespace(close=lambda: None),
                 )
                 prov._context = CONTEXT
                 prov._host_stop = threading.Event()
