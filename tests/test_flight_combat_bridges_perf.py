@@ -5,19 +5,19 @@ import struct
 import unittest
 
 from elite_access.i18n import use_language
-from native.gunsight_bridge import read_gunsight_snapshot
-from native.packet_session import PacketAnchorChanged
-from native.radar_bridge import RadarBridgeCache, read_radar_snapshot
-from native.radar_models import (
+from native.hubs.ship_state.bridges.gunsight import read_gunsight_snapshot
+from native.collector.packet_session import PacketAnchorChanged
+from native.hubs.ship_state.bridges.radar import RadarBridgeCache, read_radar_snapshot
+from native.hubs.ship_state.bridges.radar_models import (
     RADAR_INST_READ_SIZE,
     RADAR_VISIBLE_OFFSET,
     RADAR_VIEWS_OFFSET,
     VIEW_PAIRS_OFFSET,
 )
-from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
-from native.sensor_bridge import read_sensor_snapshot
-from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
-from native.ship_state import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, ShipStateHub
+from native.core.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
+from native.hubs.ship_state.bridges.sensor import read_sensor_snapshot
+from native.hubs.ship_state.bridges.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
+from native.hubs.ship_state import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD, ShipStateHub
 from tests.test_sensor_bridge import BUILD_ID, MB, RECIPE, _MemoryBuilder, _raw_mem_read
 
 RADAR_VT = KNOWN_SINGLETON_VTABLES_BY_BUILD[BUILD_ID]['RadarRenderSystem']
@@ -437,7 +437,7 @@ class FlightCombatBridgesPerfTests(unittest.TestCase):
         self.assertEqual((c_trunc.last_view_idx, c_trunc.last_pair_idx, c_trunc.last_rinst_addr), (1, 0, rinst_moved))
 
     def test_m16_ship_state_compact_spans_and_read_batch_parity(self) -> None:
-        from native.ship_state.constants import (
+        from native.hubs.ship_state.constants import (
             _ARCHETYPE_SHIP_ID_OFF,
             _ARCHETYPE_SHIP_TOKEN_OFF,
             _AUTOCRUISE_STATE_OFF,

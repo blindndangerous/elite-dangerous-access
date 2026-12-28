@@ -6,9 +6,9 @@ import unittest
 
 from elite_access.native_client import NativeReadError
 from elite_access.ui.reader import _DefaultScaleformReader
-from native import collision_bridge, docking_bridge
-from native.packet_session import PacketAnchorChanged
-from native.radar_bridge import RADAR_INST_READ_SIZE, RADAR_VISIBLE_OFFSET, RadarBridgeCache, read_radar_snapshot
+from native.hubs.ship_state.bridges import collision as collision_bridge, docking as docking_bridge
+from native.collector.packet_session import PacketAnchorChanged
+from native.hubs.ship_state.bridges.radar import RADAR_INST_READ_SIZE, RADAR_VISIBLE_OFFSET, RadarBridgeCache, read_radar_snapshot
 from test_star_audio_continuity_and_radar_stall import _TwoViewBatchFaultSession
 
 GAME = {'pid': 91, 'creation': 't0'}

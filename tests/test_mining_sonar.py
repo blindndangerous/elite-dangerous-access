@@ -11,11 +11,11 @@ import time
 import unittest
 from unittest.mock import MagicMock
 
-from native.collision_bridge import CollisionSpatialSnapshot
-from native.radar_bridge import RadarBlip, RadarSnapshot
-from native.scaleform.models import CompassSnapshot
-from native.ship_state import ShipMiningView, ShipStateSnapshot
-from native.universe.models import LocalEnvironmentView, ReferenceFrame, RingAsteroidView, UniverseSnapshot
+from native.hubs.ship_state.bridges.collision import CollisionSpatialSnapshot
+from native.hubs.ship_state.bridges.radar import RadarBlip, RadarSnapshot
+from native.hubs.scaleform.models import CompassSnapshot
+from native.hubs.ship_state import ShipMiningView, ShipStateSnapshot
+from native.hubs.universe.models import LocalEnvironmentView, ReferenceFrame, RingAsteroidView, UniverseSnapshot
 
 from elite_access import i18n
 from elite_access.combat_arbiter import evaluate_beacon_mode, format_beacon_mode_label

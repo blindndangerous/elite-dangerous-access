@@ -15,7 +15,7 @@ from elite_access.review_cursor import (
 )
 from elite_access.runtime.hotkeys import HotkeysMixin
 from elite_access.ui import UIProvider
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.models import UIFocusSnapshot
 
 ALT = {'live_modifiers': (True, False, False), 'alt_sides': (True, False)}
 

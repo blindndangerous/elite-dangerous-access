@@ -15,7 +15,7 @@ from elite_access.combat_audio import (
 from elite_access.enhanced_beacon.models import ColliderPoint
 from elite_access.enhanced_beacon.soundscape import ColliderSoundscapeEngine
 from elite_access.spatial_beacon import SpatialCompassBeacon
-from native.scaleform.models import CompassSnapshot
+from native.hubs.scaleform.models import CompassSnapshot
 
 
 class _CountingSpatialBackend:

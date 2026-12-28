@@ -29,7 +29,7 @@ from elite_access.galaxy_map_navigator import (
 from elite_access.launcher_controller import shortcut_help_text
 from elite_access.protocol import Observation
 from elite_access.runtime.galaxy_map_mixin import GalaxyMapRuntimeMixin
-from native.data_flow.models import (
+from native.hubs.data_flow.models import (
     GalaxyMapCameraView,
     GalaxyMapSnapshot,
     GalaxyMapStarView,

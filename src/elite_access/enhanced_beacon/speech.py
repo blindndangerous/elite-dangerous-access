@@ -96,7 +96,7 @@ def format_turn_directive(
         and not detour_active
         and src in ('cargo_scoop', 'location_pointer', 'radar_target', 'radar_contact')
     ):
-        from native.scaleform.hud.compass_math import format_compass_direction
+        from native.hubs.scaleform import format_compass_direction
 
         return format_compass_direction(
             snapshot,
@@ -378,7 +378,7 @@ class TurnCountdownMonitor:
                     and not detour_active
                     and not getattr(snapshot, 'scoop_out_of_cone', False)
                 ):  # the scoop panel's doubled scale, not a detour or a radar direction
-                    from native.scaleform.hud.compass_math import cargo_scoop_true_deg
+                    from native.hubs.scaleform import cargo_scoop_true_deg
 
                     spoken_deg = round(cargo_scoop_true_deg(milestone))
                 text = self._format_step_callout(spoken_deg, az=az, el=el, in_front=in_front)

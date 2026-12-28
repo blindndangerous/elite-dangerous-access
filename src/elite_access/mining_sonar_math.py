@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 from typing import Any, Collection, Mapping, Sequence
 
-from native.universe.models import ReferenceFrame, RingAsteroidView
+from native.hubs.universe.models import ReferenceFrame, RingAsteroidView
 
 from .horizon_beacon import HORIZON_CHIME_GAIN
 

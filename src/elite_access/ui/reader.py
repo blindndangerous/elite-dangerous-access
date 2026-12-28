@@ -32,7 +32,6 @@ class _DefaultScaleformReader:
         self._kept_radar = None  # where the radar was, for when only the collector restarts
         self._data_hub = None
         self._universe_hub = None
-        self._fss_screen = self._fss_signals = None
         self._collector_sha: str | None = None
         self._ds_context_cache: dict[tuple[str | None, str], tuple[tuple[str, ...], float | None]] = {}
         self._ds_context_root_class: str | None = None
@@ -57,8 +56,8 @@ class _DefaultScaleformReader:
                     from ..native_client import NativeReadError
                     raise NativeReadError(f'collector_close_incomplete:{proof.detail}')
         if self._session is None:
-            from native.module_watch import ModuleWatchSession
-            from native.scaleform.models import UISessionCache
+            from native.collector.module_watch import ModuleWatchSession
+            from native.hubs.scaleform.models import UISessionCache
 
             collector, actual_sha = _loader._resolve_collector_binary(self.project)
             self._collector_sha = actual_sha
@@ -83,7 +82,6 @@ class _DefaultScaleformReader:
                 self._data_hub.invalidate()
             if self._universe_hub is not None:
                 self._universe_hub.invalidate()
-            self._fss_screen = self._fss_signals = None
         return self._session, self._cache
 
     def read_focus(self, context: ProductContext, *, gui_focus: int | None, should_abort=None):
@@ -157,7 +155,7 @@ class _DefaultScaleformReader:
         if not changed:
             return hud_snap
         if hud_snap is None:
-            from native.scaleform.models import HudTelemetrySnapshot
+            from native.hubs.scaleform.models import HudTelemetrySnapshot
             return HudTelemetrySnapshot(
                 speed_text=speed_txt,
                 heat_text=heat_txt,
@@ -472,7 +470,7 @@ class _DefaultScaleformReader:
         handler = _loader._scaleform_handler()
         session, cache = self._ensure_session(context)
         game = {'pid': context.pid, 'creation': context.creation, 'path': context.executable}
-        from native.packet_session import PacketAnchorChanged as _default_anchor_exc
+        from native.collector.packet_session import PacketAnchorChanged as _default_anchor_exc
         anchor_exc = getattr(handler, 'PacketAnchorChanged', None) or _default_anchor_exc
         retry_excs = (anchor_exc,) if isinstance(anchor_exc, type) and issubclass(anchor_exc, Exception) else ()
         for _attempt in range(max(1, int(max_attempts))):
@@ -629,7 +627,7 @@ class _DefaultScaleformReader:
         timeout_ms: int = 3000,
     ):
         """Read unified direct-memory UIRootSnapshot inside one bounded collector packet."""
-        from native.packet_session import PacketAnchorChanged
+        from native.collector.packet_session import PacketAnchorChanged
         from ..native_client import NativeReadError
 
         game = {
@@ -765,7 +763,6 @@ class _DefaultScaleformReader:
         if self._universe_hub is not None:
             self._universe_hub.invalidate()
             self._universe_hub = None
-        self._fss_screen = self._fss_signals = None
         if session is None:
             self._close_pending = False
             return ProviderStopProof(no_attach_verified=True, recovery_required=False, detail='ui_provider_collector_not_opened')

@@ -1,6 +1,6 @@
 """Internal-only offline auditor scanning harvested Scaleform *.abc.json contracts.
 
-Checks 5 recurring UI accessibility risk classes against `native/scaleform/` handlers:
+Checks 5 recurring UI accessibility risk classes against `native/hubs/scaleform/` handlers:
 1. locked_steppers: locked/non-focused stepper or slider confirmation scopes
 2. visibility_tooltips: visibility-toggled tooltips (tabToolTip, filterTooltip, etc.)
 3. deep_bg_renderers: item renderers placing decorative *BG/*Image layers in slots
@@ -205,13 +205,13 @@ def audit_abc_dir(abc_dir: Path, scaleform_dir: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Audit harvested Scaleform ABC JSON contracts against native/scaleform/.')
+    parser = argparse.ArgumentParser(description='Audit harvested Scaleform ABC JSON contracts against native/hubs/scaleform/.')
     parser.add_argument('--abc-dir', type=Path, required=True, help='Directory containing *.abc.json files.')
     parser.add_argument(
         '--scaleform-dir',
         type=Path,
-        default=Path(__file__).resolve().parents[1] / 'native' / 'scaleform',
-        help='Path to native/scaleform/ source directory.',
+        default=Path(__file__).resolve().parents[1] / 'native' / 'hubs' / 'scaleform',
+        help='Path to native/hubs/scaleform/ source directory.',
     )
     parser.add_argument('--json', action='store_true', help='Emit full JSON report.')
     parser.add_argument('--baseline', type=Path, default=None, help='Optional baseline JSON summary to compare against.')

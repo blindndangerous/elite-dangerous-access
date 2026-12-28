@@ -16,9 +16,9 @@ from elite_access.i18n import use_language
 from elite_access.review_cursor import ReviewAxes, ReviewCursorRouter, TextLineReviewSurface
 from elite_access.runtime.galaxy_map_mixin import GalaxyMapRuntimeMixin
 from elite_access.runtime.hotkeys import HotkeysMixin
-from native.data_flow.models import GalaxyMapCameraView, GalaxyMapSnapshot, GalaxyMapStarView
-from native.scaleform.models import UIFocusSnapshot
-from native.ui_root import MapPowerplayInfoView, MapUIRootView, ScaleformRootGate, UIRootSnapshot
+from native.hubs.data_flow.models import GalaxyMapCameraView, GalaxyMapSnapshot, GalaxyMapStarView
+from native.hubs.scaleform.models import UIFocusSnapshot
+from native.hubs.ui_root import MapPowerplayInfoView, MapUIRootView, ScaleformRootGate, UIRootSnapshot
 
 ALT = {'live_modifiers': (True, False, False), 'alt_sides': (True, False)}
 

@@ -1,4 +1,4 @@
-"""Offline parity and fail-closed validation tests for native.build_profiles."""
+"""Offline parity and fail-closed validation tests for native.core.build_profiles."""
 from __future__ import annotations
 
 import copy
@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 
-from native.build_profiles import (
+from native.core.build_profiles import (
     BuildProfileError,
     MAX_PROFILE_BYTES,
     clear_build_profile_cache,
@@ -27,28 +27,28 @@ from native.build_profiles import (
     resolve_location_targeting_offsets,
     validate_profile_dict,
 )
-from native.collision_bridge import KNOWN_COLLISION_WARNING_POOLS_BY_BUILD
-from native.data_flow.entity_readers import KNOWN_DATA_FLOW_POOLS_BY_BUILD
-from native.data_flow.loadout_readers import KNOWN_LOADOUT_POOLS_BY_BUILD, _MM_IF_VT_BY_BUILD
-from native.data_flow.mission_reader import KNOWN_MISSION_POOLS_BY_BUILD
-from native.data_flow.route_reader import KNOWN_ROUTE_POOLS_BY_BUILD
-from native.datastore_bridge import KNOWN_DATASTORE_PROFILES_BY_BUILD
-from native.docking_bridge import KNOWN_SHIP_DOCKING_POOLS_BY_BUILD
-from native.localisation_bridge import KNOWN_LOCALISATION_PROFILES_BY_BUILD
-from native.radar_models import RADAR_VISIBLE_OFFSET_BY_BUILD
-from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
-from native.scaleform.focus_manager import _DISPLAY_AS3_VTABLES
-from native.scaleform.memory import _CONTAINER_VTABLE_RVA, _MOVIECLIP_BRIDGE_VTABLE_RVA
-from native.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
-from native.ship_state.constants import (
+from native.hubs.ship_state.bridges.collision import KNOWN_COLLISION_WARNING_POOLS_BY_BUILD
+from native.hubs.data_flow.entity_readers import KNOWN_DATA_FLOW_POOLS_BY_BUILD
+from native.hubs.data_flow.loadout_readers import KNOWN_LOADOUT_POOLS_BY_BUILD, _MM_IF_VT_BY_BUILD
+from native.hubs.data_flow.mission_reader import KNOWN_MISSION_POOLS_BY_BUILD
+from native.hubs.data_flow.route_reader import KNOWN_ROUTE_POOLS_BY_BUILD
+from native.core.datastore import KNOWN_DATASTORE_PROFILES_BY_BUILD
+from native.hubs.ship_state.bridges.docking import KNOWN_SHIP_DOCKING_POOLS_BY_BUILD
+from native.core.localisation import KNOWN_LOCALISATION_PROFILES_BY_BUILD
+from native.hubs.ship_state.bridges.radar_models import RADAR_VISIBLE_OFFSET_BY_BUILD
+from native.core.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
+from native.hubs.scaleform.focus_manager import _DISPLAY_AS3_VTABLES
+from native.hubs.scaleform.memory import _CONTAINER_VTABLE_RVA, _MOVIECLIP_BRIDGE_VTABLE_RVA
+from native.hubs.ship_state.bridges.sensor_recipes import KNOWN_SENSOR_RECIPES_BY_BUILD
+from native.hubs.ship_state.constants import (
     KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD,
     _COCKPIT_HUD_VT_BY_BUILD,
     _COCKPIT_INFO_CTRL_VT_BY_BUILD,
     _HEAT_MGR_VT_BY_BUILD,
     _INFO_BRIDGE_VT_BY_BUILD,
 )
-from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
-from native.ui_root.views import KNOWN_UI_COMPONENT_POOLS_BY_BUILD
+from native.core.status import KNOWN_STATUS_PROFILES_BY_BUILD
+from native.hubs.ui_root.views import KNOWN_UI_COMPONENT_POOLS_BY_BUILD
 
 BUILD_4502 = 'b1e9c86ca6c3d7ea693cc86972562cedd6251702b19d1e1565b37108378ae8ae'
 ALT_BUILD = '1' * 64
@@ -77,7 +77,7 @@ class BuildProfilesTests(unittest.TestCase):
         # Canonical round-trip preserves exact checksum and LF-only bytes on disk.
         raw_roundtrip = json.loads(profile.to_canonical_json())
         self.assertEqual(validate_profile_dict(raw_roundtrip, expected_build_id=BUILD_4502), profile)
-        disk_path = ROOT / 'native' / 'profiles' / f'{BUILD_4502}.json'
+        disk_path = ROOT / 'native' / 'core' / 'profiles' / f'{BUILD_4502}.json'
         disk_bytes = disk_path.read_bytes()
         self.assertNotIn(b'\r', disk_bytes)
         self.assertEqual(disk_bytes, profile.to_canonical_json().encode('utf-8'))
@@ -337,7 +337,7 @@ class BuildProfilesTests(unittest.TestCase):
             # Corrupted overlay is rejected with warning and falls back to verified bundled profile.
             modified['scalars']['radar_visible_offset'] = '0x999'
             ov_path.write_text(json.dumps(modified), encoding='utf-8')
-            with self.assertLogs('native.build_profiles', level='WARNING') as cm:
+            with self.assertLogs('native.core.build_profiles', level='WARNING') as cm:
                 fallback = load_build_profile(BUILD_4502, overlay_dir=overlay)
             assert fallback is not None
             self.assertEqual(fallback.game_version, '4.5.0.2')
@@ -355,21 +355,22 @@ class BuildProfilesTests(unittest.TestCase):
             with patch.object(Path, 'is_file', autospec=True, side_effect=_deny_overlay):
                 with self.assertRaisesRegex(BuildProfileError, 'unreadable_profile'):
                     load_build_profile_from_file(ov_path, expected_build_id=BUILD_4502)
-                with self.assertLogs('native.build_profiles', level='WARNING') as perm_cm:
+                with self.assertLogs('native.core.build_profiles', level='WARNING') as perm_cm:
                     perm_fallback = load_build_profile(BUILD_4502, overlay_dir=overlay)
             assert perm_fallback is not None
             self.assertEqual(perm_fallback.game_version, '4.5.0.2')
             self.assertEqual(len(perm_cm.output), 1)
 
     def test_json_only_new_build_activates_all_resolvers_and_fails_closed_when_tampered(self) -> None:
-        from native import build_profiles, build_support, profile_resolvers as pr
-        from native.data_flow import kinds, route_reader
-        from native.datastore_bridge import DataStoreBuildProfile, KNOWN_DATASTORE_PROFILES_BY_BUILD
-        from native.localisation_bridge import KNOWN_LOCALISATION_PROFILES_BY_BUILD, LocalisationBuildProfile
-        from native.radar_models import radar_visible_offset
-        from native.sensor_recipes import resolve_sensor_recipe_for_build
-        from native.ship_state import constants as ship_consts
-        from native.status_bridge import resolve_status_profile_for_build
+        from native.core import build_profiles, profile_resolvers as pr
+        from native.hubs import build_support
+        from native.hubs.data_flow import route_reader
+        from native.core.datastore import DataStoreBuildProfile, KNOWN_DATASTORE_PROFILES_BY_BUILD
+        from native.core.localisation import KNOWN_LOCALISATION_PROFILES_BY_BUILD, LocalisationBuildProfile
+        from native.hubs.ship_state.bridges.radar_models import radar_visible_offset
+        from native.hubs.ship_state.bridges.sensor_recipes import resolve_sensor_recipe_for_build
+        from native.hubs.ship_state import constants as ship_consts
+        from native.core.status import resolve_status_profile_for_build
 
         json_only_bid = '2' * 64
         base_profile = load_build_profile(BUILD_4502)
@@ -407,7 +408,7 @@ class BuildProfilesTests(unittest.TestCase):
                     self.assertIsNotNone(resolve_status_profile_for_build(json_only_bid))
                     for grp in ('route', 'mission', 'loadout', 'data_flow', 'ship_component', 'ui_component'):
                         self.assertTrue(pr.resolve_pool_specs(json_only_bid, grp), grp)
-                    self.assertTrue(kinds.is_native_data_flow_build_supported(json_only_bid))
+                    self.assertTrue(build_support.is_native_data_flow_build_supported(json_only_bid))
                     feats = build_support.supported_features(json_only_bid)
                     self.assertEqual(
                         feats,
@@ -415,20 +416,20 @@ class BuildProfilesTests(unittest.TestCase):
                     )
                     # Unknown build still fails closed completely
                     self.assertEqual(build_support.supported_features('0' * 64), frozenset())
-                    self.assertFalse(kinds.is_native_data_flow_build_supported('0' * 64))
+                    self.assertFalse(build_support.is_native_data_flow_build_supported('0' * 64))
 
                     # Tampering the JSON fails closed across all resolvers
                     doc['scalars']['radar_visible_offset'] = '0x2e0'
                     pfile.write_text(json.dumps(doc), encoding='utf-8')
                     clear_build_profile_cache()
-                    with self.assertLogs('native.build_profiles', level='WARNING'):
+                    with self.assertLogs('native.core.build_profiles', level='WARNING'):
                         self.assertIsNone(radar_visible_offset(json_only_bid))
                     self.assertEqual(build_support.supported_features(json_only_bid), frozenset())
                 finally:
                     clear_build_profile_cache()
 
     def test_patch_dict_override_still_takes_precedence_over_bundled_profile(self) -> None:
-        from native.radar_models import radar_visible_offset
+        from native.hubs.ship_state.bridges.radar_models import radar_visible_offset
 
         with patch.dict(RADAR_VISIBLE_OFFSET_BY_BUILD, {BUILD_4502: 0x2A0}):
             self.assertEqual(radar_visible_offset(BUILD_4502), 0x2A0)

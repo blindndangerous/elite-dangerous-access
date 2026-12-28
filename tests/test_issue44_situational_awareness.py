@@ -22,9 +22,9 @@ from elite_access.protocol import Observation, SpeechMessage
 from elite_access.ship_feedback import ShipOperationFeedback
 from elite_access import runtime as product, runtime_common as common
 from elite_access.runtime import poll_loop
-from native.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.hud.telemetry_format import format_hud_telemetry
+from native.hubs.scaleform.models import HudTelemetrySnapshot, UIFocusSnapshot
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.hud.telemetry_format import format_hud_telemetry
 
 LANGS = ('ko', 'en')
 

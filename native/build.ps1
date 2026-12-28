@@ -38,7 +38,8 @@ $buildRoot = if ($BuildDirectory) {
     Join-Path $nativeRoot 'build'
 }
 New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
-$source = Join-Path $nativeRoot 'collector.cpp'
+$source = Join-Path $nativeRoot 'collector\collector.cpp'
+$testsRoot = Join-Path $nativeRoot 'tests'
 $output = Join-Path $buildRoot 'elite-native-collector.exe'
 $clInPath = Get-Command cl.exe -ErrorAction SilentlyContinue
 $hasX64Cl = $clInPath -and ($env:VSCMD_ARG_TGT_ARCH -eq 'x64' -or $clInPath.Source -match '\\x64\\cl\.exe$')
@@ -58,10 +59,10 @@ try {
     & $env:ComSpec /d /s /c $buildCommand
     if ($LASTEXITCODE -ne 0) { throw "Native build failed: $LASTEXITCODE" }
     if ($Test) {
-        & $Python (Join-Path $nativeRoot 'test_collector.py') --collector $output
+        & $Python (Join-Path $testsRoot 'test_collector.py') --collector $output
         if ($LASTEXITCODE -ne 0) { throw "Native own-process tests failed: $LASTEXITCODE" }
         $formatWork = Join-Path $buildRoot 'format-unit'
-        & $Python (Join-Path $nativeRoot 'test_collector_format.py') --source $source --work-dir $formatWork --receipt (Join-Path $buildRoot 'format-unit-receipt.json')
+        & $Python (Join-Path $testsRoot 'test_collector_format.py') --source $source --work-dir $formatWork --receipt (Join-Path $buildRoot 'format-unit-receipt.json')
         if ($LASTEXITCODE -ne 0) { throw "Native formatter unit tests failed: $LASTEXITCODE" }
     }
 } finally { Pop-Location }

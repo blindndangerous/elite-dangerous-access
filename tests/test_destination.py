@@ -14,7 +14,7 @@ from elite_access.destination import (
 )
 from elite_access.i18n import use_language
 from elite_access.runtime.radar_compass import RadarCompassMixin
-from native.scaleform.models import HudTelemetrySnapshot
+from native.hubs.scaleform.models import HudTelemetrySnapshot
 
 ORNA, OTEGINE, SHARUR = 22962505665400, 5370319620984, 1733187048154
 ROUTE = {'Route': [

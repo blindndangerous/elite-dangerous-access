@@ -5,7 +5,7 @@ import unittest
 
 from elite_access.flight_monitor import FlightStateMonitor
 from elite_access.i18n import use_language
-from native.scaleform.models import CompassSnapshot, HudTelemetrySnapshot
+from native.hubs.scaleform.models import CompassSnapshot, HudTelemetrySnapshot
 
 
 class ScoopDistanceRepeatTests(unittest.TestCase):

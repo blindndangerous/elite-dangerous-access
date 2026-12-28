@@ -13,7 +13,7 @@ from elite_access.runtime.monitors_tactical import TacticalMonitorsMixin
 from elite_access.scoop_target_filter import ScoopAlarmFilter
 from elite_access.ship_computer_monitor import ShipComputerMonitor
 from elite_access.ui import UIProvider
-from native.scaleform.models import ShipComputerSnapshot
+from native.hubs.scaleform.models import ShipComputerSnapshot
 from test_scoop_target_filter import _canister, _collision
 
 # Seconds, distance on the scoop panel, distance to the impact, proximity of the sensor, proximity in the cockpit, its text.

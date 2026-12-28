@@ -6,7 +6,7 @@ import math
 import time
 from typing import Any
 
-from native.universe.models import ReferenceFrame
+from native.hubs.universe.models import ReferenceFrame
 
 from ..combat_arbiter import BeaconModeDecision, evaluate_beacon_mode
 from ..i18n import pick, t
@@ -586,7 +586,7 @@ class MiningSonarSyncMixin:
         if primary is None:
             return False
 
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
         from ..enhanced_beacon import format_turn_directive
 
         cmp_snap = CompassSnapshot(

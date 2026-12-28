@@ -10,18 +10,10 @@ FSS_MENU_SECONDS = 0.5   # the general menu reader is much slower, so it gets a 
 
 
 def read_fss_from_reader(reader, context, *, with_text: bool = True):
-    """Read scanner state and (when requested) screen text via the reader's session."""
-    from native import fss_bridge
-
+    """Read scanner state and (when requested) screen text via UniverseHub."""
     session, _cache = reader._ensure_session(context)
-    if getattr(reader, '_fss_signals', None) is None:
-        reader._fss_signals = fss_bridge.FssSignals()
-    snapshot = fss_bridge.read_fss_state(session, reader._fss_signals)
-    if snapshot is None or not with_text:
-        return snapshot, None
-    if getattr(reader, '_fss_screen', None) is None:
-        reader._fss_screen = fss_bridge.FssScreen()
-    return snapshot, reader._fss_screen.read_text(session)
+    hub = reader._ensure_universe_hub()
+    return hub.read_fss(session, with_text=with_text)
 
 
 class FssPollingMixin:

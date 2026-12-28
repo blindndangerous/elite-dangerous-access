@@ -21,7 +21,7 @@ import math
 import time
 from typing import Any, Callable, Sequence
 
-from native.universe.models import AsteroidMaterialView, ReferenceFrame, RingAsteroidView
+from native.hubs.universe.models import AsteroidMaterialView, ReferenceFrame, RingAsteroidView
 
 from .accessibility import CRITICAL, FOCUS, WARNING
 from .i18n import pick, plural_en, t

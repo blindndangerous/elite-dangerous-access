@@ -21,8 +21,8 @@ from elite_access.scoop_target_filter import (
     is_scoop_target,
 )
 from elite_access.ship_computer_monitor import ShipComputerMonitor
-from native.collision_bridge import CollisionSpatialSnapshot
-from native.scaleform.models import CompassSnapshot, ShipComputerSnapshot
+from native.hubs.ship_state.bridges.collision import CollisionSpatialSnapshot
+from native.hubs.scaleform.models import CompassSnapshot, ShipComputerSnapshot
 
 
 def _canister(

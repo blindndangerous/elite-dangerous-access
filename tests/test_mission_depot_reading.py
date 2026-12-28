@@ -5,10 +5,10 @@ import struct
 import unittest
 
 from elite_access.i18n import use_language
-from native.scaleform.models import UISessionCache
-from native.scaleform.screens.mission_depot import _read_depot_nums_batch
-from native.scaleform.screens.missions_and_codex import _peek_mission_board_context
-from native.scaleform.screens.widgets import _read_numeric_stepper_texts
+from native.hubs.scaleform.models import UISessionCache
+from native.hubs.scaleform.screens.mission_depot import _read_depot_nums_batch
+from native.hubs.scaleform.screens.missions_and_codex import _peek_mission_board_context
+from native.hubs.scaleform.screens.widgets import _read_numeric_stepper_texts
 
 
 class _FakeMenu:

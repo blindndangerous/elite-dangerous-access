@@ -25,11 +25,11 @@ from elite_access.runtime.speech_delivery import SpeechDeliveryMixin
 from elite_access.speech_service import SpeechService
 from elite_access.ui.provider import UIProvider
 from elite_access.windows_input_observer import _KEYBOARD_NEUTRAL_VKS
-from native.as3_catalog import BUILD_ID
-from native.data_flow.hub import DataFlowHub
-from native.scaleform.models import UIFocusSnapshot
-from native.scaleform.resources import _read_registered_resources_fast
-from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA, COMPONENT_VTABLE_RVAS, MANAGER_VTABLE_RVA
+from native.hubs.scaleform.as3_catalog import BUILD_ID
+from native.hubs.data_flow.hub import DataFlowHub
+from native.hubs.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.resources import _read_registered_resources_fast
+from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA, COMPONENT_VTABLE_RVAS, MANAGER_VTABLE_RVA
 
 CONTEXT = ProductContext(
     pid=4242,
@@ -870,7 +870,7 @@ class Beta2HotfixRegressionTests(unittest.TestCase):
 
     def test_text_input_survives_builtin_sibling_class_lookup_error(self) -> None:
         from unittest.mock import patch
-        from native.scaleform.screens import text_input as ti
+        from native.hubs.scaleform.screens import text_input as ti
 
         node = {'address': 0x100, 'name': 'shipNameInput', 'kind': 'container', 'own_visible': True}
         parent = {'address': 0x200, 'name': 'form', 'kind': 'container', 'own_visible': True}

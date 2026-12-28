@@ -194,7 +194,7 @@ def format_map_edge_cue(edge: str, meta: dict[str, Any] | None) -> str:
 def extract_boundary_from_snapshot(snapshot) -> tuple[bool, bool, bool]:
     if snapshot is None:
         return False, False, False
-    from native.scaleform.screens.map_focus_zones import compute_map_boundary_flags
+    from native.hubs.scaleform import compute_map_boundary_flags
     return compute_map_boundary_flags(getattr(snapshot, 'map_focus_meta', None))
 
 

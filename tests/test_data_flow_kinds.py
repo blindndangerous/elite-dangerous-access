@@ -17,24 +17,26 @@ from elite_access.runtime.native_data_readers import (
     NativeCompanionFlowReader,
     NativeStatusFlowReader,
 )
-from native.as3_catalog import BUILD_ID
-from native.build_profiles import _LEGACY_CARGO_BAY_OFFSETS_BY_BUILD, resolve_cargo_bay_offsets
-from native.data_flow import (
+from native.hubs.scaleform.as3_catalog import BUILD_ID
+from native.core.build_profiles import _LEGACY_CARGO_BAY_OFFSETS_BY_BUILD, resolve_cargo_bay_offsets
+from native.hubs.build_support import (
     DATA_FLOW_KINDS,
     HUB_BACKED_KINDS,
+    is_native_data_flow_build_supported,
+    native_data_flow_kinds,
+)
+from native.hubs.data_flow import (
     KNOWN_DATA_FLOW_POOLS_BY_BUILD,
     KNOWN_LOADOUT_POOLS_BY_BUILD,
     KNOWN_MISSION_POOLS_BY_BUILD,
     KNOWN_ROUTE_POOLS_BY_BUILD,
     DataFlowEvent,
     DataFlowHub,
-    is_native_data_flow_build_supported,
-    native_data_flow_kinds,
 )
-from native.data_flow.loadout_readers import _MM_IF_VT_BY_BUILD
-from native.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
-from native.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
-from native.status_bridge import KNOWN_STATUS_PROFILES_BY_BUILD
+from native.core.profile_resolvers import _MM_IF_VT_BY_BUILD
+from native.hubs.data_flow.route_reader import ROUTE_SENTINEL_OFFSET_BY_BUILD
+from native.hubs.ship_state.constants import KNOWN_SHIP_COMPONENT_POOLS_BY_BUILD
+from native.core.status import KNOWN_STATUS_PROFILES_BY_BUILD
 
 FAKE_BUILD = 'f' * 64
 TABLES = {
@@ -153,7 +155,7 @@ class NativeDataFlowKindsTests(unittest.TestCase):
     def test_status_without_verified_offsets_fails_closed(self):
         # NativeStatusBridge._resolve also requires resolve_status_manager_offsets(build_id).
         with _ported('ship', 'entity', 'status'):
-            with patch('native.data_flow.kinds.resolve_status_manager_offsets', return_value=None):
+            with patch('native.hubs.build_support.resolve_status_manager_offsets', return_value=None):
                 self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset())
             self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'status', 'location'}))
 

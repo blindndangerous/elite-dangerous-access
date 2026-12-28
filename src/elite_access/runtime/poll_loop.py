@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from native.build_support import supported_features
+from native.hubs.build_support import supported_features
 
 from .. import runtime_common as common
 from ..build_support_speech import build_support_notice, menu_block_notice

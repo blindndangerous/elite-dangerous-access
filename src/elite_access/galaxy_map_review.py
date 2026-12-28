@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from native.ui_root import format_map_powerplay_lines, format_map_ui_detail_lines, map_ui_panel_match_mode
+from native.hubs.ui_root import format_map_powerplay_lines, format_map_ui_detail_lines, map_ui_panel_match_mode
 
 from .line_reader import LineReader
 from .review_cursor import ReviewAxes, ReviewAxis, ReviewCursorRouter, TextLineReviewSurface

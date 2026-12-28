@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from elite_access.i18n import use_language
 from elite_access.line_reader import LineReader
-from native.scaleform.focus_extract import _extract_focused_node_hit
-from native.scaleform.focus_format import _clean_text_token, format_ui_focus
-from native.scaleform.models import UIFocusSnapshot, UISessionCache
-from native.scaleform.screens import mission_board
+from native.hubs.scaleform.focus_extract import _extract_focused_node_hit
+from native.hubs.scaleform.focus_format import _clean_text_token, format_ui_focus
+from native.hubs.scaleform.models import UIFocusSnapshot, UISessionCache
+from native.hubs.scaleform.screens import mission_board
 from scaleform_tree import Tree
 
 ITEMS = 'components.NewMissionBoard.components.MissionInformationItemRenderers::'

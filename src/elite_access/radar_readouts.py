@@ -31,7 +31,7 @@ def _positive_finite_number(val: Any) -> float | None:
 def _format_hud_target_distance(clean_tdist: str | None, *, use_ko: bool) -> str | None:
     if not clean_tdist:
         return None
-    from native.scaleform.hud.telemetry_format import _DIST_UNIT_RE, _DIST_UNIT_SPECS
+    from native.hubs.scaleform import _DIST_UNIT_RE, _DIST_UNIT_SPECS
 
     m = _DIST_UNIT_RE.match(clean_tdist)
     if m:
@@ -62,7 +62,7 @@ def format_neutral_3d_bearing(x: float, y: float, z: float, *, ko: bool | None =
     """
     if not (_is_finite_number(x) and _is_finite_number(y) and _is_finite_number(z)):
         return ''
-    from native.radar_bridge import radar_local_to_compass_vector
+    from native.hubs.ship_state import radar_local_to_compass_vector
 
     use_ko = i18n.is_korean() if ko is None else bool(ko)
     _vec, az, el, off, in_front, aligned = radar_local_to_compass_vector(float(x), float(y), float(z))
@@ -348,7 +348,7 @@ def format_hostile_status_readout(
     if radar_snap is None or not getattr(radar_snap, 'visible', False):
         return '현재 3D 레이더가 비활성 상태입니다' if use_ko else '3D radar is currently inactive'
 
-    from native.radar_bridge import blip_sort_distance
+    from native.hubs.ship_state import blip_sort_distance
 
     blips = tuple(getattr(radar_snap, 'blips', ()) or ())
     hostiles = sorted(

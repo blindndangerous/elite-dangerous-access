@@ -15,7 +15,7 @@ Every contribution must uphold four non-negotiable rules:
 
 1. **Ultra-Low Latency:** Keep menu navigation, `Status.json` discrete toggles, `/` dashboard actions, and flight alerts immediately responsive. Prefer O(1) Scaleform `FocusManager` lookups, 1-hop RAM hubs (`ShipStateHub`, `DataFlowHub`, `UIRootHub`), batched memory packets, and bounded read budgets over full-tree walks or polling bloat.
 2. **Native UI Fidelity (No OCR / No Visual Classifiers):** Every spoken cue must come from verified game data—official `Journal.*.log`, `Status.json`, `Cargo.json`, `NavRoute.json`, and `ModulesInfo.json` files or verified read-only process memory (Scaleform AS3 / native 3D telemetry). Preserve native in-game wording and localized Frontier tokens; never build or invoke OCR engines, screen scrapers, or image classifiers, and never fabricate values for `unknown` states.
-3. **Pure Read-Only Process Inspection:** The native C++ collector (`native/collector.cpp`) attaches strictly with `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE`. Never inject DLLs, hook functions, patch game binaries, write to game memory, modify game installation files, or alter network traffic.
+3. **Pure Read-Only Process Inspection:** The native C++ collector (`native/collector/collector.cpp`) attaches strictly with `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE`. Never inject DLLs, hook functions, patch game binaries, write to game memory, modify game installation files, or alter network traffic.
 4. **Bilingual Parity (EN / KO):**
    - **Mod Chrome (`src/elite_access/i18n.py`):** Maintain matching English and Korean strings for launcher UI, `/` dashboard chrome, flight/combat coaching, audio descriptions, and status announcements while keeping native in-game labels untouched.
    - **All Documentation (`*.md` & `*-kr.md`):** Project docs are maintained as English (default) and Korean (`-kr.md`) pairs. External contributors may submit English-only docs or strings; the maintainer handles Korean synchronization after merge, and the CI hygiene check reports missing `*-kr.md` updates as a non-blocking warning.
@@ -24,7 +24,7 @@ Every contribution must uphold four non-negotiable rules:
 
 ## 2. Public Repository Scope & Safety Boundaries
 
-- **Pure Runtime Repository:** This public repository contains the product runtime (`access.py`, `access_gui.py`, `EliteDangerousAccess.bat`, `src/elite_access/`), read-only native C++ helpers (`native/collector.cpp`, `runner/desktop.cpp`), verified build-SHA-256-bound offset tables (`native/singleton_recipes.py`, `native/sensor_recipes.py`, `native/datastore_bridge.py`, `native/ship_state/constants.py`, `native/ui_root/views.py`, `native/as3_catalog.py`), and offline synthetic test suites (`tests/`, `native/test_*.py`).
+- **Pure Runtime Repository:** This public repository contains the product runtime (`access.py`, `access_gui.py`, `EliteDangerousAccess.bat`, `src/elite_access/`), read-only native C++ helpers (`native/collector/collector.cpp`, `runner/desktop.cpp`), verified build-SHA-256-bound offset tables (`native/core/build_profiles.py`, `native/core/profiles/`, `native/core/singleton_recipes.py`, `native/core/datastore.py`, `native/hubs/ship_state/constants.py`, `native/hubs/ship_state/bridges/sensor_recipes.py`, `native/hubs/ui_root/views.py`, `native/hubs/scaleform/as3_catalog.py`, `native/hubs/universe/` including FSS), and offline synthetic test suites (`tests/`, `native/tests/test_*.py`).
 - **External Research & QA Tooling:** Offline PE64 reverse-engineering scanners and live automated QA harnesses are intentionally kept outside this public repository. Contributors never need game dumps or binaries to develop, test, or review changes.
 - **Strictly Out of Scope:**
   - Real-money store / ARX transactions, commander deletion or account resets, autopilot/botting automation, automated actions targeting other players, external publishing/messaging, or bypassing authentication, DRM, or anti-tamper checks.
@@ -41,7 +41,7 @@ Every contribution must uphold four non-negotiable rules:
 
 - **Zero External Dumps Required:** All verified Scaleform layouts, native 3D struct offsets, build-bound tables, and synthetic fixtures live directly in tracked source files.
 - **Fail-Closed Build Verification:** Memory-backed bridges are keyed strictly by exact `EliteDangerous64.exe` SHA-256 build IDs. Never extrapolate or guess offsets from one game build to an unverified build; unknown builds must fail closed so official Journal/Status output continues safely.
-- **Keep Modules Focused (Advisory):** Aim to keep new production Python modules focused and maintainable (target under 600–800 lines where practical) and respect the single read-only hub boundaries (`UIRootHub`, `ShipStateHub`, `DataFlowHub`). Module-size checks in CI are non-blocking advisory warnings, not hard merge failures.
+- **Keep Modules Focused (Advisory):** Aim to keep new production Python modules focused and maintainable (target under 600–800 lines where practical) and respect the single read-only hub boundaries (`UIRootHub`, `ShipStateHub`, `DataFlowHub`, `UniverseHub`). Module-size checks in CI are non-blocking advisory warnings, not hard merge failures.
 
 ---
 
@@ -53,16 +53,16 @@ Every contribution must uphold four non-negotiable rules:
      ```powershell
      uv run python -m compileall -q native src tests scripts access.py access_gui.py
      ```
-  2. Run the full offline unit test suite and all 20 active-runtime native suites in **both** `ELITE_ACCESS_LANG=ko` and `ELITE_ACCESS_LANG=en`:
+  2. Run the full offline unit test suite and all 21 active-runtime native suites in **both** `ELITE_ACCESS_LANG=ko` and `ELITE_ACCESS_LANG=en`:
      ```powershell
      uv run python -m unittest discover -s tests -q
-     uv run python -m unittest native/test_scaleform_ui_handler.py native/test_stage2_scaleform_ui.py native/test_scaleform_core_invariants.py native/test_scaleform_companion_input.py native/test_scaleform_shipyard_model_first.py native/test_galaxy_map_reader.py native/test_map_focus_zones.py native/test_radar_bridge.py native/test_docking_bridge.py native/test_collision_bridge.py native/test_native_root_hub.py native/test_ship_state_hub.py native/test_universe_hub.py native/test_frontier_tokens.py native/test_as3_catalog.py native/test_module_watch.py native/test_ui_scheduler_discovery.py native/test_ui_scheduler_registry.py native/test_packet_session.py native/test_scaleform_constants.py -q
+     uv run python -m unittest native/tests/test_scaleform_ui_handler.py native/tests/test_stage2_scaleform_ui.py native/tests/test_scaleform_core_invariants.py native/tests/test_scaleform_companion_input.py native/tests/test_scaleform_shipyard_model_first.py native/tests/test_galaxy_map_reader.py native/tests/test_map_focus_zones.py native/tests/test_radar_bridge.py native/tests/test_docking_bridge.py native/tests/test_collision_bridge.py native/tests/test_native_root_hub.py native/tests/test_ship_state_hub.py native/tests/test_universe_hub.py native/tests/test_frontier_tokens.py native/tests/test_as3_catalog.py native/tests/test_module_watch.py native/tests/test_ui_scheduler_discovery.py native/tests/test_ui_scheduler_registry.py native/tests/test_packet_session.py native/tests/test_scaleform_constants.py native/tests/test_architecture_invariants.py -q
      ```
-  3. Build and test the C++ helpers and batch protocol (run on every PR in CI, and locally whenever `native/collector.cpp` or `runner/desktop.cpp` changes):
+  3. Build and test the C++ helpers and batch protocol (run on every PR in CI, and locally whenever `native/collector/collector.cpp` or `runner/desktop.cpp` changes):
      ```powershell
      ./native/build.ps1 -Test
      ./runner/build.ps1
-     uv run python -m unittest native/test_collector_batch.py -q
+     uv run python -m unittest native/tests/test_collector_batch.py -q
      ```
   4. Include an offline regression test reproducing any bug fix in both `ko` and `en`.
 - **Evidence Honesty:** Distinguish clearly between offline unit-test verification, live game log/memory checks, and direct player NVDA confirmation. Never claim unexecuted checks passed.

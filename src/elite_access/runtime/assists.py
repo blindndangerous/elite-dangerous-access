@@ -515,7 +515,7 @@ class AssistsMixin:
         if snap.in_front and snap.off_axis_deg <= CAPTURE_CONE_DEG:
             self._last_whispered_input_ns = last_human_ns
             return
-        from native.scaleform.hud.compass_math import format_compass_direction
+        from native.hubs.scaleform import format_compass_direction
 
         self._last_whispered_input_ns = last_human_ns
         text = format_compass_direction(snap, concise=True)

@@ -14,13 +14,13 @@ from elite_access.product_provider import ProductContext
 from elite_access.protocol import SpeechLease, SpeechMessage
 from elite_access.speech_service import PrismBackend, SpeechService
 from elite_access.ui import UIProvider
-from native.scaleform_constants import BUILD_ID, VT
-from native.packet_session import Limits
-from native.scaleform import focus as focus_mod, root_select as root_select_mod
-from native.scaleform_constants import BUTTON_GROUP_VTABLE_RVA
-from native.ui_scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
-from native.scaleform.models import UIFocusSnapshot, UISessionCache
-from native.scaleform.resources import _scaleform_hash24
+from native.hubs.scaleform.constants import BUILD_ID, VT
+from native.collector.packet_session import Limits
+from native.hubs.scaleform import focus as focus_mod, root_select as root_select_mod
+from native.hubs.scaleform.constants import BUTTON_GROUP_VTABLE_RVA
+from native.hubs.scaleform.scheduler_registry import REGISTRY_RVA as _SCHEDULER_REGISTRY_RVA
+from native.hubs.scaleform.models import UIFocusSnapshot, UISessionCache
+from native.hubs.scaleform.resources import _scaleform_hash24
 
 
 CONTEXT = ProductContext(
@@ -284,7 +284,7 @@ class LowLatencyUITests(unittest.TestCase):
         put(dlg_res + 0x3a8, struct.pack('<Q', dlg_holder))
         put(dlg_as3 + 0x40, b'\x00')  # DialogBoxApp isOpen = False
 
-        from native.scaleform_constants import BUILD_ID as _SF_BUILD_ID
+        from native.hubs.scaleform.constants import BUILD_ID as _SF_BUILD_ID
 
         class _FakeIO:
             session = SimpleNamespace(supports_read_batch=True, build_id=_SF_BUILD_ID)
@@ -397,7 +397,7 @@ class LowLatencyUITests(unittest.TestCase):
 
     def test_fast_packet_anchor_race_retries_in_place_without_killing_collector(self) -> None:
         from unittest.mock import patch
-        from native.packet_session import PacketAnchorChanged
+        from native.collector.packet_session import PacketAnchorChanged
 
         game = {'pid': 1234, 'creation': 5678, 'path': 'C:/Game/EliteDangerous64.exe'}
 
@@ -440,7 +440,7 @@ class LowLatencyUITests(unittest.TestCase):
                 return None, True
             return expected_snap, False
 
-        with patch('native.scaleform.focus._read_active_ui_focus_once', side_effect=fake_once):
+        with patch('native.hubs.scaleform.focus._read_active_ui_focus_once', side_effect=fake_once):
             snap = focus_mod.read_active_ui_focus(sess, game=game, gui_focus=5, cache=cache)
         self.assertEqual(snap, expected_snap)
         self.assertEqual(attempts[0], 2)

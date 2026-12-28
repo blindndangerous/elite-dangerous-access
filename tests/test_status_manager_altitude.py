@@ -17,13 +17,13 @@ from elite_access.accessibility import AccessibilityEngine
 from elite_access.i18n import use_language
 from elite_access.planetary_monitor import PlanetaryFlightMonitor
 from elite_access.protocol import Observation
-from native.build_profiles import (
+from native.core.build_profiles import (
     clear_build_profile_cache,
     compute_content_sha256,
     load_build_profile,
     validate_profile_dict,
 )
-from native.status_bridge import (
+from native.core.status import (
     KNOWN_STATUS_PROFILES_BY_BUILD,
     NativeStatusBridge,
     _WARNED_UNVERIFIED_ALTITUDE_BUILDS,
@@ -286,7 +286,7 @@ class StatusManagerAltitudeTests(unittest.TestCase):
                 sess = _StatusMemorySession(bid)
                 _populate_core(sess, flags=(1 << 21) | (1 << 24), alt_f32=85000.0, prev_heading=306, heading=191)
                 bridge = NativeStatusBridge()
-                with self.assertLogs('native.status_bridge', level='WARNING') as cm:
+                with self.assertLogs('native.core.status', level='WARNING') as cm:
                     snap1 = bridge.read_snapshot(sess, sess.game)
                     bridge.invalidate()
                     snap2 = bridge.read_snapshot(sess, sess.game)
@@ -347,7 +347,7 @@ class StatusManagerAltitudeTests(unittest.TestCase):
             alt_off=0x150,
             heading_off=0x158,
         )
-        with patch('native.status_bridge.get_cached_build_profile', return_value=shifted_prof):
+        with patch('native.core.status.get_cached_build_profile', return_value=shifted_prof):
             snap_shifted = NativeStatusBridge().read_snapshot(sess_shifted, sess_shifted.game)
         self.assertIsNotNone(snap_shifted)
         assert snap_shifted is not None

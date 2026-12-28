@@ -6,7 +6,7 @@ import re
 import time
 from types import SimpleNamespace
 
-from native.ui_root.formatters import is_mission_board_wait_snapshot
+from native.hubs.ui_root import is_mission_board_wait_snapshot
 
 from ..protocol import SpeechLease, SpeechMessage
 from .collector_loader import _root_hub_mod
@@ -387,7 +387,7 @@ class TransitionsMixin:
             self.publication_ready.set()
 
     def _publish(self, snapshot, completed_ns: int, stamp, *, gui_focus_epoch: int | None = None) -> bool:
-        from native.scaleform.focus_format import format_ui_focus
+        from native.hubs.scaleform import format_ui_focus
         with self._lock:
             self._sync_input_locked()
             if (self._cancel.is_set() or (self._host_stop is not None and self._host_stop.is_set())

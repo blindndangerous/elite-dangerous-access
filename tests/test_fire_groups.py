@@ -12,12 +12,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from elite_access.i18n import use_language
 from elite_access.line_reader import LineReader
 from elite_access.ui import UIProvider
-from native.scaleform_constants import VECTOR_OBJECT_VTABLE, VECTOR_STORAGE_VTABLE
-from native.scaleform.focus_format import format_ui_focus
-from native.scaleform.focus_walk import _walk_focus_tree
-from native.scaleform.models import UIFocusSnapshot
-from native.scaleform.screens import fire_groups
-from native.scaleform.screens.fire_groups import FireGroupRow, _number_rows, _renderer_order, summary_lines
+from native.hubs.scaleform.constants import VECTOR_OBJECT_VTABLE, VECTOR_STORAGE_VTABLE
+from native.hubs.scaleform.focus_format import format_ui_focus
+from native.hubs.scaleform.focus_walk import _walk_focus_tree
+from native.hubs.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform.screens import fire_groups
+from native.hubs.scaleform.screens.fire_groups import FireGroupRow, _number_rows, _renderer_order, summary_lines
 from scaleform_tree import Tree
 
 BEAM = [('Pulse Laser', '1G'), ('Pulse Laser', '1G')]

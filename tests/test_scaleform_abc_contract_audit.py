@@ -7,8 +7,8 @@ import tempfile
 import unittest
 
 from elite_access.ui.transitions import TransitionsMixin
-from native.scaleform import focus_extract
-from native.scaleform.models import UIFocusSnapshot
+from native.hubs.scaleform import focus_extract
+from native.hubs.scaleform.models import UIFocusSnapshot
 from scripts import audit_scaleform_contracts
 
 
@@ -484,6 +484,13 @@ class TestScaleformAbcContractAudit(unittest.TestCase):
             self.assertTrue(steppers['ExactQualifiedStepper'])
             tips = {row['short']: row['covered'] for row in report['categories']['visibility_tooltips']}
             self.assertFalse(tips['TooltipHost'])
+
+    def test_default_scaleform_dir_resolves_to_layered_package(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            abc_dir = Path(tmp) / 'abc'
+            abc_dir.mkdir()
+            rc = audit_scaleform_contracts.main(['--abc-dir', str(abc_dir)])
+            self.assertEqual(rc, 0)
 
 
 if __name__ == '__main__':

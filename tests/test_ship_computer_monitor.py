@@ -14,8 +14,8 @@ from elite_access.ship_computer_monitor import (
     is_benign_contact_chatter,
     translate_ship_computer_message,
 )
-from native.scaleform.hud import ship_computer as sf
-from native.scaleform.models import ShipComputerSnapshot
+from native.hubs.scaleform.hud import ship_computer as sf
+from native.hubs.scaleform.models import ShipComputerSnapshot
 
 
 class ShipComputerMonitorTests(unittest.TestCase):

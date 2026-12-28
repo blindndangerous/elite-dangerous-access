@@ -14,10 +14,10 @@ from elite_access.enhanced_beacon import (
 )
 from elite_access.i18n import use_language
 from elite_access.native_client import NativeReadError
-from native.collision_bridge import CollisionBridgeCache, read_collision_spatial
-from native.docking_bridge import DockingBridgeCache, read_docking_pad_state
-from native.packet_session import PacketAnchorChanged
-from native.radar_bridge import (
+from native.hubs.ship_state.bridges.collision import CollisionBridgeCache, read_collision_spatial
+from native.hubs.ship_state.bridges.docking import DockingBridgeCache, read_docking_pad_state
+from native.collector.packet_session import PacketAnchorChanged
+from native.hubs.ship_state.bridges.radar import (
     RADAR_INST_READ_SIZE,
     RADAR_VIEWS_OFFSET,
     RADAR_VISIBLE_OFFSET,
@@ -30,9 +30,9 @@ from native.radar_bridge import (
     radar_visible_offset,
     read_radar_snapshot,
 )
-from native.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
-from native.scaleform.models import CompassSnapshot
-from native.ship_state.hub import ShipStateHub
+from native.core.singleton_recipes import KNOWN_SINGLETON_VTABLES_BY_BUILD
+from native.hubs.scaleform.models import CompassSnapshot
+from native.hubs.ship_state.hub import ShipStateHub
 
 BUILD_ID = 'ed5a8f8cd10f9a80d3bda5badd7ba1d4fcfc15996c8c7e018852cb170e264b63'
 RADAR_VT = KNOWN_SINGLETON_VTABLES_BY_BUILD[BUILD_ID]['RadarRenderSystem']
@@ -529,7 +529,7 @@ class StarAudioContinuityAndRadarStallTests(unittest.TestCase):
         clock = [100.0]
         r_sess = _AdvancingScanSession(clock, build_id=BUILD_ID, game=game)
         r_cache = RadarBridgeCache(scan_cooldown_s=3.0)
-        with mock.patch('native.radar_bridge.time.monotonic', side_effect=lambda: clock[0]):
+        with mock.patch('native.hubs.ship_state.bridges.radar.time.monotonic', side_effect=lambda: clock[0]):
             read_radar_snapshot(r_sess, game=game, cache=r_cache, now_mono=None)
             self.assertEqual(r_sess.scan_calls, 1)
             self.assertAlmostEqual(r_cache.last_scan_mono, 103.05, places=2)
@@ -565,7 +565,7 @@ class StarAudioContinuityAndRadarStallTests(unittest.TestCase):
             scan_cooldown_s=3.0,
             invisible_rescan_cooldown_s=8.0,
         )
-        with mock.patch('native.radar_bridge.time.monotonic', side_effect=lambda: clock_inv[0]):
+        with mock.patch('native.hubs.ship_state.bridges.radar.time.monotonic', side_effect=lambda: clock_inv[0]):
             snap_inv = read_radar_snapshot(inv_sess, game=game, cache=inv_cache, now_mono=None)
             self.assertIsNotNone(snap_inv)
             self.assertFalse(snap_inv.visible)
@@ -584,7 +584,7 @@ class StarAudioContinuityAndRadarStallTests(unittest.TestCase):
         clock = [200.0]
         c_sess = _AdvancingScanSession(clock, build_id=BUILD_ID, game=game, raise_exc=NativeReadError('scan_boom'))
         c_cache = CollisionBridgeCache(scan_cooldown_s=3.0)
-        with mock.patch('native.collision_bridge.time.monotonic', side_effect=lambda: clock[0]):
+        with mock.patch('native.hubs.ship_state.bridges.collision.time.monotonic', side_effect=lambda: clock[0]):
             read_collision_spatial(c_sess, game=game, cache=c_cache, now_mono=None)
             self.assertEqual(c_sess.scan_calls, 1)
             self.assertAlmostEqual(c_cache.last_scan_mono, 203.05, places=2)
@@ -599,7 +599,7 @@ class StarAudioContinuityAndRadarStallTests(unittest.TestCase):
         clock = [300.0]
         d_sess = _AdvancingScanSession(clock, build_id=BUILD_ID, game=game)
         d_cache = DockingBridgeCache(scan_cooldown_s=3.0)
-        with mock.patch('native.docking_bridge.time.monotonic', side_effect=lambda: clock[0]):
+        with mock.patch('native.hubs.ship_state.bridges.docking.time.monotonic', side_effect=lambda: clock[0]):
             read_docking_pad_state(d_sess, game=game, cache=d_cache, now_mono=None)
             self.assertEqual(d_sess.scan_calls, 1)
             self.assertAlmostEqual(d_cache.last_scan_mono, 303.05, places=2)

@@ -5,12 +5,12 @@ import unittest
 from elite_access import i18n
 from elite_access.proximity_beacon import ProximityAudioBeacon, compute_star_evasion_audio_params
 from elite_access.star_avoidance import StarAvoidanceAdvisor, format_clock_bearing
-from native.radar_bridge import RadarBlip, RadarSnapshot, RadarSphere, compute_star_escape_vector
+from native.hubs.ship_state.bridges.radar import RadarBlip, RadarSnapshot, RadarSphere, compute_star_escape_vector
 
 
 def _make_sphere(x: float, y: float, z: float, *, is_hazard: bool = True, radius: float = 0.35) -> RadarSphere:
     vec, code, safe = compute_star_escape_vector(x, y, z)
-    from native.radar_bridge import classify_radar_clock, classify_radar_elevation
+    from native.hubs.ship_state.bridges.radar import classify_radar_clock, classify_radar_elevation
     import math
     return RadarSphere(
         kind='hazard_body' if is_hazard else 'body',
@@ -275,7 +275,7 @@ class StarAvoidanceTests(unittest.TestCase):
     def test_scoop_out_of_cone_uses_live_3d_radar_target_instead_of_frozen_exit_vector(self):
         from types import SimpleNamespace
         from elite_access.runtime import ProductWorker
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         rt = object.__new__(ProductWorker)
         rt._latest_radar_target_pos = None
@@ -493,7 +493,7 @@ class StarAvoidanceTests(unittest.TestCase):
                 self.assertIsNone(dec.speech)
 
     def test_radar_summary_includes_native_distance_and_closing_cue_ko_en(self):
-        from native.radar_bridge import RadarBlip
+        from native.hubs.ship_state.bridges.radar import RadarBlip
 
         snap = RadarSnapshot(
             visible=True,
@@ -529,7 +529,7 @@ class StarAvoidanceTests(unittest.TestCase):
 
     def test_format_radar_distance_tiers_and_non_hostile_locked_closing_cue_ko_en(self):
         from elite_access.star_avoidance import format_radar_distance
-        from native.radar_bridge import RadarBlip
+        from native.hubs.ship_state.bridges.radar import RadarBlip
 
         # Distance rounding & tier boundary checks (KO & EN)
         self.assertEqual(format_radar_distance(84.4, ko=True), '84m')
@@ -584,7 +584,7 @@ class StarAvoidanceTests(unittest.TestCase):
     def test_radar_compass_predictive_lead_override_distance_fallback_and_unlocked_contact_ko_en(self):
         import time
         from elite_access.runtime import ProductWorker
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         now = time.monotonic()
 

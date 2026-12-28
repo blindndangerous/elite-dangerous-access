@@ -19,8 +19,8 @@ from elite_access.runtime.hotkeys import HotkeysMixin
 from elite_access.state_catalog import state_entry_value
 from elite_access.ui import UIProvider
 from elite_access.ui.reader import _DefaultScaleformReader
-from native.collision_bridge import CollisionSpatialSnapshot
-from native.data_flow.models import (
+from native.hubs.ship_state.bridges.collision import CollisionSpatialSnapshot
+from native.hubs.data_flow.models import (
     CargoItemView,
     DataFlowSnapshot,
     InventoryModulesView,
@@ -28,14 +28,14 @@ from native.data_flow.models import (
     RefineryView,
     ResourceIgnoreListView,
 )
-from native.ship_state.views import (
+from native.hubs.ship_state.views import (
     LimpetControllerView,
     ShipMiningView,
     ShipPhysicsView,
     ShipStateSnapshot,
 )
-from native.universe.constants import BUILD_337337
-from native.universe.models import (
+from native.hubs.universe.constants import BUILD_337337
+from native.hubs.universe.models import (
     AsteroidMaterialView,
     CelestialBodyView,
     LocalEnvironmentView,

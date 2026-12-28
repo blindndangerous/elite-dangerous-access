@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from native.scaleform.models import HudTelemetrySnapshot
+from native.hubs.scaleform.models import HudTelemetrySnapshot
 from elite_access.dashboard import SCOOPABLE_STAR_CLASSES
 from elite_access.dashboard_input import DashboardKeyGate, FLIGHT_HOTKEY_MAP
 from elite_access.flight_monitor import (
@@ -207,7 +207,7 @@ class FlightMonitorTests(unittest.TestCase):
         self.assertEqual(mon.update(station_near, supercruise=False, docked=False, now_mono=35.0), [])
 
     def test_cargo_scoop_speed_warning_verbatim_hud_out_of_cone_and_distance_milestones(self):
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         mon = FlightStateMonitor(cooldown_s=8.0)
         cmp_far = CompassSnapshot(
@@ -436,7 +436,7 @@ class FlightMonitorTests(unittest.TestCase):
         self.assertFalse(any('연료 급감' in t for t, _, _ in a_slow))
 
     def test_english_parity_eta_route_seven_second_rule_scoop_and_docking(self):
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         with use_language('en'):
             self.assertEqual(format_eta(7.2), 'about 7 seconds')
@@ -595,7 +595,7 @@ class FlightMonitorTests(unittest.TestCase):
                 )
 
     def test_compass_whisper_gate_vertical_hysteresis_cooldowns_and_alignment_suppression_ko_en(self):
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         for label_12, label_6, label_3 in (
             ('위, 12시 방향', '아래, 6시 방향', '오른쪽, 3시 방향'),
@@ -688,7 +688,7 @@ class FlightMonitorTests(unittest.TestCase):
                 ))
 
     def test_maneuver_roll_pitch_and_low_speed_precision_coaching_ko_en(self):
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         for lang, turn_needle, speed_needle in (
             ('ko', '큰 각도 선회', 'Shift+1 25퍼센트로 감속'),
@@ -774,7 +774,7 @@ class FlightMonitorTests(unittest.TestCase):
                         )
 
     def test_precision_speed_warning_uses_active_set_speed25_binding(self):
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         center = CompassSnapshot(
             active=True, in_front=True, prev_dir=1,
@@ -815,7 +815,7 @@ class FlightMonitorTests(unittest.TestCase):
                 self.assertNotIn('Shift+1', a_unb[0][0])
 
     def test_evaluate_maneuver_coaching_reverse_speed_and_non_finite_bool_guards(self):
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
 
         center = CompassSnapshot(
             active=True, in_front=True, prev_dir=1,
@@ -860,7 +860,7 @@ class FlightMonitorTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
 
-        from native.scaleform.models import CompassSnapshot
+        from native.hubs.scaleform.models import CompassSnapshot
         from elite_access.accessibility import AccessibilityEngine
         from elite_access.protocol import Observation
         from elite_access.runtime.monitors_flight import FlightMonitorsMixin
