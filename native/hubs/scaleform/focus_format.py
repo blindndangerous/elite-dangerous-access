@@ -160,6 +160,71 @@ def _mission_count_texts(texts: tuple[str, ...]) -> tuple[str, ...]:
     return (texts[0], count if count == total else _t('{1}개 중 {0}', '{} of {}', count, total), *texts[3:])
 
 
+def _same_map_list_meta(obs: UIFocusSnapshot, prev_obs: Any) -> bool:
+    cur_meta = getattr(obs, 'map_focus_meta', None)
+    prev_meta = getattr(prev_obs, 'map_focus_meta', None)
+    if cur_meta is None and prev_meta is None:
+        return True
+    if not isinstance(cur_meta, dict) or not isinstance(prev_meta, dict):
+        return False
+    return (
+        cur_meta.get('zone') == prev_meta.get('zone')
+        and cur_meta.get('subzone') == prev_meta.get('subzone')
+        and cur_meta.get('group_index') == prev_meta.get('group_index')
+    )
+
+
+def _format_list_boundary_cue(
+    obs: UIFocusSnapshot,
+    prev_obs: Any,
+    *,
+    full: bool,
+    same_root: bool,
+    same_section: bool,
+    same_popup: bool,
+    is_text_input: bool,
+    list_count: int,
+) -> str | None:
+    """Return a concise boundary or wrap-around cue when navigating inside one list."""
+    if full or prev_obs is None or not (same_root and same_section and same_popup):
+        return None
+    if is_text_input or bool(getattr(prev_obs, 'is_text_input', False)):
+        return None
+    if getattr(prev_obs, 'screen_kind', None) != getattr(obs, 'screen_kind', None):
+        return None
+    if getattr(prev_obs, 'section_label', None) != getattr(obs, 'section_label', None):
+        return None
+    if not _same_map_list_meta(obs, prev_obs):
+        return None
+
+    cur_idx = getattr(obs, 'focused_index', None)
+    prev_idx = getattr(prev_obs, 'focused_index', None)
+    prev_count = getattr(prev_obs, 'list_count', None)
+    if (
+        type(cur_idx) is not int
+        or type(prev_idx) is not int
+        or type(prev_count) is not int
+        or list_count < 2
+        or prev_count != list_count
+        or not (0 <= prev_idx < list_count)
+        or not (0 <= cur_idx < list_count)
+        or prev_idx == cur_idx
+    ):
+        return None
+
+    last_idx = list_count - 1
+    if list_count >= 3:
+        if prev_idx == last_idx and cur_idx == 0:
+            return _pick('처음으로 돌아감', 'wrapped to first')
+        if prev_idx == 0 and cur_idx == last_idx:
+            return _pick('마지막으로 돌아감', 'wrapped to last')
+    if cur_idx == 0:
+        return _pick('첫 항목', 'first item')
+    if cur_idx == last_idx:
+        return _pick('마지막 항목', 'last item')
+    return None
+
+
 def format_ui_focus(obs: UIFocusSnapshot, *,
                     prev_obs: UIFocusSnapshot | None = None,
                     full: bool = False,
@@ -386,6 +451,18 @@ def format_ui_focus(obs: UIFocusSnapshot, *,
         list_count = getattr(obs, 'list_count', None)
         if type(list_count) is int and list_count >= 1 and obs.focused_index < list_count:
             parts.append(_position_text(obs.focused_index + 1, list_count))
+            boundary_cue = _format_list_boundary_cue(
+                obs,
+                prev_obs,
+                full=full,
+                same_root=same_root,
+                same_section=same_section,
+                same_popup=same_popup,
+                is_text_input=is_ti,
+                list_count=list_count,
+            )
+            if boundary_cue:
+                parts.append(boundary_cue)
         else:
             parts.append(_ordinal_text(obs.focused_index + 1))
 
