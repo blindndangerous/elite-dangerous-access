@@ -31,7 +31,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 scripts/check_pr_hygiene.py --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
 
-  offline-tests:
+  native-cpp:
     runs-on: windows-latest
     defaults:
       run:
@@ -57,22 +57,48 @@ jobs:
           ./runner/build.ps1
           uv run python -m unittest native/tests/test_collector_batch.py -q
 
-      - name: Run offline unit tests (Korean locale)
+      - name: Upload built native collector artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: elite-native-collector
+          path: native/build/elite-native-collector.exe
+          retention-days: 1
+
+  offline-tests:
+    name: offline-tests (${{ matrix.lang }})
+    needs: native-cpp
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [ko, en]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built native collector artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: elite-native-collector
+          path: native/build
+
+      - name: Set up uv and Python 3.11
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync locked environment
+        run: uv sync --frozen
+
+      - name: Run offline unit tests (${{ matrix.lang }})
         env:
-          ELITE_ACCESS_LANG: ko
+          ELITE_ACCESS_LANG: ${{ matrix.lang }}
         run: uv run python -m unittest discover -s tests -q
 
-      - name: Run native bridge unit tests (Korean locale)
+      - name: Run native bridge unit tests (${{ matrix.lang }})
         env:
-          ELITE_ACCESS_LANG: ko
-        run: uv run python scripts/run_native_tests.py -q
-
-      - name: Run offline unit tests (English locale)
-        env:
-          ELITE_ACCESS_LANG: en
-        run: uv run python -m unittest discover -s tests -q
-
-      - name: Run native bridge unit tests (English locale)
-        env:
-          ELITE_ACCESS_LANG: en
+          ELITE_ACCESS_LANG: ${{ matrix.lang }}
         run: uv run python scripts/run_native_tests.py -q
