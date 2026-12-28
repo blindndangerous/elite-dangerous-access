@@ -5,11 +5,16 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-import wx
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+import wx_headless
 
 from elite_access import i18n
 from elite_access.launcher_event_monitor import (
@@ -18,7 +23,6 @@ from elite_access.launcher_event_monitor import (
     parse_client_log_text,
     resolve_versions_from_skus,
 )
-from elite_access.launcher_tabs import EliteLauncherTabs, match_selected_version_index
 from elite_access.launcher_uia_proxy import (
     ALLOWLISTED_OPTION_IDS,
     LauncherLanguageItem,
@@ -30,6 +34,35 @@ from elite_access.launcher_uia_proxy import (
     option_display_label,
     parse_launcher_state,
 )
+
+wx = None
+EliteLauncherTabs = None
+match_selected_version_index = None
+_WX_SCOPE = None
+_CLASS_OWNS_SCOPE = False
+
+
+def setUpModule():
+    global _WX_SCOPE, wx, EliteLauncherTabs, match_selected_version_index
+    if _WX_SCOPE is not None:
+        return
+    _WX_SCOPE = wx_headless.install_headless_wx()
+    wx = _WX_SCOPE.wx
+    from elite_access.launcher_tabs import (
+        EliteLauncherTabs as _Tabs,
+        match_selected_version_index as _match_idx,
+    )
+
+    EliteLauncherTabs = _Tabs
+    match_selected_version_index = _match_idx
+
+
+def tearDownModule():
+    global _WX_SCOPE, _CLASS_OWNS_SCOPE
+    _CLASS_OWNS_SCOPE = False
+    if _WX_SCOPE is not None:
+        _WX_SCOPE.restore()
+        _WX_SCOPE = None
 
 
 def _extract_mnemonic(label: str) -> str | None:
@@ -209,7 +242,16 @@ class LauncherUiaProxyTests(unittest.TestCase):
 class EliteLauncherTabsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        global _CLASS_OWNS_SCOPE
+        if _WX_SCOPE is None:
+            setUpModule()
+            _CLASS_OWNS_SCOPE = True
         cls._app = wx.App.Get() or wx.App(False)
+
+    @classmethod
+    def tearDownClass(cls):
+        if _CLASS_OWNS_SCOPE:
+            tearDownModule()
 
     def setUp(self):
         self._prev_lang = i18n.get_language_setting()
@@ -218,8 +260,12 @@ class EliteLauncherTabsTests(unittest.TestCase):
         self.addCleanup(self.td.cleanup)
         self.project = Path(self.td.name)
         # The real helpers show the test frame and take keyboard focus from whatever is running.
-        for name in ('_force_foreground_hwnd', '_lock_foreground_window'):
-            stub = patch(f'elite_access.launcher_tabs.{name}', return_value=True)
+        for name, val in (
+            ('_force_foreground_hwnd', True),
+            ('_lock_foreground_window', True),
+            ('_get_foreground_pid', None),
+        ):
+            stub = patch(f'elite_access.launcher_tabs.{name}', return_value=val)
             stub.start()
             self.addCleanup(stub.stop)
 
@@ -242,6 +288,9 @@ class EliteLauncherTabsTests(unittest.TestCase):
             with i18n.use_language(lang):
                 frame = wx.Frame(None)
                 try:
+                    if not wx_headless.use_real_wx():
+                        self.assertTrue(getattr(wx, '__elite_headless_wx__', False))
+                        self.assertEqual(frame.GetHandle(), 0)
                     nb = wx.Notebook(frame)
                     fake_proxy = MagicMock(spec=LauncherUiaProxy)
                     fake_proxy.is_game_running.return_value = False

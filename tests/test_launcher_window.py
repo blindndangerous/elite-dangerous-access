@@ -4,11 +4,16 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-import wx
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+import wx_headless
 
 from elite_access import i18n
 from elite_access.launcher_controller import LauncherController
@@ -19,15 +24,44 @@ from elite_access.launcher_settings import (
     load_launcher_settings,
     save_launcher_settings,
 )
-from elite_access.launcher_window import (
-    LauncherFrame,
-    ShortcutHelpDialog,
-    WINDOW_TITLES,
-    WINDOW_TITLE_EN,
-    WINDOW_TITLE_KO,
-    _activate_existing_window,
-    window_title,
-)
+
+wx = None
+LauncherFrame = None
+ShortcutHelpDialog = None
+WINDOW_TITLES = None
+WINDOW_TITLE_EN = None
+WINDOW_TITLE_KO = None
+_activate_existing_window = None
+window_title = None
+_WX_SCOPE = None
+_CLASS_OWNS_SCOPE = False
+
+
+def setUpModule():
+    global _WX_SCOPE, wx
+    global LauncherFrame, ShortcutHelpDialog, WINDOW_TITLES, WINDOW_TITLE_EN, WINDOW_TITLE_KO
+    global _activate_existing_window, window_title
+    if _WX_SCOPE is not None:
+        return
+    _WX_SCOPE = wx_headless.install_headless_wx()
+    wx = _WX_SCOPE.wx
+    from elite_access import launcher_window as lw
+
+    LauncherFrame = lw.LauncherFrame
+    ShortcutHelpDialog = lw.ShortcutHelpDialog
+    WINDOW_TITLES = lw.WINDOW_TITLES
+    WINDOW_TITLE_EN = lw.WINDOW_TITLE_EN
+    WINDOW_TITLE_KO = lw.WINDOW_TITLE_KO
+    _activate_existing_window = lw._activate_existing_window
+    window_title = lw.window_title
+
+
+def tearDownModule():
+    global _WX_SCOPE, _CLASS_OWNS_SCOPE
+    _CLASS_OWNS_SCOPE = False
+    if _WX_SCOPE is not None:
+        _WX_SCOPE.restore()
+        _WX_SCOPE = None
 
 
 def _extract_mnemonic(label: str) -> str | None:
@@ -38,14 +72,27 @@ def _extract_mnemonic(label: str) -> str | None:
 class LauncherWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        global _CLASS_OWNS_SCOPE
+        if _WX_SCOPE is None:
+            setUpModule()
+            _CLASS_OWNS_SCOPE = True
         cls._app = wx.App.Get() or wx.App(False)
+
+    @classmethod
+    def tearDownClass(cls):
+        if _CLASS_OWNS_SCOPE:
+            tearDownModule()
 
     def setUp(self):
         self._prev_lang = i18n.get_language_setting()
         self.addCleanup(i18n.set_language, self._prev_lang)
         # The real helpers take keyboard focus and stop other programs from coming to the front.
-        for name in ('_force_foreground_hwnd', '_lock_foreground_window'):
-            stub = patch(f'elite_access.launcher_tabs.{name}', return_value=True)
+        for name, val in (
+            ('_force_foreground_hwnd', True),
+            ('_lock_foreground_window', True),
+            ('_get_foreground_pid', None),
+        ):
+            stub = patch(f'elite_access.launcher_tabs.{name}', return_value=val)
             stub.start()
             self.addCleanup(stub.stop)
         self.td = tempfile.TemporaryDirectory()
@@ -102,6 +149,9 @@ class LauncherWindowTests(unittest.TestCase):
         with i18n.use_language('ko'):
             frame = LauncherFrame(self.controller, auto_start=False)
             try:
+                if not wx_headless.use_real_wx():
+                    self.assertTrue(getattr(wx, '__elite_headless_wx__', False))
+                    self.assertEqual(frame.GetHandle(), 0)
                 self.assertEqual(frame.GetTitle(), WINDOW_TITLE_KO)
                 self.assertEqual(window_title(), WINDOW_TITLE_KO)
                 self.assertEqual(frame.notebook.GetPageCount(), 4)
