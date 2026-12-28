@@ -596,14 +596,29 @@ class EliteLauncherTabsTests(unittest.TestCase):
                 tabs.on_tab_selected(tabs.settings_page_index)
                 load_mock.assert_called_once_with(ident)
 
-            # Applying language invalidates _settings_loaded_for upon completion
-            tabs._settings_loaded_for = ident
-            captured_done = []
-            with patch.object(tabs, '_run_async', side_effect=lambda _l, _fn, done, **_kw: captured_done.append(done)):
-                tabs._on_apply_language(wx.CommandEvent(wx.wxEVT_BUTTON))
-            self.assertEqual(len(captured_done), 1)
-            captured_done[0]({'ok': True})
-            self.assertIsNone(tabs._settings_loaded_for)
+            # Applying language formats the chosen language name in both locales and invalidates settings cache
+            for locale, expected_busy, expected_done in (
+                ('ko', '런처 언어 적용 중: English', '런처 언어를 English(으)로 적용했습니다.'),
+                ('en', 'Applying launcher language: English', 'Applied launcher language: English.'),
+            ):
+                with i18n.use_language(locale):
+                    tabs._settings_loaded_for = ident
+                    captured_labels = []
+                    captured_done = []
+                    with patch.object(
+                        tabs,
+                        '_run_async',
+                        side_effect=lambda label, _fn, done, **_kw: (
+                            captured_labels.append(label),
+                            captured_done.append(done),
+                        ),
+                    ), patch.object(tabs, '_set_feedback') as feedback_mock:
+                        tabs._on_apply_language(wx.CommandEvent(wx.wxEVT_BUTTON))
+                        self.assertEqual(captured_labels, [expected_busy])
+                        self.assertEqual(len(captured_done), 1)
+                        captured_done[0]({'ok': True})
+                        self.assertIsNone(tabs._settings_loaded_for)
+                        feedback_mock.assert_called_once_with(expected_done)
         finally:
             tabs.mark_closing()
             frame.Destroy()
