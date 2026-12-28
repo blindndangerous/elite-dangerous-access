@@ -2455,10 +2455,12 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             0x31: {'as3': 0x331, 'traits': 2, 'owner_slot': 2, 'display': 0x31, 'class': 'core.components::Button', 'values': {'_isFocused': True, '_enabled': True}},
         }
         g3 = _FakeGraph(nodes3, objs3, {0x30: [nodes3[0x31]]}, {})
-        hit_next = _walk_focus_tree(g3, nodes3[0x30], root_class='MapUIApp')
-        self.assertIsNotNone(hit_next)
-        self.assertEqual(hit_next['section_label'], 'System search')
-        self.assertEqual(hit_next['texts'], ('Next search result',))
+        for lang, next_exp in (('ko', '다음 검색 결과'), ('en', 'Next search result')):
+            with self.subTest(lang=lang), use_language(lang):
+                hit_next = _walk_focus_tree(g3, nodes3[0x30], root_class='MapUIApp')
+                self.assertIsNotNone(hit_next)
+                self.assertEqual(hit_next['section_label'], 'System search')
+                self.assertEqual(hit_next['texts'], (next_exp,))
 
         # 5. Galaxy Map -> System Map transition re-announces screen_label even though root_class is MapUIApp
         gm = UIFocusSnapshot(
@@ -3684,7 +3686,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             0x2A: {'address': 0x2A, 'owner_slot': 11, 'name': 'tfLocBtn', 'kind': 'text', 'own_visible': True},
             0x2B: {'address': 0x2B, 'owner_slot': 12, 'name': 'localLabel', 'kind': 'text', 'own_visible': True},
         }
-        for lang, expected_cargo in (('ko', 'Cargo Mass'), ('en', 'Cargo Mass')):
+        for lang, expected_cargo in (('ko', '화물 중량'), ('en', 'Cargo Mass')):
             with self.subTest(lang=lang), use_language(lang):
                 rs_objs = {
                     0x20: {'as3': 0x220, 'traits': 1, 'owner_slot': 1, 'display': 0x20, 'class': 'components::LeftHandPanel', 'own_visible': True, 'values': {'_isFocused': False, '_isChildFocused': True}},
@@ -3754,9 +3756,11 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
         sr_objs[0x31]['values']['_isChildFocused'] = False
         sr_objs[0x32]['values']['_isFocused'] = False
         sr_objs[0x33]['values']['_isFocused'] = True
-        hit_res = _walk_focus_tree(g_sr, sr_nodes[0x30], root_class='MapUIApp')
-        self.assertEqual(hit_res['section_label'], 'Search Results')
-        self.assertEqual(hit_res['texts'], ('MATET',))
+        for lang, sec_exp in (('ko', '검색 결과'), ('en', 'Search Results')):
+            with self.subTest(lang=lang), use_language(lang):
+                hit_res = _walk_focus_tree(g_sr, sr_nodes[0x30], root_class='MapUIApp')
+                self.assertEqual(hit_res['section_label'], sec_exp)
+                self.assertEqual(hit_res['texts'], ('MATET',))
 
         # 4. GalaxyMapLabelsApp ItemDetails + 3D canvas fallback (focused cursor & holding progress) in KO and EN.
         lbl_nodes = {
@@ -3809,11 +3813,13 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             {0x62: 'Dromi', 0x63: 'Mawson Dock'},
             refs_map={(0x660, 'locationDetails'): bm_objs[0x61]},
         )
-        hit_bm = _walk_focus_tree(g_bm, bm_nodes[0x60], root_class='MapUIApp')
-        self.assertEqual(hit_bm['popup_label'], 'Add Bookmark')
-        self.assertEqual(hit_bm['texts'], ('Save',))
-        self.assertIn('Dromi', hit_bm['description'])
-        self.assertIn('Mawson Dock', hit_bm['description'])
+        for lang, save_exp in (('ko', '저장'), ('en', 'Save')):
+            with self.subTest(lang=lang), use_language(lang):
+                hit_bm = _walk_focus_tree(g_bm, bm_nodes[0x60], root_class='MapUIApp')
+                self.assertEqual(hit_bm['popup_label'], 'Add Bookmark')
+                self.assertEqual(hit_bm['texts'], (save_exp,))
+                self.assertIn('Dromi', hit_bm['description'])
+                self.assertIn('Mawson Dock', hit_bm['description'])
 
         # 6. Toggled Map mode LHSMenuButton reads own Button._data dynamic properties (subLabel, label)
         #    even when tooltip is hidden and no LHS header is visible; and binary AS3 dynamic table reader works.
@@ -3847,7 +3853,7 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             0x81: {'as3': 0x881, 'traits': 2, 'owner_slot': 2, 'display': 0x81, 'class': 'core.components::VList', 'own_visible': True, 'values': {'_isFocused': True, '_enabled': True}},
         }
         g_es = _FakeGraph(es_nodes, es_objs, {0x80: [es_nodes[0x82], es_nodes[0x81]]}, {0x82: 'Search the galaxy...'})
-        for lang, sec_exp, txt_exp in (('ko', 'Search Results', '검색 결과 없음'), ('en', 'Search Results', 'No search results')):
+        for lang, sec_exp, txt_exp in (('ko', '검색 결과', '검색 결과 없음'), ('en', 'Search Results', 'No search results')):
             with self.subTest(lang=lang), use_language(lang):
                 hit_es = _walk_focus_tree(g_es, es_nodes[0x80], root_class='MapUIApp')
                 self.assertEqual(hit_es['section_label'], sec_exp)
@@ -5148,11 +5154,12 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
             ('lhs_closed', 'leftHandPanel', 'components::LeftHandPanel', None, 'components.itemRenderers::LHSMenuButton', {'label': 'Bookmarks'}, False, True, None, None),
             ('rhs_closed', 'rightHandPanel', 'components::RightHandPanel', None, 'components.itemRenderers::RHSMenuButton', {'label': 'System info'}, False, True, None, None),
             ('checkbox_on', 'leftHandPanel', 'components::LeftHandPanel', None, 'core.components::CheckboxButton', None, True, True, True, None),
+            ('checkbox_off', 'leftHandPanel', 'components::LeftHandPanel', None, 'core.components::CheckboxButton', None, False, True, False, None),
             ('toggle_ds_on', 'leftHandPanel', 'components::LeftHandPanel', None, 'components.itemRenderers::ToggleDSButton', None, True, True, True, None),
         )
-        for lang, expanded_tok, collapsed_tok, selected_tok in (
-            ('ko', '펼쳐짐', '접힘', '선택됨'),
-            ('en', 'expanded', 'collapsed', 'selected'),
+        for lang, expanded_tok, collapsed_tok, selected_tok, not_selected_tok in (
+            ('ko', '펼쳐짐', '접힘', '선택됨', '선택 해제됨'),
+            ('en', 'expanded', 'collapsed', 'selected', 'not selected'),
         ):
             for (
                 case_name, panel_name, panel_cls, list_anc, btn_cls, data,
@@ -5212,12 +5219,19 @@ class UnifiedScaleformHandlerTests(unittest.TestCase):
                     if exp_expanded is True:
                         self.assertIn(expanded_tok, speech)
                         self.assertNotIn(selected_tok, speech)
+                        self.assertNotIn(not_selected_tok, speech)
                     elif exp_toggled is True:
                         self.assertIn(selected_tok, speech)
+                        self.assertNotIn(not_selected_tok, speech)
+                        self.assertNotIn(expanded_tok, speech)
+                        self.assertNotIn(collapsed_tok, speech)
+                    elif exp_toggled is False:
+                        self.assertIn(not_selected_tok, speech)
                         self.assertNotIn(expanded_tok, speech)
                         self.assertNotIn(collapsed_tok, speech)
                     else:
                         self.assertNotIn(selected_tok, speech)
+                        self.assertNotIn(not_selected_tok, speech)
                         self.assertNotIn(expanded_tok, speech)
                         self.assertNotIn(collapsed_tok, speech)
 

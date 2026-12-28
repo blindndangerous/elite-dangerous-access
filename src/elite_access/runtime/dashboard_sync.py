@@ -230,7 +230,7 @@ class DashboardSyncMixin:
         gate_obj = self.dashboard_gate
         gm_fn = getattr(self, '_resolve_galaxy_map_gate_flags', None)
         gm_on, gm_sel = gm_fn(in_game=in_game, gui_focus=gui_focus, ui_text_input=ui_text_input) if callable(gm_fn) else (False, False)
-        gate_cfg = (toggle_vk, bool(require_alt), bool(gui_focus in (3, 6) or ui_text_input), bool(not in_game), gm_on, gm_sel)
+        gate_cfg = (toggle_vk, bool(require_alt), bool(gui_focus in (3, 6, 7, 8) or ui_text_input), bool(not in_game), gm_on, gm_sel)
         sync_changed = (rev is None or sync_key != self._last_dashboard_sync_key)
         gate_changed = (getattr(self, '_last_dashboard_gate_cfg_gate', None) is not gate_obj or getattr(self, '_last_dashboard_gate_cfg', None) != gate_cfg)
         if sync_changed or gate_changed:

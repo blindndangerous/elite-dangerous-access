@@ -296,7 +296,7 @@ def _extract_focused_node_hit(
     # Fix 1a-map: MapUIApp (Galaxy Map / System Map / Orrery) icon buttons, search controls, drawers, sliders, and popups.
     if root_class == 'MapUIApp':
         if node_name == 'nextButton' and not texts:
-            texts = ('Next search result',)
+            texts = (_pick('다음 검색 결과', 'Next search result'),)
         elif node_name == 'searchField' and not texts:
             texts = (_pick('검색창 비어 있음', 'Search field empty'),)
         elif short_cls in ('LHSMenuButton', 'RHSMenuButton') and (not texts or all(t.isdigit() for t in texts)):

@@ -395,6 +395,72 @@ KEYBOARD_PRESET_SPECS: tuple[PresetBindingSpec, ...] = (
         context='general',
         label_en='DSS Aim Right',
     ),
+    # --- Galaxy Map / System Map / Orrery 3D camera controls ---
+    PresetBindingSpec(
+        'CamTranslateForward', 'Key_W', '은하 지도 카메라 전진', 'W',
+        context='general',
+        label_en='Galaxy Map Camera Forward',
+    ),
+    PresetBindingSpec(
+        'CamTranslateBackward', 'Key_S', '은하 지도 카메라 후진', 'S',
+        context='general',
+        label_en='Galaxy Map Camera Backward',
+    ),
+    PresetBindingSpec(
+        'CamTranslateLeft', 'Key_A', '은하 지도 카메라 왼쪽 이동', 'A',
+        context='general',
+        label_en='Galaxy Map Camera Left',
+    ),
+    PresetBindingSpec(
+        'CamTranslateRight', 'Key_D', '은하 지도 카메라 오른쪽 이동', 'D',
+        context='general',
+        label_en='Galaxy Map Camera Right',
+    ),
+    PresetBindingSpec(
+        'CamTranslateUp', 'Key_R', '은하 지도 카메라 위로 이동', 'R',
+        context='general',
+        label_en='Galaxy Map Camera Up',
+    ),
+    PresetBindingSpec(
+        'CamTranslateDown', 'Key_F', '은하 지도 카메라 아래로 이동', 'F',
+        context='general',
+        label_en='Galaxy Map Camera Down',
+    ),
+    PresetBindingSpec(
+        'CamZoomIn', 'Key_Z', '은하 지도 줌 인', 'Z',
+        context='general',
+        label_en='Galaxy Map Zoom In',
+    ),
+    PresetBindingSpec(
+        'CamZoomOut', 'Key_X', '은하 지도 줌 아웃', 'X',
+        context='general',
+        label_en='Galaxy Map Zoom Out',
+    ),
+    PresetBindingSpec(
+        'CamYawLeft', 'Key_Q', '은하 지도 카메라 왼쪽 회전', 'Q',
+        context='general',
+        label_en='Galaxy Map Yaw Left',
+    ),
+    PresetBindingSpec(
+        'CamYawRight', 'Key_E', '은하 지도 카메라 오른쪽 회전', 'E',
+        context='general',
+        label_en='Galaxy Map Yaw Right',
+    ),
+    PresetBindingSpec(
+        'CamPitchUp', 'Key_T', '은하 지도 카메라 피치 위로', 'T',
+        context='general',
+        label_en='Galaxy Map Pitch Up',
+    ),
+    PresetBindingSpec(
+        'CamPitchDown', 'Key_G', '은하 지도 카메라 피치 아래로', 'G',
+        context='general',
+        label_en='Galaxy Map Pitch Down',
+    ),
+    PresetBindingSpec(
+        'GalaxyMapHome', 'Key_Home', '은하 지도 현재 함선 위치로 이동', 'Home',
+        context='general',
+        label_en='Galaxy Map Centre on Ship',
+    ),
     # --- SRV ground driving, air pitch, turret & utilities (WASD drive + IJKL turret/pitch) ---
     PresetBindingSpec(
         'PhotoCameraToggle_Buggy', '', 'SRV 카메라 단축키 해제 (Space 발사 충돌 방지)', 'Unbound',

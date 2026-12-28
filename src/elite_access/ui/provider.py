@@ -312,7 +312,7 @@ class UIProvider(
                     if effective_value != 5:
                         self._outfitting_header_announced = False
                         self._last_outfitting_header_text = None
-                    if effective_value != 6 and self._on_map_canvas:
+                    if effective_value not in (6, 7, 8) and self._on_map_canvas:
                         self._on_map_canvas = False
                         self.publication_ready.set()
                 self._absent_streak = 0

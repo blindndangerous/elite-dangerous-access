@@ -1538,6 +1538,44 @@ class GalaxyMapHotkeysAndStateTests(unittest.TestCase):
                 nav.set_map_active(False)
                 self.assertIsNone(nav._post_snap)
 
+    def test_dense_core_star_cap_settles_without_infinite_loading(self) -> None:
+        cam = _cam(pivot=(0.0, 0.0, 0.0), zoom=80.0)
+        capped_stars = tuple(
+            GalaxyMapStarView(
+                system_address=10_000 + i,
+                star_system=f'Core Star {i}',
+                star_class='G',
+                star_pos=(float(i % 20), 0.0, float((i // 20) % 20)),
+                name_source='catalog',
+            )
+            for i in range(1500)
+        )
+        snap_capped = GalaxyMapSnapshot(
+            captured_mono=2.0,
+            build_id='test',
+            camera=cam,
+            stars=capped_stars,
+            active_render_count=2400,
+            max_stars=1500,
+        )
+        self.assertFalse(gmn._is_streaming_incomplete(snap_capped))
+        self.assertFalse(gmn._is_streaming_incomplete(GalaxyMapSnapshot(
+            captured_mono=2.0,
+            build_id='test',
+            camera=cam,
+            stars=capped_stars,
+            active_render_count=2400,
+            max_stars=None,
+        )))
+        with i18n.use_language('en'):
+            nav = GalaxyMapNavigator()
+            nav.set_map_active(True)
+            msg = nav.consume_snapshot(snap_capped)
+            self.assertIsNotNone(msg)
+            self.assertNotIn('Loading nearby stars', msg)
+            self.assertIn('Core Star', msg)
+            self.assertFalse(nav.needs_refresh_for_step())
+
 
 if __name__ == '__main__':
     unittest.main()

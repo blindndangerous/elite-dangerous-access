@@ -212,7 +212,7 @@ def _find_active_lhs_panel(
                     return p_obj, p_node
             elif ccls in _MAP_LHS_PANEL_CLASSES:
                 return cobj, cur
-            if d < 4 and cur.get('kind') == 'container':
+            if d < 5 and cur.get('kind') == 'container':
                 try:
                     for ch in graph.menu.children(cur)[:16]:
                         if ch['address'] not in seen:
@@ -244,7 +244,7 @@ def _find_active_lhs_panel(
                 cobj is not None and _read_reference_fast(graph, cobj, 'lhsHeader', cache) is not None
             ):
                 return cobj, cur
-            if d < 4 and cur.get('kind') == 'container':
+            if d < 5 and cur.get('kind') == 'container':
                 try:
                     for ch in graph.menu.children(cur)[:16]:
                         if ch['address'] not in seen:

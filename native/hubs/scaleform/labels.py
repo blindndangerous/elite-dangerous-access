@@ -496,6 +496,8 @@ _SLIDER_CLASSES = frozenset({
 _LIST_CONTAINER_CLASSES = frozenset({
     'VMenu',
     'HMenu',
+    'VList',
+    'MapUIVList',
     'ScrollingList',
     'VerticleScrollingList',
     'HorizontalScrollingList',

@@ -1381,12 +1381,18 @@ class NativeRootHubTests(unittest.TestCase):
         self.assertIn('진행 임무 1건', format_external_panel_summary(snap.external_panel, lang='ko'))
         self.assertIn('1 active missions', format_external_panel_summary(snap.external_panel, lang='en'))
 
-        assert snap.map_ui is not None
-        self.assertEqual(snap.map_ui.selected_system_name, 'Dromi')
-        self.assertEqual(snap.map_ui.route_jumps, 2)
-        self.assertEqual(snap.map_ui.stored_ships_count, 1)
-        self.assertIn('항로 Dromi (2회 도약)', format_map_ui_summary(snap.map_ui, lang='ko'))
-        self.assertIn('Route Dromi (2 jumps)', format_map_ui_summary(snap.map_ui, lang='en'))
+        # Non-map GuiFocus (5) withholds map_ui so stale map trees do not leak; GuiFocus=6 reads /GalaxyMap.
+        self.assertIsNone(snap.map_ui)
+        st_prof = KNOWN_STATUS_PROFILES_BY_BUILD[BUILD_ID]
+        sm_slab = struct.unpack('<Q', s._raw_read(MODULE_BASE + st_prof.pool_slab_rva, 8))[0]
+        s.write(sm_slab + st_prof.slab_instance_offset + 0xE0, struct.pack('<i', 6))
+        snap_map = hub.read_snapshot(s, game)
+        assert snap_map.map_ui is not None
+        self.assertEqual(snap_map.map_ui.selected_system_name, 'Dromi')
+        self.assertEqual(snap_map.map_ui.route_jumps, 2)
+        self.assertEqual(snap_map.map_ui.stored_ships_count, 1)
+        self.assertIn('항로 Dromi (2회 도약)', format_map_ui_summary(snap_map.map_ui, lang='ko'))
+        self.assertIn('Route Dromi (2 jumps)', format_map_ui_summary(snap_map.map_ui, lang='en'))
 
         assert snap.role_panel is not None
         self.assertEqual(snap.role_panel.srv_names, ('Scarab',))
@@ -3254,6 +3260,61 @@ class NativeRootHubTests(unittest.TestCase):
         self.assertIsNone(nan_info.opposing_control_points)
         self.assertIsNone(nan_info.fortification_value)
         self.assertEqual(nan_info.undermining_value, 12)
+
+    def test_pr1_map_ui_live_gf_gating_and_bilingual_system_headings(self) -> None:
+        from types import SimpleNamespace
+        from native.hubs.ui_root import MapUIRootView, map_ui_panel_match_mode
+
+        class _FakeDatastore:
+            def read_subtrees(self, _sess, _game, _specs, **_kw):
+                return ['/GalaxyMap', '/SystemMap'], {
+                    '/GalaxyMap': {'SelectedSystemDetails': {'systemName': 'Sol'}},
+                    '/SystemMap': {},
+                }
+
+        class _FakeStatus:
+            def __init__(self, gf):
+                self.gf = gf
+
+            def read_snapshot(self, _sess, _game):
+                return SimpleNamespace(gui_focus=self.gf)
+
+        hub = UIRootHub(datastore=_FakeDatastore(), status=_FakeStatus(8))
+        # GuiFocus == 8 (Orrery) with empty /SystemMap must NOT leak stale /GalaxyMap.
+        snap_orrery = hub.read_snapshot(None, {}, include_outfitting=False, include_mission_board=False)
+        self.assertIsNone(snap_orrery.map_ui)
+
+        # GuiFocus == 0 must NOT leak stale /GalaxyMap or /SystemMap.
+        hub.status.gf = 0
+        snap_cockpit = hub.read_snapshot(None, {}, include_outfitting=False, include_mission_board=False)
+        self.assertIsNone(snap_cockpit.map_ui)
+
+        # GuiFocus == 6 reads /GalaxyMap cleanly.
+        hub.status.gf = 6
+        snap_gmap = hub.read_snapshot(None, {}, include_outfitting=False, include_mission_board=False)
+        self.assertIsNotNone(snap_gmap.map_ui)
+        self.assertEqual(snap_gmap.map_ui.selected_system_name, 'Sol')
+
+        # Bilingual Korean system headings match in map_ui_panel_match_mode.
+        mv = MapUIRootView(selected_system_name='Sol', political_details=('Population: 100',))
+        for heading in ('성계 정보', '천문 정보', '천체 정보', '성계 요약'):
+            focus = SimpleNamespace(texts=(heading, 'Sol'))
+            self.assertEqual(map_ui_panel_match_mode(focus, mv), 'system')
+
+    def test_pr1_korean_system_heading_not_hijacked_by_powerplay_row(self) -> None:
+        from types import SimpleNamespace
+        from native.hubs.ui_root import MapUIRootView, map_ui_panel_match_mode
+
+        mv_no_pp = MapUIRootView(selected_system_name='Sol', political_details=('Population: 100',))
+        mv_with_pp = MapUIRootView(
+            selected_system_name='Sol',
+            political_details=('Population: 100',),
+            powerplay_details=('Power: Felicia Winters',),
+        )
+        for heading in ('성계 정보', '성계 요약'):
+            focus = SimpleNamespace(texts=(heading, 'Sol', 'Powerplay: Exploited'))
+            self.assertEqual(map_ui_panel_match_mode(focus, mv_no_pp), 'system')
+            self.assertEqual(map_ui_panel_match_mode(focus, mv_with_pp), 'system')
 
 
 if __name__ == '__main__':

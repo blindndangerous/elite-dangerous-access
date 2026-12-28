@@ -32,7 +32,7 @@ _SKIP_CHILD_NAMES = frozenset({
 })
 _HORIZONTAL_CLASSES = frozenset({
     'Slider', 'HSlider', 'RangeSlider', 'NumericStepper', 'Stepper',
-    'HBox', 'HDataPane', 'HWrapBox', 'GMSizeFilterComponent',
+    'HBox', 'HDataPane', 'HWrapBox',
 })
 _HORIZONTAL_STOP_CLASSES = frozenset({
     'Content', 'LeftHandPanel', 'RightHandPanel',
@@ -398,11 +398,15 @@ def extract_map_focus_context(
     subzone: str | None = None
     search_has_results = False
 
-    if search_anc is not None or section_name == 'gmNameSearchComponent' or ctrl_nm in ('searchField', 'searchResultsList'):
+    if (
+        search_anc is not None
+        or section_name == 'gmNameSearchComponent'
+        or ctrl_nm in ('searchField', 'searchResultsList', 'bonusResultButton', 'nextButton')
+    ):
         zone = 'top_search'
-        if ctrl_nm == 'searchField':
+        if ctrl_nm in ('searchField', 'nextButton'):
             subzone = 'search_field'
-        elif ctrl_nm == 'searchResultsList' or short_cls == 'SearchResultButton':
+        elif ctrl_nm in ('searchResultsList', 'bonusResultButton') or short_cls == 'SearchResultButton':
             subzone = 'search_results'
         s_node = search_anc[0] if search_anc is not None else None
         s_obj = _safe_from_display(graph, s_node) if s_node is not None else None
@@ -522,7 +526,13 @@ def compute_map_boundary_flags(meta: dict[str, Any] | None) -> tuple[bool, bool,
         or (zone == 'right_panel' and eff_escape_down and (subzone != 'right_level0' or is_bottom_group))
     )
     block_right = (
-        (zone == 'left_menu' and subzone == 'left_subpanel' and eff_escape_right and not right_panel_visible and not is_horizontal)
+        (
+            zone == 'left_menu'
+            and subzone in ('left_subpanel', 'left_level1', 'left_other')
+            and eff_escape_right
+            and not right_panel_visible
+            and not is_horizontal
+        )
         or (
             zone == 'left_menu'
             and subzone == 'left_level0'

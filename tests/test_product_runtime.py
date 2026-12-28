@@ -1664,6 +1664,9 @@ class ProductWorkerTests(unittest.TestCase):
             self.assertFalse(self.worker._orbital_monitor_active)
             self.assertEqual(fake_spatial.update_context.call_args.kwargs['gui_focus'], focus)
             self.assertEqual(fake_horizon.update_context.call_args.kwargs['gui_focus'], focus)
+            gate_st = self.worker.dashboard_gate.status()
+            self.assertEqual(gate_st['text_input_blocked'], focus == 8)
+            self.assertFalse(gate_st['galaxy_map_active'])
 
     def test_product_runtime_english_parity_notices_and_errors(self):
         with use_language('en'):

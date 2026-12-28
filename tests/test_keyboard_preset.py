@@ -629,6 +629,35 @@ class KeyboardPresetTests(unittest.TestCase):
         self.assertIn('`J` (left), `L` (right), `I` (up), and `K` (down)', (root / 'tutorial.md').read_text(encoding='utf-8'))
         self.assertIn('`J`(왼쪽), `L`(오른쪽), `I`(위), `K`(아래)', (root / 'tutorial-kr.md').read_text(encoding='utf-8'))
 
+    def test_galaxy_map_camera_bindings_applied_with_zero_nvda_conflicts(self) -> None:
+        applied = apply_keyboard_preset(directory=self.bdir, install_root=self.install)
+        self.assertTrue(applied['active'])
+        parsed = read_bindings(directory=self.bdir, install_root=self.install)
+        general = parsed['actions_by_context']['general']
+        expected = {
+            'CamTranslateForward': 'Key_W',
+            'CamTranslateBackward': 'Key_S',
+            'CamTranslateLeft': 'Key_A',
+            'CamTranslateRight': 'Key_D',
+            'CamTranslateUp': 'Key_R',
+            'CamTranslateDown': 'Key_F',
+            'CamZoomIn': 'Key_Z',
+            'CamZoomOut': 'Key_X',
+            'CamYawLeft': 'Key_Q',
+            'CamYawRight': 'Key_E',
+            'CamPitchUp': 'Key_T',
+            'CamPitchDown': 'Key_G',
+            'GalaxyMapHome': 'Key_Home',
+        }
+        seen_keys: set[str] = set()
+        for act, key in expected.items():
+            self.assertIn(act, general)
+            self.assertEqual(general[act][0]['key'], key)
+            self.assertNotIn('Insert', key)
+            self.assertNotIn('Numpad', key)
+            self.assertNotIn(key, seen_keys)
+            seen_keys.add(key)
+
 
 if __name__ == '__main__':
     unittest.main()

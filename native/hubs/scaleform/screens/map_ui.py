@@ -102,13 +102,13 @@ def _peek_map_ui_context(
                     _add_desc(_read_ref_or_child_text(graph, loc_obj, loc_node, lfld, cache, max_depth=2))
             if not merged:
                 if node_name == 'saveButton':
-                    merged.append('Save')
+                    merged.append(_pick('저장', 'Save'))
                 elif node_name == 'cancelButton':
-                    merged.append('Cancel')
+                    merged.append(_pick('취소', 'Cancel'))
                 elif node_name == 'favToggle':
-                    merged.append('Favourite')
+                    merged.append(_pick('즐겨찾기', 'Favourite'))
                 elif node_name == 'shareToggle':
-                    merged.append('Share with squadron')
+                    merged.append(_pick('비행대대와 공유', 'Share with squadron'))
         elif p_short == 'BookmarkManagementPopup' or p_name in ('bookmarkMangementPopup', 'bookmarkManagementPopup'):
             bm_lbl = _read_ref_or_child_text(graph, p_obj, p_node, 'bookmarksLabel', cache, max_depth=2)
             cur_bm = _read_ref_or_child_text(graph, p_obj, p_node, 'currentBookmarks', cache, max_depth=2)
@@ -160,9 +160,9 @@ def _peek_map_ui_context(
 
     # 2. Search results vs search field inside GMNameSearchComponent.
     if short_cls == 'SearchResultButton' or node_name == 'bonusResultButton':
-        section_label = 'Search Results'
+        section_label = _pick('검색 결과', 'Search Results')
     elif node_name == 'searchResultsList':
-        section_label = 'Search Results'
+        section_label = _pick('검색 결과', 'Search Results')
         if not merged:
             merged.append(_pick('검색 결과 없음', 'No search results'))
     elif node_name == 'searchField':
@@ -189,8 +189,12 @@ def _peek_map_ui_context(
         rs_node, _ = rs_anc
         rs_obj = _safe_from_display(graph, rs_node)
         if node_name == 'cargoMassSlider' or node_name == 'jumpRouteFSDBoostSlider':
-            slider_lbl = 'Cargo Mass' if node_name == 'cargoMassSlider' else 'FSD Boost'
-            # Collapse redundant numeric echo like ('0.0 unit(s)', '0.0 (0%)') -> ('화물 중량', '0.0 unit(s)', '0%')
+            slider_lbl = (
+                _pick('화물 중량', 'Cargo Mass')
+                if node_name == 'cargoMassSlider'
+                else _pick('FSD 부스트', 'FSD Boost')
+            )
+            # Collapse redundant numeric echo like ('0.0 unit(s)', '0.0 (0%)') -> ('화물 중량', '0.0 unit(s) (0%)')
             cleaned_vals: list[str] = []
             if len(merged) == 2 and 'unit' in merged[0].lower() and '(' in merged[1] and '%' in merged[1]:
                 pct_m = re.search(r'\((\d+%)\)', merged[1])
@@ -209,21 +213,21 @@ def _peek_map_ui_context(
         elif node_name == 'localButton':
             loc_lbl = (
                 _read_ref_or_child_text(graph, rs_obj, rs_node, 'localLabel', cache, max_depth=2)
-                or 'Centre on current system'
+                or _pick('현재 성계 중심으로 이동', 'Centre on current system')
             )
             if loc_lbl and (not merged or merged[0].casefold() != loc_lbl.casefold()):
                 merged.insert(0, loc_lbl)
         elif node_name == 'destinationButton':
             dest_lbl = (
                 _read_ref_or_child_text(graph, rs_obj, rs_node, 'destinationLabel', cache, max_depth=2)
-                or 'Centre on destination'
+                or _pick('목적지 중심으로 이동', 'Centre on destination')
             )
             if dest_lbl and (not merged or merged[0].casefold() != dest_lbl.casefold()):
                 merged.insert(0, dest_lbl)
 
     # 5. MinMaxSliderComponent (e.g. Population Range minSlider / maxSlider).
     if node_name in ('minSlider', 'maxSlider'):
-        mm_lbl = 'Minimum' if node_name == 'minSlider' else 'Maximum'
+        mm_lbl = _pick('최소', 'Minimum') if node_name == 'minSlider' else _pick('최대', 'Maximum')
         if not merged or merged[0].casefold() != mm_lbl.casefold():
             merged.insert(0, mm_lbl)
 

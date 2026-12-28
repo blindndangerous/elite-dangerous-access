@@ -1074,6 +1074,131 @@ class MapFocusZonesTest(unittest.TestCase):
                 (('Pilot Fed',), None),
             )
 
+    def test_pr1_size_filter_vertical_next_button_empty_level1_and_depth5_panel(self) -> None:
+        from native.hubs.scaleform.screens.map_focus_zones import _HORIZONTAL_CLASSES
+        from native.hubs.scaleform.screens.map_panels import _find_active_lhs_panel
+
+        # 1. GMSizeFilterComponent is vertical (not in _HORIZONTAL_CLASSES).
+        self.assertNotIn('GMSizeFilterComponent', _HORIZONTAL_CLASSES)
+
+        content = _node(1, 'content')
+        search = _node(2, 'gmNameSearchComponent')
+        next_btn = _node(3, 'nextButton')
+        bonus_btn = _node(4, 'bonusResultButton')
+        lhp = _node(10, 'leftHandPanel')
+        rhp = _node(11, 'rightHandPanel', visible=False)
+        dlp = _node(12, 'defaultLeftPanel')
+        lvl1 = _node(13, 'menuBtnsLevel1')
+        w1 = _node(14, 'w1')
+        w2 = _node(15, 'w2')
+        w3 = _node(16, 'w3')
+        w4 = _node(17, 'w4')
+        mbpl = _node(18, None)
+        mb_list = _node(19, 'menuButtonsList')
+        l1_btn = _node(20, None)
+        vs = _node(21, 'panelsViewStack')
+        size_panel = _node(22, 'sizeFilterPanel')
+        size_cb = _node(23, 'sizeFilterOptionsComboBox')
+        other_btn = _node(24, 'otherBtn')
+
+        nodes = {n['address']: n for n in (
+            content, search, next_btn, bonus_btn, lhp, rhp, dlp, lvl1,
+            w1, w2, w3, w4, mbpl, mb_list, l1_btn, vs, size_panel, size_cb, other_btn,
+        )}
+        search_obj = _obj(2, 'components::GMNameSearchComponent', visible=True, _hasResults=False)
+        rhp_obj = _obj(11, 'components::RightHandPanel', visible=False)
+        lvl1_obj = _obj(13, 'core.components::VDataPane')
+        dlp_obj = _obj(12, 'core.components::HBox')
+        vs_obj = _obj(21, 'core.components::ViewStack', _visibleIndex=-1)
+        objs = {
+            1: _obj(1, 'components::Content', gmNameSearchComponent=search_obj, rightHandPanel=rhp_obj),
+            2: search_obj,
+            3: _obj(3, 'core.components::Button', _enabled=True, _focusable=True),
+            4: _obj(4, 'components.itemRenderers::SearchResultButton', _enabled=True, _focusable=True),
+            10: _obj(10, 'components::LeftHandPanel', menuBtnsLevel1=lvl1_obj, defaultLeftPanel=dlp_obj),
+            11: rhp_obj,
+            12: dlp_obj,
+            13: lvl1_obj,
+            14: _obj(14, 'flash.display::Sprite'),
+            15: _obj(15, 'flash.display::Sprite'),
+            16: _obj(16, 'flash.display::Sprite'),
+            17: _obj(17, 'flash.display::Sprite'),
+            18: _obj(18, 'components::MenuButtonsAndPanelListComponent', panelsViewStack=vs_obj),
+            19: _obj(19, 'components::MapUIVList', _currScrollPos=0, _maxScrollPos=0),
+            20: _obj(20, 'components.itemRenderers::LHSMenuButton', _enabled=True, _focusable=True),
+            21: vs_obj,
+            22: _obj(22, 'components.leftHandPanels::GMSizeFilterComponent'),
+            23: _obj(23, 'components::CheckboxButton', _enabled=True, _focusable=True),
+            24: _obj(24, 'core.components::Button', _enabled=True, _focusable=True),
+        }
+        cmap = {
+            1: [search, lhp, rhp],
+            2: [next_btn, bonus_btn],
+            10: [dlp, other_btn],
+            12: [lvl1],
+            13: [w1],
+            14: [w2],
+            15: [w3],
+            16: [w4],
+            17: [mbpl],
+            18: [mb_list, vs],
+            19: [l1_btn],
+            21: [],
+        }
+        g = _FakeGraph(nodes, objs, cmap, sprite_addrs={14, 15, 16, 17})
+
+        # 2. nextButton & bonusResultButton get top_search subzones with boundary flags.
+        m_next = extract_map_focus_context(
+            g, content, next_btn, objs[3], 'Button',
+            ((content, objs[1]['class']), (search, objs[2]['class'])),
+            'gmNameSearchComponent', None, 'nextButton', None, None, None,
+        )
+        self.assertEqual((m_next['zone'], m_next['subzone']), ('top_search', 'search_field'))
+        self.assertEqual(compute_map_boundary_flags(m_next), (True, True, False))
+
+        search_obj['values']['_hasResults'] = True
+        m_bonus = extract_map_focus_context(
+            g, content, bonus_btn, objs[4], 'SearchResultButton',
+            ((content, objs[1]['class']), (search, objs[2]['class'])),
+            'gmNameSearchComponent', None, 'bonusResultButton', 0, None, None,
+        )
+        self.assertEqual((m_bonus['zone'], m_bonus['subzone']), ('top_search', 'search_results'))
+        self.assertEqual(compute_map_boundary_flags(m_bonus)[1], False)
+
+        # 3. Checkbox inside GMSizeFilterComponent is NOT flagged horizontal and blocks Right when RHS hidden.
+        m_size = extract_map_focus_context(
+            g, content, size_cb, objs[23], 'CheckboxButton',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (size_panel, objs[22]['class'])),
+            'leftHandPanel', None, 'sizeFilterOptionsComboBox', None, None, None,
+        )
+        self.assertFalse(m_size['is_horizontal_control'])
+        self.assertEqual(compute_map_boundary_flags(m_size)[2], True)
+
+        # 4. left_level1 with empty panelsViewStack & left_other block Right when RHS hidden.
+        m_l1_empty = extract_map_focus_context(
+            g, content, l1_btn, objs[20], 'LHSMenuButton',
+            ((content, objs[1]['class']), (lhp, objs[10]['class']), (dlp, objs[12]['class']),
+             (lvl1, objs[13]['class']), (mbpl, objs[18]['class']), (mb_list, objs[19]['class'])),
+            'leftHandPanel', None, None, 0, None, None,
+        )
+        self.assertEqual(m_l1_empty['subzone'], 'left_level1')
+        self.assertEqual(compute_map_boundary_flags(m_l1_empty)[2], True)
+
+        m_other = extract_map_focus_context(
+            g, content, other_btn, objs[24], 'Button',
+            ((content, objs[1]['class']), (lhp, objs[10]['class'])),
+            'leftHandPanel', None, 'otherBtn', None, None, None,
+        )
+        self.assertEqual(m_other['subzone'], 'left_other')
+        self.assertEqual(compute_map_boundary_flags(m_other), (False, False, True))
+
+        # 5. Depth-5 nested panel under menuBtnsLevel1 is discovered by _find_active_lhs_panel (d < 5).
+        cmap[21] = [size_panel]
+        vs_obj['values']['_visibleIndex'] = 0
+        p_obj, p_node = _find_active_lhs_panel(g, objs[10], lhp, None)
+        self.assertIsNotNone(p_node)
+        self.assertEqual(p_node['address'], size_panel['address'])
+
 
 if __name__ == '__main__':
     unittest.main()
