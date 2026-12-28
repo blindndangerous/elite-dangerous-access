@@ -7,6 +7,7 @@ without DLL injection, memory patching, or credential automation.
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import ctypes
 from ctypes import wintypes as W
@@ -17,6 +18,7 @@ import subprocess
 from typing import Any
 
 from . import i18n
+from .environment import epic_install_roots
 from .windows import processes
 
 
@@ -319,13 +321,111 @@ def parse_launcher_state(payload: dict[str, Any]) -> LauncherUiState:
     )
 
 
+VALID_INSTALL_SOURCES: frozenset[str] = frozenset({'steam', 'epic', 'standalone', 'unknown'})
+
+
+def normalize_install_source(source: str | None) -> str:
+    """Normalize an install-source tag to ``steam``, ``epic``, ``standalone``, or ``unknown``."""
+    raw = str(source or '').strip().casefold()
+    return raw if raw in VALID_INSTALL_SOURCES else 'unknown'
+
+
+def _has_steamapps_segment(raw_path: str) -> bool:
+    return any(part.casefold() == 'steamapps' for part in Path(raw_path).parts)
+
+
+def classify_install_source(
+    install_info: Mapping[str, Any] | None,
+    *,
+    epic_roots_fn: Callable[[], list[Path]] = epic_install_roots,
+) -> str:
+    """Classify confirmed install discovery metadata into ``steam``, ``epic``, ``standalone``, or ``unknown``.
+
+    Returns ``epic`` or ``standalone`` ONLY when ``steam_build_id is None`` and a
+    non-Steam ``install_root`` is explicitly confirmed; otherwise preserves
+    ``steam`` or ``unknown`` so default Steam wording stays intact.
+    """
+    if not isinstance(install_info, Mapping):
+        return 'unknown'
+    steam_build = install_info.get('steam_build_id')
+    if steam_build is not None and str(steam_build).strip():
+        return 'steam'
+    raw_root = str(install_info.get('install_root') or '').strip()
+    if not raw_root:
+        return 'unknown'
+    raw_launcher = str(install_info.get('launcher') or '').strip()
+    if _has_steamapps_segment(raw_root) or (raw_launcher and _has_steamapps_segment(raw_launcher)):
+        return 'steam'
+    root_fold = raw_root.casefold()
+    launcher_fold = raw_launcher.casefold()
+    if 'epic games' in root_fold or 'epicgames' in root_fold or 'epic games' in launcher_fold or 'epicgames' in launcher_fold:
+        return 'epic'
+    try:
+        resolved_root = str(Path(raw_root).resolve()).casefold()
+        for epic_root in epic_roots_fn():
+            try:
+                if str(Path(epic_root).resolve()).casefold() == resolved_root:
+                    return 'epic'
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return 'standalone'
+
+
+def launching_phase_label(install_source: str | None, *, lang: str | None = None) -> str:
+    """Return localized ``launching_game`` phase text matching ``install_source``."""
+    source = normalize_install_source(install_source)
+    if source == 'epic':
+        return i18n.pick('Epic Games 런처 여는 중', 'Opening launcher via Epic Games', lang=lang)
+    if source == 'standalone':
+        return i18n.pick('Standalone 런처 여는 중', 'Opening launcher via Standalone', lang=lang)
+    return i18n.pick('Steam으로 런처 여는 중', 'Opening launcher via Steam', lang=lang)
+
+
+def format_open_launcher_log(install_source: str | None, *, lang: str | None = None) -> str:
+    """Return localized log line when requesting to open EDLaunch.exe."""
+    source = normalize_install_source(install_source)
+    if source == 'epic':
+        return i18n.pick(
+            'Epic Games 설치 경로에서 Elite Dangerous 런처 열기를 요청했습니다.',
+            'Requested opening Elite Dangerous Launcher from Epic Games install.',
+            lang=lang,
+        )
+    if source == 'standalone':
+        return i18n.pick(
+            'Standalone 설치 경로에서 Elite Dangerous 런처 열기를 요청했습니다.',
+            'Requested opening Elite Dangerous Launcher from Standalone install.',
+            lang=lang,
+        )
+    return i18n.pick(
+        'Steam으로 Elite Dangerous 런처 열기를 요청했습니다.',
+        'Requested opening Elite Dangerous Launcher via Steam.',
+        lang=lang,
+    )
+
+
 def format_launcher_state_summary(
     state: LauncherUiState,
     *,
     game_running: bool = False,
+    install_source: str | None = None,
     lang: str | None = None,
 ) -> str:
+    source = normalize_install_source(install_source)
     if state.page == 'not_running':
+        if source == 'epic':
+            return i18n.pick(
+                'Elite Dangerous 런처(EDLaunch.exe)가 실행 중이 아닙니다.\n아래 "엘리트 런처 열기 - Epic Games" 버튼으로 런처를 열면 상태가 자동으로 동기화됩니다.',
+                'Elite Dangerous Launcher (EDLaunch.exe) is not running.\nUse "Open Elite Launcher - Epic Games" below to open it; status syncs automatically.',
+                lang=lang,
+            )
+        if source == 'standalone':
+            return i18n.pick(
+                'Elite Dangerous 런처(EDLaunch.exe)가 실행 중이 아닙니다.\n아래 "엘리트 런처 열기 - Standalone" 버튼으로 런처를 열면 상태가 자동으로 동기화됩니다.',
+                'Elite Dangerous Launcher (EDLaunch.exe) is not running.\nUse "Open Elite Launcher - Standalone" below to open it; status syncs automatically.',
+                lang=lang,
+            )
         return i18n.pick(
             'Elite Dangerous 런처(EDLaunch.exe)가 실행 중이 아닙니다.\n아래 "엘리트 런처 열기 - Steam" 버튼으로 런처를 열면 상태가 자동으로 동기화됩니다.',
             'Elite Dangerous Launcher (EDLaunch.exe) is not running.\nUse "Open Elite Launcher - Steam" below to open it; status syncs automatically.',
@@ -333,13 +433,22 @@ def format_launcher_state_summary(
         )
     lines: list[str] = []
     if state.login_required:
-        lines.append(
-            i18n.pick(
-                '상태: 로그인 또는 Steam 계정 확인 필요 (보안을 위해 아래 "런처 창에서 로그인" 또는 "런처 창 직접 열기 - 로그인용"으로 직접 입력해 주세요)',
-                'Status: Login or Steam confirmation required (for security, use "Sign In in Launcher" or "Open Launcher Window (Login)" below to sign in directly)',
-                lang=lang,
-            ),
-        )
+        if source in ('epic', 'standalone'):
+            lines.append(
+                i18n.pick(
+                    '상태: 런처 로그인 또는 계정 확인 필요 (보안을 위해 아래 "런처 창에서 로그인" 또는 "런처 창 직접 열기 - 로그인용"으로 직접 입력해 주세요)',
+                    'Status: Launcher sign-in or account confirmation required (for security, use "Sign In in Launcher" or "Open Launcher Window (Login)" below to sign in directly)',
+                    lang=lang,
+                ),
+            )
+        else:
+            lines.append(
+                i18n.pick(
+                    '상태: 로그인 또는 Steam 계정 확인 필요 (보안을 위해 아래 "런처 창에서 로그인" 또는 "런처 창 직접 열기 - 로그인용"으로 직접 입력해 주세요)',
+                    'Status: Login or Steam confirmation required (for security, use "Sign In in Launcher" or "Open Launcher Window (Login)" below to sign in directly)',
+                    lang=lang,
+                ),
+            )
     else:
         page_labels = {
             'front': i18n.pick('메인 화면', 'Main Page', lang=lang),

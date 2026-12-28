@@ -20,6 +20,7 @@ from .launcher_uia_proxy import (
     format_launcher_state_summary,
     is_allowlisted_primary_action_label,
     match_selected_version_index,
+    normalize_install_source,
     option_display_label,
 )
 
@@ -59,8 +60,10 @@ def build_controls_tab(tabs: EliteLauncherTabs, parent: wx.Panel) -> None:
     primary_row = wx.BoxSizer(wx.HORIZONTAL)
     tabs.btn_primary = wx.Button(tabs.act_box, label='')
     tabs.choice_version = wx.Choice(tabs.act_box, choices=[])
+    tabs.btn_refresh_versions = wx.Button(tabs.act_box, label='')
     primary_row.Add(tabs.btn_primary, 1, wx.EXPAND | wx.RIGHT, 6)
-    primary_row.Add(tabs.choice_version, 2, wx.EXPAND)
+    primary_row.Add(tabs.choice_version, 2, wx.EXPAND | wx.RIGHT, 6)
+    primary_row.Add(tabs.btn_refresh_versions, 0, wx.EXPAND)
     act_sizer.Add(primary_row, 0, wx.EXPAND | wx.ALL, 6)
 
     row2 = wx.BoxSizer(wx.HORIZONTAL)
@@ -78,6 +81,7 @@ def build_controls_tab(tabs: EliteLauncherTabs, parent: wx.Panel) -> None:
     parent.SetSizer(sizer)
 
     tabs.btn_primary.Bind(wx.EVT_BUTTON, tabs._on_primary_gate)
+    tabs.btn_refresh_versions.Bind(wx.EVT_BUTTON, tabs._on_refresh_versions)
     tabs.btn_check_updates.Bind(wx.EVT_BUTTON, tabs._on_check_updates)
     tabs.btn_validate.Bind(wx.EVT_BUTTON, tabs._on_validate_files)
     tabs.btn_focus_login.Bind(wx.EVT_BUTTON, tabs._on_focus_login)
@@ -132,6 +136,55 @@ def build_news_tab(tabs: EliteLauncherTabs, parent: wx.Panel) -> None:
     parent.SetSizer(sizer)
 
 
+def initial_launcher_guidance(install_source: str | None = None) -> str:
+    """Return pre-sync guidance text tailored to confirmed Steam/Epic/Standalone installs."""
+    source = normalize_install_source(install_source)
+    if source == 'epic':
+        return i18n.pick(
+            '엘리트 런처가 실행 중이 아니면 아래 버튼으로 Epic Games 설치 경로의 런처를 바로 열 수 있습니다.',
+            'If Elite Launcher is not running yet, use the button below to open it from your Epic Games install.',
+        )
+    if source == 'standalone':
+        return i18n.pick(
+            '엘리트 런처가 실행 중이 아니면 아래 버튼으로 Standalone 설치 경로의 런처를 바로 열 수 있습니다.',
+            'If Elite Launcher is not running yet, use the button below to open it from your Standalone install.',
+        )
+    return i18n.pick(
+        '엘리트 런처가 실행 중이 아니면 아래 버튼으로 Steam 런처를 바로 열 수 있습니다.',
+        'If Elite Launcher is not running yet, use the button below to open it via Steam.',
+    )
+
+
+def open_launcher_feedback(install_source: str | None = None) -> str:
+    """Return status feedback shown after clicking the primary open-launcher button."""
+    source = normalize_install_source(install_source)
+    if source == 'epic':
+        return i18n.pick(
+            'Epic Games 설치 경로에서 런처를 여는 중입니다. 준비되면 포커스가 플레이 버튼으로 이동합니다.',
+            'Opening launcher from Epic Games install. Focus will move to Play once ready.',
+        )
+    if source == 'standalone':
+        return i18n.pick(
+            'Standalone 설치 경로에서 런처를 여는 중입니다. 준비되면 포커스가 플레이 버튼으로 이동합니다.',
+            'Opening launcher from Standalone install. Focus will move to Play once ready.',
+        )
+    return i18n.pick(
+        'Steam으로 런처를 여는 중입니다. 준비되면 포커스가 플레이 버튼으로 이동합니다.',
+        'Opening launcher via Steam. Focus will move to Play once ready.',
+    )
+
+
+def can_refresh_versions(tabs: EliteLauncherTabs) -> bool:
+    """Return True when EDLaunch.exe is running, signed in, idle, and game is not running."""
+    if tabs._busy:
+        return False
+    if tabs._controller_game_running or tabs.proxy.is_game_running():
+        return False
+    if tabs._state.login_required:
+        return False
+    return tabs._state.page not in ('not_running', 'initializing', 'steam_confirm')
+
+
 def apply_tabs_language(tabs: EliteLauncherTabs) -> None:
     """Apply localized KO/EN labels, mnemonics, column headers, and accessible names."""
     tabs.notebook.SetPageText(tabs.controls_page_index, i18n.pick('엘리트 런처', 'Elite Launcher'))
@@ -145,18 +198,14 @@ def apply_tabs_language(tabs: EliteLauncherTabs) -> None:
     if tabs._has_refreshed:
         tabs._render_status_and_primary()
     else:
-        tabs.txt_status.ChangeValue(
-            i18n.pick(
-                '엘리트 런처가 실행 중이 아니면 아래 버튼으로 Steam 런처를 바로 열 수 있습니다.',
-                'If Elite Launcher is not running yet, use the button below to open it via Steam.',
-            ),
-        )
+        tabs.txt_status.ChangeValue(initial_launcher_guidance(tabs._install_source))
         tabs._render_primary_gate()
 
     tabs.act_box.SetLabel(i18n.pick('실행 및 관리', 'Launch & Maintenance'))
     tabs.choice_version.SetName(
         i18n.pick('게임 버전 선택 (실행·검사 시 자동 적용)', 'Game Version (Applied on Launch / Maintenance)'),
     )
+    tabs.btn_refresh_versions.SetLabel(i18n.pick('버전 새로고침(&R)', '&Refresh Versions'))
     tabs.btn_check_updates.SetLabel(i18n.pick('업데이트 확인(&U)', 'Check for &Updates'))
     tabs.btn_validate.SetLabel(i18n.pick('게임 파일 무결성 검사(&V)', '&Validate Game Files'))
     tabs.btn_focus_login.SetLabel(i18n.pick('런처 창 직접 열기 - 로그인용(&O)', '&Open Launcher Window (Login)'))
@@ -200,6 +249,7 @@ def compute_primary_gate(
     busy: bool,
     game_running: bool,
     controller_launching: bool,
+    install_source: str = 'unknown',
 ) -> tuple[str, str, bool]:
     """Compute ``(mode, label, enabled)`` for the unified primary launch/play button."""
     if game_running:
@@ -207,6 +257,19 @@ def compute_primary_gate(
     if controller_launching or state.page in ('initializing', 'steam_confirm'):
         return ('preparing', i18n.pick('런처 준비 중...(&P)', 'Preparing Launcher... (&P)'), False)
     if state.page == 'not_running':
+        source = normalize_install_source(install_source)
+        if source == 'epic':
+            return (
+                'open_launcher',
+                i18n.pick('엘리트 런처 열기 - Epic Games(&P)', 'Open Elite Launcher - Epic Games (&P)'),
+                not busy,
+            )
+        if source == 'standalone':
+            return (
+                'open_launcher',
+                i18n.pick('엘리트 런처 열기 - Standalone(&P)', 'Open Elite Launcher - Standalone (&P)'),
+                not busy,
+            )
         return (
             'open_steam',
             i18n.pick('엘리트 런처 열기 - Steam(&P)', 'Open Elite Launcher - Steam (&P)'),
@@ -261,17 +324,23 @@ def render_primary_gate(tabs: EliteLauncherTabs) -> None:
         busy=tabs._busy,
         game_running=game_running,
         controller_launching=tabs._controller_launching,
+        install_source=tabs._install_source,
     )
     tabs._primary_gate_mode = mode
     if desired != tabs._last_primary_label:
         tabs._last_primary_label = desired
         tabs.btn_primary.SetLabel(desired)
     tabs.btn_primary.Enable(enabled)
+    tabs.btn_refresh_versions.Enable(can_refresh_versions(tabs))
 
 
 def render_status_and_primary(tabs: EliteLauncherTabs) -> None:
     game_running = tabs._controller_game_running or tabs.proxy.is_game_running()
-    summary = format_launcher_state_summary(tabs._state, game_running=game_running)
+    summary = format_launcher_state_summary(
+        tabs._state,
+        game_running=game_running,
+        install_source=tabs._install_source,
+    )
     if summary != tabs._last_summary:
         tabs._last_summary = summary
         tabs.txt_status.ChangeValue(summary)
@@ -280,7 +349,13 @@ def render_status_and_primary(tabs: EliteLauncherTabs) -> None:
 
 def set_busy_controls(tabs: EliteLauncherTabs, busy: bool, status_msg: str = '') -> None:
     tabs._busy = busy
-    for btn in (tabs.btn_primary, tabs.btn_check_updates, tabs.btn_validate, tabs.btn_focus_login):
+    for btn in (
+        tabs.btn_primary,
+        tabs.btn_refresh_versions,
+        tabs.btn_check_updates,
+        tabs.btn_validate,
+        tabs.btn_focus_login,
+    ):
         btn.Enable(not busy)
     if not busy:
         render_status_and_primary(tabs)
@@ -422,3 +497,142 @@ def populate_languages_controls(tabs: EliteLauncherTabs, langs: tuple[LauncherLa
     if labels:
         tabs.choice_launcher_lang.SetSelection(selected_idx)
     tabs.btn_apply_lang.Enable(not tabs._busy and bool(labels))
+
+
+def resolve_tabs_install_source(
+    explicit_source: str | None,
+    on_open_via_steam: object,
+) -> str:
+    """Resolve initial install source from explicit override or bound controller."""
+    if explicit_source is not None:
+        return normalize_install_source(explicit_source)
+    owner = getattr(on_open_via_steam, '__self__', None)
+    owner_src = getattr(owner, 'install_source', None)
+    return normalize_install_source(owner_src if isinstance(owner_src, str) else None)
+
+
+def sync_controller_state(
+    tabs: EliteLauncherTabs,
+    *,
+    phase: str,
+    game_detected: bool,
+    install_source: str | None = None,
+) -> None:
+    """Synchronize primary gate, refresh button, and install source with LauncherController."""
+    launching = phase == 'launching_game'
+    next_source = (
+        normalize_install_source(install_source)
+        if install_source is not None
+        else resolve_tabs_install_source(tabs._install_source_explicit, tabs._on_open_via_steam)
+    )
+    source_changed = next_source != tabs._install_source
+    tabs._install_source = next_source
+    changed = (
+        launching != tabs._controller_launching
+        or game_detected != tabs._controller_game_running
+        or source_changed
+    )
+    tabs._controller_launching = launching
+    tabs._controller_game_running = game_detected
+    if game_detected:
+        tabs.disarm_focus_guard(allow_launcher_focus=True)
+    if changed:
+        if source_changed and not tabs._has_refreshed:
+            tabs.txt_status.ChangeValue(initial_launcher_guidance(tabs._install_source))
+        tabs._render_primary_gate()
+        if tabs._has_refreshed:
+            tabs._render_status_and_primary()
+
+
+_UNSET = object()
+
+
+def handle_refresh_versions(tabs: EliteLauncherTabs) -> None:
+    """Validate launcher state and trigger async UIA version-list refresh."""
+    if not guard_action_available(tabs):
+        return
+    if tabs._controller_game_running or tabs.proxy.is_game_running():
+        tabs._set_feedback(
+            i18n.pick(
+                '게임이 실행 중일 때는 런처 버전을 새로고칠 수 없습니다.',
+                'Cannot refresh launcher versions while the game is running.',
+            ),
+        )
+        return
+    if tabs._state.login_required or tabs._state.page in ('not_running', 'initializing', 'steam_confirm'):
+        tabs._set_feedback(
+            i18n.pick(
+                '엘리트 런처가 실행 중이고 로그인이 완료된 뒤 버전을 새로고칠 수 있습니다.',
+                'Versions can be refreshed after Elite Launcher is running and signed in.',
+            ),
+        )
+        return
+    expected_identity = tabs._launcher_identity
+    last_snap = getattr(tabs._monitor, '_last_log_snap', None)
+    log_count = int(getattr(last_snap, 'available_projects_count', 0) or 0)
+    log_skus = tuple(getattr(last_snap, 'available_skus', ()) or ())
+    tabs._run_async(
+        i18n.pick('게임 버전 목록 새로고침 중...', 'Refreshing game versions...'),
+        tabs.proxy.fetch_versions,
+        lambda vers: apply_refreshed_versions(
+            tabs,
+            vers,
+            expected_identity=expected_identity,
+            log_count=log_count,
+            log_skus=log_skus,
+        ),
+        restore_focus_to=tabs.btn_refresh_versions,
+        guard_focus=True,
+        disable_controls=True,
+    )
+
+
+def apply_refreshed_versions(
+    tabs: EliteLauncherTabs,
+    vers: object,
+    *,
+    expected_identity: object = _UNSET,
+    log_count: int = 0,
+    log_skus: tuple[str, ...] = (),
+) -> None:
+    """Apply manually refreshed version choices while preserving valid local overrides."""
+    if tabs._closing:
+        return
+    if expected_identity is not _UNSET and (
+        tabs._launcher_identity is None or tabs._launcher_identity != expected_identity
+    ):
+        return
+    if tabs._controller_game_running or tabs.proxy.is_game_running():
+        return
+    if tabs._state.login_required or tabs._state.page in ('not_running', 'initializing', 'steam_confirm'):
+        return
+    vtuple = (
+        tuple(str(v) for v in vers if v is not None and str(v).strip())
+        if isinstance(vers, (list, tuple))
+        else ()
+    )
+    if not vtuple:
+        tabs._set_feedback(
+            i18n.pick(
+                '사용 가능한 게임 버전을 찾지 못했습니다.',
+                'No available game versions were found.',
+            ),
+        )
+        return
+    tabs._manual_versions_for = tabs._launcher_identity
+    tabs._manual_refresh_log_count = log_count
+    tabs._manual_refresh_log_skus = tuple(log_skus)
+    override = tabs._selected_version_override
+    if override and match_selected_version_index(override, vtuple, default_index=wx.NOT_FOUND) == wx.NOT_FOUND:
+        tabs._selected_version_override = None
+        override = None
+    desired_sel = override or tabs._state.selected_product
+    populate_versions_choice(tabs, vtuple, desired_sel)
+    tabs._maybe_focus_primary_when_ready()
+    tabs._set_feedback(
+        i18n.t(
+            '게임 버전 {count}개를 새로고쳤습니다.',
+            'Refreshed {count} game version(s).',
+            count=len(vtuple),
+        ),
+    )

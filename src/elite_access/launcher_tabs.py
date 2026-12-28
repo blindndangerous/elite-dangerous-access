@@ -14,26 +14,9 @@ from typing import Callable
 
 import wx
 
-from . import i18n
+from . import i18n, launcher_tab_views as _views
 from .launcher_event_monitor import ClientLogSnapshot, LauncherEventMonitor
 from .launcher_focus_guard import LauncherFocusGuard
-from .launcher_tab_views import (
-    apply_state_to_views,
-    apply_tabs_language,
-    build_controls_tab,
-    build_news_tab,
-    build_settings_tab,
-    clear_settings_controls,
-    guard_action_available,
-    populate_languages_controls,
-    populate_news_list,
-    populate_options_controls,
-    populate_versions_choice,
-    render_primary_gate,
-    render_status_and_primary,
-    set_busy_controls,
-    show_selected_news_article,
-)
 from .launcher_uia_proxy import (
     LauncherLanguageItem,
     LauncherNewsArticle,
@@ -70,11 +53,14 @@ class EliteLauncherTabs:
         *,
         proxy: LauncherUiaProxy | None = None,
         on_open_via_steam: Callable[[], None] | None = None,
+        install_source: str | None = None,
         auto_sync: bool = True,
     ) -> None:
         self.notebook = notebook
         self.proxy = proxy or LauncherUiaProxy(project_root)
         self._on_open_via_steam = on_open_via_steam
+        self._install_source_explicit = install_source
+        self._install_source = _views.resolve_tabs_install_source(install_source, on_open_via_steam)
         self._busy = False
         self._closing = False
         self._has_refreshed = False
@@ -84,6 +70,9 @@ class EliteLauncherTabs:
         self._edlaunch_on_manage = False
         self._settings_debounce_timer: wx.CallLater | None = None
         self._fallback_versions_fetched_for: tuple[int, int] | None = None
+        self._manual_versions_for: tuple[int, int] | None = None
+        self._manual_refresh_log_count = 0
+        self._manual_refresh_log_skus: tuple[str, ...] = ()
         self._last_summary = ''
         self._last_primary_label = ''
         self._state = LauncherUiState()
@@ -100,7 +89,7 @@ class EliteLauncherTabs:
         self._focused_ready_for_identity: tuple[int, int] | None = None
         self._controller_launching = False
         self._controller_game_running = False
-        self._primary_gate_mode = 'open_steam'
+        self._primary_gate_mode = 'open_launcher' if self._install_source in ('epic', 'standalone') else 'open_steam'
 
         # Event-driven EDLaunch.exe-only foreground focus guard (SetWinEventHook, non-blocking)
         self._focus_guard = LauncherFocusGuard(
@@ -122,17 +111,17 @@ class EliteLauncherTabs:
         )
 
         self.tab_controls = wx.Panel(notebook)
-        build_controls_tab(self, self.tab_controls)
+        _views.build_controls_tab(self, self.tab_controls)
         self.controls_page_index = notebook.GetPageCount()
         notebook.AddPage(self.tab_controls, '')
 
         self.tab_settings = wx.Panel(notebook)
-        build_settings_tab(self, self.tab_settings)
+        _views.build_settings_tab(self, self.tab_settings)
         self.settings_page_index = notebook.GetPageCount()
         notebook.AddPage(self.tab_settings, '')
 
         self.tab_news = wx.Panel(notebook)
-        build_news_tab(self, self.tab_news)
+        _views.build_news_tab(self, self.tab_news)
         self.news_page_index = notebook.GetPageCount()
         notebook.AddPage(self.tab_news, '')
 
@@ -142,7 +131,7 @@ class EliteLauncherTabs:
 
     def refresh_language(self) -> None:
         """Re-apply localized labels, mnemonics, column headers, and accessible names across all 3 tabs."""
-        apply_tabs_language(self)
+        _views.apply_tabs_language(self)
 
     def start_auto_sync(self) -> None:
         if not self._closing:
@@ -172,21 +161,13 @@ class EliteLauncherTabs:
         self._focus_primary_when_ready = True
         self._focused_ready_for_identity = None
 
-    def sync_controller_snapshot(self, *, phase: str, game_detected: bool) -> None:
+    def sync_controller_snapshot(
+        self, *, phase: str, game_detected: bool, install_source: str | None = None,
+    ) -> None:
         """Keep the unified primary launch/play gate in lockstep with LauncherController."""
-        launching = phase == 'launching_game'
-        changed = (
-            launching != self._controller_launching
-            or game_detected != self._controller_game_running
+        _views.sync_controller_state(
+            self, phase=phase, game_detected=game_detected, install_source=install_source,
         )
-        self._controller_launching = launching
-        self._controller_game_running = game_detected
-        if game_detected:
-            self.disarm_focus_guard(allow_launcher_focus=True)
-        if changed:
-            self._render_primary_gate()
-            if self._has_refreshed:
-                self._render_status_and_primary()
 
     def arm_focus_guard(self, duration_s: float, *, target: wx.Window | None = None) -> None:
         """Lock foreground + install Win32 EVENT_SYSTEM_FOREGROUND hook strictly against EDLaunch.exe."""
@@ -242,6 +223,9 @@ class EliteLauncherTabs:
         self._edlaunch_on_settings = False
         self._edlaunch_on_manage = False
         self._fallback_versions_fetched_for = None
+        self._manual_versions_for = None
+        self._manual_refresh_log_count = 0
+        self._manual_refresh_log_skus = ()
         self._focused_ready_for_identity = None
         self._selected_version_override = None
 
@@ -262,12 +246,27 @@ class EliteLauncherTabs:
         if ident != self._launcher_identity:
             self._reset_launcher_session(ident)
 
+        if self._manual_versions_for == ident and log_snap.available_projects_count == 0:
+            self._manual_refresh_log_count = 0
+            self._manual_refresh_log_skus = ()
+
         versions: tuple[str, ...] | None = None
         if state.page == 'versions' and state.versions:
             versions = state.versions
+            self._manual_versions_for = None
+            self._manual_refresh_log_count = 0
+            self._manual_refresh_log_skus = ()
         elif log_snap.versions and not log_snap.has_unknown_sku:
-            # Instant <1ms version list directly from Frontier's Client.log AvailableProjects!
-            versions = log_snap.versions
+            if (
+                self._manual_versions_for != ident
+                or log_snap.available_projects_count != self._manual_refresh_log_count
+                or log_snap.available_skus != self._manual_refresh_log_skus
+            ):
+                # Instant <1ms version list directly from Frontier's Client.log AvailableProjects!
+                versions = log_snap.versions
+                self._manual_versions_for = None
+                self._manual_refresh_log_count = 0
+                self._manual_refresh_log_skus = ()
 
         self._apply_state(state, versions=versions, update_feedback=False)
 
@@ -365,7 +364,7 @@ class EliteLauncherTabs:
         self.lbl_settings_feedback.SetLabel(msg)
 
     def _set_busy(self, busy: bool, status_msg: str = '') -> None:
-        set_busy_controls(self, busy, status_msg)
+        _views.set_busy_controls(self, busy, status_msg)
 
     def _restore_window_focus(self, target: wx.Window | None) -> bool:
         return self._focus_guard.restore_window_focus(target)
@@ -445,13 +444,13 @@ class EliteLauncherTabs:
             self._reconcile_selected_tab()
 
     def _render_primary_gate(self) -> None:
-        render_primary_gate(self)
+        _views.render_primary_gate(self)
 
     def _render_status_and_primary(self) -> None:
-        render_status_and_primary(self)
+        _views.render_status_and_primary(self)
 
     def _populate_versions(self, versions: tuple[str, ...], selected_product: str = '') -> None:
-        populate_versions_choice(self, versions, selected_product)
+        _views.populate_versions_choice(self, versions, selected_product)
 
     def _maybe_focus_primary_when_ready(self) -> None:
         if self._closing:
@@ -486,19 +485,19 @@ class EliteLauncherTabs:
         versions: tuple[str, ...] | None = None,
         update_feedback: bool = True,
     ) -> None:
-        apply_state_to_views(self, state, versions=versions, update_feedback=update_feedback)
+        _views.apply_state_to_views(self, state, versions=versions, update_feedback=update_feedback)
 
     def _clear_settings_controls(self) -> None:
-        clear_settings_controls(self)
+        _views.clear_settings_controls(self)
 
     def _populate_news(self, articles: tuple[LauncherNewsArticle, ...]) -> None:
-        populate_news_list(self, articles)
+        _views.populate_news_list(self, articles)
 
     def _populate_options(self, options: tuple[LauncherOptionItem, ...]) -> None:
-        populate_options_controls(self, options)
+        _views.populate_options_controls(self, options)
 
     def _populate_languages(self, langs: tuple[LauncherLanguageItem, ...]) -> None:
-        populate_languages_controls(self, langs)
+        _views.populate_languages_controls(self, langs)
 
     def _fetch_versions_fallback_async(self) -> None:
         def _done(vers: object) -> None:
@@ -554,15 +553,18 @@ class EliteLauncherTabs:
 
     def _on_primary_gate(self, evt: wx.CommandEvent) -> None:
         mode = self._primary_gate_mode
-        if mode == 'open_steam':
+        if mode in ('open_steam', 'open_launcher'):
             self._on_open_steam_clicked(evt)
         elif mode == 'login':
             self._on_focus_login(evt)
         elif mode == 'play':
             self._on_play_primary(evt)
 
+    def _on_refresh_versions(self, _evt: wx.CommandEvent) -> None:
+        _views.handle_refresh_versions(self)
+
     def _on_open_steam_clicked(self, _evt: wx.CommandEvent) -> None:
-        if not guard_action_available(self):
+        if not _views.guard_action_available(self):
             return
         self.expect_launcher_ready_focus()
         self.arm_focus_guard(self.STEAM_LAUNCH_GUARD_S, target=self.btn_primary)
@@ -570,12 +572,7 @@ class EliteLauncherTabs:
         if callable(self._on_open_via_steam):
             self._on_open_via_steam()
             self._render_primary_gate()
-            self._set_feedback(
-                i18n.pick(
-                    'Steam으로 런처를 여는 중입니다. 준비되면 포커스가 플레이 버튼으로 이동합니다.',
-                    'Opening launcher via Steam. Focus will move to Play once ready.',
-                ),
-            )
+            self._set_feedback(_views.open_launcher_feedback(self._install_source))
 
     def _version_needing_switch(self) -> str | None:
         """Return the user-selected version if it differs from EDLaunch.exe's current product."""
@@ -612,7 +609,7 @@ class EliteLauncherTabs:
                 time.sleep(self.POST_SWITCH_READY_POLL_S)
 
     def _on_play_primary(self, _evt: wx.CommandEvent) -> None:
-        if not guard_action_available(self):
+        if not _views.guard_action_available(self):
             return
         chosen_version = self._version_needing_switch()
         self._selected_version_override = None
@@ -651,7 +648,7 @@ class EliteLauncherTabs:
         action_fn: Callable[[], dict],
         restore_focus_to: wx.Window,
     ) -> None:
-        if not guard_action_available(self):
+        if not _views.guard_action_available(self):
             return
         chosen_version = self._version_needing_switch()
         self._selected_version_override = None
@@ -694,7 +691,7 @@ class EliteLauncherTabs:
         )
 
     def _on_focus_login(self, _evt: wx.CommandEvent) -> None:
-        if not guard_action_available(self):
+        if not _views.guard_action_available(self):
             return
         self._run_async(
             i18n.pick('엘리트 런처 창으로 이동 중...', 'Focusing Elite Launcher window...'),
@@ -744,7 +741,7 @@ class EliteLauncherTabs:
         previous_val = not bool(cb.GetValue())
         if self._busy or self._closing:
             self._set_option_checkbox(cb, previous_val)
-            guard_action_available(self)
+            _views.guard_action_available(self)
             return
 
         def _done(new_val: object) -> None:
@@ -771,7 +768,7 @@ class EliteLauncherTabs:
         )
 
     def _on_apply_language(self, _evt: wx.CommandEvent) -> None:
-        if not guard_action_available(self):
+        if not _views.guard_action_available(self):
             return
         idx = self.choice_launcher_lang.GetSelection()
         if idx == wx.NOT_FOUND or idx >= len(self._languages):
@@ -795,4 +792,4 @@ class EliteLauncherTabs:
         )
 
     def _on_news_selected(self, evt: wx.ListEvent) -> None:
-        show_selected_news_article(self, evt.GetIndex())
+        _views.show_selected_news_article(self, evt.GetIndex())
