@@ -109,14 +109,20 @@ class NativeDataFlowKindsTests(unittest.TestCase):
             (('route_sentinel',), set()),
             (('route', 'route_sentinel'), {'nav_route'}),
             (('missions',), {'missions'}),
-            # Cargo needs the ship pools (to find the player's ship) and the cargo bay offsets.
+            # Cargo needs native status (to find the player's ship) and the cargo bay offsets.
             (('loadout',), set()),
             (('loadout', 'ship'), set()),
             (('loadout', 'cargo_offsets'), set()),
-            (('loadout', 'ship', 'cargo_offsets'), {'cargo'}),
+            (('loadout', 'ship', 'cargo_offsets'), set()),
+            (('loadout', 'ship', 'cargo_offsets', 'status'), {'status', 'cargo'}),
             (('loadout', 'module_vt'), {'modules_info'}),
-            (('loadout', 'module_vt', 'entity', 'ship'), {'modules_info', 'loadout'}),
-            (('loadout', 'module_vt', 'entity', 'ship', 'cargo_offsets'), {'cargo', 'modules_info', 'loadout'}),
+            # Loadout needs native status for the same reason.
+            (('loadout', 'module_vt', 'entity', 'ship'), {'modules_info'}),
+            (('loadout', 'module_vt', 'entity', 'ship', 'status'), {'status', 'modules_info', 'loadout', 'location'}),
+            (
+                ('loadout', 'module_vt', 'entity', 'ship', 'cargo_offsets', 'status'),
+                {'status', 'cargo', 'modules_info', 'loadout', 'location'},
+            ),
             # RAM Location is used only with native status, so the status profile alone is not enough.
             (('entity', 'status'), set()),
             (('entity', 'status', 'ship'), {'status', 'location'}),
@@ -135,6 +141,7 @@ class NativeDataFlowKindsTests(unittest.TestCase):
             ('module_vt', {'modules_info', 'loadout'}),
             ('entity', {'loadout', 'location'}),
             ('ship', {'status', 'cargo', 'loadout', 'location'}),
+            ('status', {'status', 'cargo', 'loadout', 'location'}),
             ('cargo_offsets', {'cargo'}),
         )
         for missing, off in cases:
@@ -160,17 +167,17 @@ class NativeDataFlowKindsTests(unittest.TestCase):
     def test_cargo_and_modules_each_need_their_own_component_pool(self):
         specs = {sp.name: sp for sp in KNOWN_LOADOUT_POOLS_BY_BUILD[BUILD_ID]}
         cases = (
-            ('CargoBayComponent', {'cargo'}),
-            ('CockpitDataComponent', {'modules_info'}),
+            ('CargoBayComponent', {'status', 'cargo'}),
+            ('CockpitDataComponent', {'status', 'modules_info'}),
         )
         for name, expected in cases:
-            with self.subTest(component=name), _ported('module_vt', 'ship', 'cargo_offsets'), \
+            with self.subTest(component=name), _ported('module_vt', 'ship', 'cargo_offsets', 'status'), \
                     patch.dict(KNOWN_LOADOUT_POOLS_BY_BUILD, {FAKE_BUILD: (specs[name],)}):
                 self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset(expected))
         # The RAM Loadout event needs the module list, so the cargo pool alone does not turn it on.
-        with _ported('module_vt', 'entity', 'ship', 'cargo_offsets'), \
+        with _ported('module_vt', 'entity', 'ship', 'cargo_offsets', 'status'), \
                 patch.dict(KNOWN_LOADOUT_POOLS_BY_BUILD, {FAKE_BUILD: (specs['CargoBayComponent'],)}):
-            self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'cargo'}))
+            self.assertEqual(native_data_flow_kinds(FAKE_BUILD), frozenset({'status', 'cargo', 'location'}))
 
 
 class SelectOfficialReadersTests(unittest.TestCase):

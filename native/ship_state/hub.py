@@ -94,7 +94,10 @@ class ShipStateHub(ShipTelemetryReaderMixin, CockpitTelemetryMixin):
             return False, None, None
         bid = s_bid or g_bid
         if not isinstance(bid, str) or not _spec_map_for_build(bid):
-            self.invalidate()
+            # Clear only a ship identity held from before; a build that never had ship pools
+            # keeps the radar, docking and collision caches its own bridges fill.
+            if self._identity is not None:
+                self.invalidate()
             return False, None, None
         mb = getattr(session, 'module_base', None)
         if not isinstance(mb, int) or mb <= 0:

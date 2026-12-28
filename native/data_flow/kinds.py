@@ -42,6 +42,8 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
     )
     modules = 'CockpitDataComponent' in loadout_pools and mm_vt is not None
     status = status_profile and ship_pools
+    # Cargo and Loadout find the player's ship by matching StatusManager fuel. Without
+    # native status a docked ship shares its slab with NPC ships and cannot be told apart.
     route_pools = resolve_pool_specs(
         build_id, 'route', legacy_map=KNOWN_ROUTE_POOLS_BY_BUILD, baseline_map=_ROUTE_POOLS_BASELINE,
     )
@@ -52,12 +54,12 @@ def native_data_flow_kinds(build_id: str | None) -> frozenset[str]:
         'status': status,
         'cargo': (
             'CargoBayComponent' in loadout_pools
-            and ship_pools
+            and status
             and resolve_cargo_bay_offsets(build_id) is not None
         ),
         'nav_route': bool(route_pools) and route_sentinel_offset(build_id) is not None,
         'modules_info': modules,
-        'loadout': modules and entity and ship_pools,
+        'loadout': modules and entity and status,
         'missions': bool(mission_pools),
         'location': entity and status,
     }
