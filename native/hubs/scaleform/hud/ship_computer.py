@@ -105,6 +105,213 @@ def _read_tutorial_app(graph, root, root_addr, cache):
     )
 
 
+def _clean_panel_text(val: str | None) -> str | None:
+    if not isinstance(val, str):
+        return None
+    s = val.strip()
+    if not s or s.startswith('&') or (s.startswith('$') and s.endswith(';')):
+        return None
+    return s
+
+
+def _read_material_scan_rows(
+    graph: DiscoveryPacket,
+    msr_ref: dict,
+    cache: UISessionCache | None,
+) -> tuple[dict[str, str], ...]:
+    """Collect visible MaterialScanResultsRow entries from materialScanResultsPanel."""
+    msr_node = _display_node_for_ref(graph, msr_ref)
+    if msr_node is None:
+        return ()
+    rows: list[dict[str, str]] = []
+    stack: list[tuple[dict, int]] = [(msr_node, 0)]
+    seen_addrs: set[int] = set()
+    visited = 0
+    while stack and visited < 32 and len(rows) < 12:
+        node, depth = stack.pop()
+        addr = node.get('address')
+        if not addr or addr in seen_addrs:
+            continue
+        seen_addrs.add(addr)
+        if node.get('own_visible') is False or node.get('kind') != 'container':
+            continue
+        visited += 1
+        if addr != msr_node.get('address'):
+            obj = None
+            cls_n: str | None = None
+            try:
+                obj = graph.from_display(addr, node['owner_slot'])
+                cls_n = _cached_class_name(graph, obj, cache)
+            except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+                raise
+            except Exception:
+                obj = None
+                cls_n = None
+            short_cls = cls_n.rsplit('::', 1)[-1] if isinstance(cls_n, str) else ''
+            if short_cls == 'MaterialScanResultsRow' and obj is not None:
+                mat_name = _clean_panel_text(_read_text_ref(graph, obj, 'materialNameLabel', cache))
+                mat_pct = _clean_panel_text(_read_text_ref(graph, obj, 'percentageLabel', cache))
+                if mat_name or mat_pct:
+                    entry: dict[str, str] = {}
+                    if mat_name:
+                        entry['name'] = mat_name
+                    if mat_pct:
+                        entry['percentage'] = mat_pct
+                    rows.append(entry)
+                continue
+        if depth < 2:
+            try:
+                children = graph.menu.children(node)
+            except (NativeReadError, UIReadAborted, PacketAnchorChanged):
+                raise
+            except Exception:
+                children = ()
+            for ch in reversed(children[:24]):
+                stack.append((ch, depth + 1))
+    return tuple(rows)
+
+
+def _read_mining_notification_panels(
+    graph: DiscoveryPacket,
+    content: dict,
+    cache: UISessionCache | None,
+    *,
+    nps_ref: Any = _UNSET,
+) -> tuple[
+    bool,
+    str | None,
+    str | None,
+    str | None,
+    int | None,
+    int | None,
+    tuple[dict[str, str], ...],
+    bool,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    bool | None,
+    str | None,
+]:
+    """Read visibility-gated MaterialScanResultsPanel and MotherlodeDetonationPanel on notificationPanelStack."""
+    empty = (False, None, None, None, None, None, (), False, None, None, None, None, None, None)
+    if nps_ref is _UNSET:
+        nps_ref = _read_reference_fast(graph, content, 'notificationPanelStack', cache)
+    if nps_ref is None or nps_ref.get('own_visible') is not True:
+        return empty
+
+    panel_refs = _batch_refs(
+        graph,
+        nps_ref,
+        ('materialScanResultsPanel', 'motherlodeDetonationPanel'),
+        cache,
+        single_fn=_read_reference_fast,
+    )
+
+    material_scan_visible = False
+    material_scan_remaining_header: str | None = None
+    material_scan_remaining_value: str | None = None
+    material_scan_details_header: str | None = None
+    material_scan_page: int | None = None
+    material_scan_total_pages: int | None = None
+    material_scan_rows: tuple[dict[str, str], ...] = ()
+
+    msr_ref = panel_refs.get('materialScanResultsPanel')
+    if msr_ref is not None and msr_ref.get('own_visible') is True:
+        material_scan_visible = True
+        material_scan_remaining_header = _clean_panel_text(
+            _read_text_ref(graph, msr_ref, 'materialsRemainingHeader', cache),
+        )
+        material_scan_remaining_value = _clean_panel_text(
+            _read_text_ref(graph, msr_ref, 'materialsRemainingValue', cache),
+        )
+        material_scan_details_header = _clean_panel_text(
+            _read_text_ref(graph, msr_ref, 'materialDetailsHeader', cache),
+        )
+        cur_page = _read_field_fast(graph, msr_ref, '_currentMaterialPage', 'uint32', cache)
+        pi_ref = _read_reference_fast(graph, msr_ref, 'pageIndicator', cache)
+        if pi_ref is not None and pi_ref.get('own_visible') is True:
+            num_pages = _read_field_fast(graph, pi_ref, '_numPages', 'int32', cache)
+            if type(num_pages) is int and num_pages > 0:
+                material_scan_total_pages = num_pages
+                if type(cur_page) is int and 0 <= cur_page < num_pages:
+                    material_scan_page = cur_page + 1
+        material_scan_rows = _read_material_scan_rows(graph, msr_ref, cache)
+
+    motherlode_detonation_visible = False
+    motherlode_time_header: str | None = None
+    motherlode_time_value: str | None = None
+    motherlode_yield_header: str | None = None
+    motherlode_yield_status: str | None = None
+    motherlode_detonation_succeeded: bool | None = None
+    motherlode_detonation_text: str | None = None
+
+    mdp_ref = panel_refs.get('motherlodeDetonationPanel')
+    if mdp_ref is not None and mdp_ref.get('own_visible') is True:
+        motherlode_detonation_visible = True
+        motherlode_time_header = _clean_panel_text(
+            _read_text_ref(graph, mdp_ref, 'detonationTimeHeaderLabel', cache),
+        )
+        motherlode_time_value = _clean_panel_text(
+            _read_text_ref(graph, mdp_ref, 'detonationTimeValueLabel', cache),
+        )
+        motherlode_yield_header = _clean_panel_text(
+            _read_text_ref(graph, mdp_ref, 'detonationYieldHeaderLabel', cache),
+        )
+        sub_mdp_refs = _batch_refs(
+            graph,
+            mdp_ref,
+            ('motherlodeDetonationGraph', 'motherlodeDetonationSuccessful', 'motherlodeDetonationFailed'),
+            cache,
+            single_fn=_read_reference_fast,
+        )
+        graph_ref = sub_mdp_refs.get('motherlodeDetonationGraph')
+        if graph_ref is not None and graph_ref.get('own_visible') is True:
+            yield_refs = _batch_refs(
+                graph,
+                graph_ref,
+                ('goodYieldIndicator', 'tooHighYieldIndicator'),
+                cache,
+                single_fn=_read_reference_fast,
+            )
+            too_high_ref = yield_refs.get('tooHighYieldIndicator')
+            good_ref = yield_refs.get('goodYieldIndicator')
+            if too_high_ref is not None and too_high_ref.get('own_visible') is True:
+                motherlode_yield_status = 'too_high'
+            elif good_ref is not None and good_ref.get('own_visible') is True:
+                motherlode_yield_status = 'good'
+
+        succ_ref = sub_mdp_refs.get('motherlodeDetonationSuccessful')
+        fail_ref = sub_mdp_refs.get('motherlodeDetonationFailed')
+        if succ_ref is not None and succ_ref.get('own_visible') is True:
+            motherlode_detonation_succeeded = True
+            motherlode_detonation_text = _clean_panel_text(
+                _read_text_ref(graph, succ_ref, 'placeholderText', cache),
+            )
+        elif fail_ref is not None and fail_ref.get('own_visible') is True:
+            motherlode_detonation_succeeded = False
+            motherlode_detonation_text = _clean_panel_text(
+                _read_text_ref(graph, fail_ref, 'placeholderText', cache),
+            )
+
+    return (
+        material_scan_visible,
+        material_scan_remaining_header,
+        material_scan_remaining_value,
+        material_scan_details_header,
+        material_scan_page,
+        material_scan_total_pages,
+        material_scan_rows,
+        motherlode_detonation_visible,
+        motherlode_time_header,
+        motherlode_time_value,
+        motherlode_yield_header,
+        motherlode_yield_status,
+        motherlode_detonation_succeeded,
+        motherlode_detonation_text,
+    )
+
+
 def read_ship_computer_hud(
     session,
     *,
@@ -163,6 +370,20 @@ def read_ship_computer_hud(
     headlocked_text: str | None = None
     tutorial_checklist: tuple[str, ...] = ()
     tutorial_control_info: str | None = None
+    material_scan_visible = False
+    material_scan_remaining_header: str | None = None
+    material_scan_remaining_value: str | None = None
+    material_scan_details_header: str | None = None
+    material_scan_page: int | None = None
+    material_scan_total_pages: int | None = None
+    material_scan_rows: tuple[dict[str, str], ...] = ()
+    motherlode_detonation_visible = False
+    motherlode_time_header: str | None = None
+    motherlode_time_value: str | None = None
+    motherlode_yield_header: str | None = None
+    motherlode_yield_status: str | None = None
+    motherlode_detonation_succeeded: bool | None = None
+    motherlode_detonation_text: str | None = None
     packet_end = None
     failed = False
 
@@ -172,6 +393,12 @@ def read_ship_computer_hud(
         nonlocal life_support_visible, life_support_time, life_support_label, danger_visible
         nonlocal nav_alarm_state, prox_alarm_state, missile_alarm_state, flight_alarm_state
         nonlocal alarm_active, flight_alarm_active, objectives
+        nonlocal material_scan_visible, material_scan_remaining_header
+        nonlocal material_scan_remaining_value, material_scan_details_header
+        nonlocal material_scan_page, material_scan_total_pages, material_scan_rows
+        nonlocal motherlode_detonation_visible, motherlode_time_header, motherlode_time_value
+        nonlocal motherlode_yield_header, motherlode_yield_status
+        nonlocal motherlode_detonation_succeeded, motherlode_detonation_text
 
         crefs = _batch_refs(graph, root, ('content', '_content'), cache, single_fn=_read_reference_fast)
         content = crefs.get('content') or crefs.get('_content')
@@ -244,8 +471,27 @@ def read_ship_computer_hud(
         )
 
         # Active tutorial / scenario ObjectivesPanel items (strictly visibility-gated).
+        nps_ref = sub_refs.get('notificationPanelStack', _UNSET)
         objectives = _read_objectives_panel(
-            graph, content, cache, nps_ref=sub_refs.get('notificationPanelStack', _UNSET),
+            graph, content, cache, nps_ref=nps_ref,
+        )
+        (
+            material_scan_visible,
+            material_scan_remaining_header,
+            material_scan_remaining_value,
+            material_scan_details_header,
+            material_scan_page,
+            material_scan_total_pages,
+            material_scan_rows,
+            motherlode_detonation_visible,
+            motherlode_time_header,
+            motherlode_time_value,
+            motherlode_yield_header,
+            motherlode_yield_status,
+            motherlode_detonation_succeeded,
+            motherlode_detonation_text,
+        ) = _read_mining_notification_panels(
+            graph, content, cache, nps_ref=nps_ref,
         )
 
         # Incremental LogPanel._logStack ring-buffer reader.
@@ -524,6 +770,20 @@ def read_ship_computer_hud(
         headlocked_text=headlocked_text,
         tutorial_checklist=tutorial_checklist,
         tutorial_control_info=tutorial_control_info,
+        material_scan_visible=material_scan_visible,
+        material_scan_remaining_header=material_scan_remaining_header,
+        material_scan_remaining_value=material_scan_remaining_value,
+        material_scan_details_header=material_scan_details_header,
+        material_scan_page=material_scan_page,
+        material_scan_total_pages=material_scan_total_pages,
+        material_scan_rows=material_scan_rows,
+        motherlode_detonation_visible=motherlode_detonation_visible,
+        motherlode_time_header=motherlode_time_header,
+        motherlode_time_value=motherlode_time_value,
+        motherlode_yield_header=motherlode_yield_header,
+        motherlode_yield_status=motherlode_yield_status,
+        motherlode_detonation_succeeded=motherlode_detonation_succeeded,
+        motherlode_detonation_text=motherlode_detonation_text,
         validated=True,
         elapsed_ms=packet_end.get('elapsed_ms', 0),
         request_count=io.count,

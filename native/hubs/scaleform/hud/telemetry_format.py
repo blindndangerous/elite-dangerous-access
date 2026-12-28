@@ -165,6 +165,79 @@ def _format_target_combat_parts(
     return parts
 
 
+def _format_mining_parts(snapshot: HudTelemetrySnapshot) -> list[str]:
+    """Build concise bilingual mining HUD fragments preserving game labels verbatim."""
+    if not snapshot.mining_active:
+        return []
+    parts: list[str] = []
+    seen_lower: set[str] = set()
+
+    def _add(text: str | None) -> None:
+        if not text:
+            return
+        cleaned = text.strip()
+        if cleaned and cleaned.casefold() not in seen_lower:
+            seen_lower.add(cleaned.casefold())
+            parts.append(cleaned)
+
+    ext_text = (
+        snapshot.mining_extraction_text.strip()
+        if isinstance(snapshot.mining_extraction_text, str)
+        else ''
+    )
+    if snapshot.mining_extraction_succeeded is True:
+        _add(
+            _t('추출 성공, {}', 'Extraction succeeded, {}', ext_text)
+            if ext_text
+            else _pick('추출 성공', 'Extraction succeeded')
+        )
+    elif snapshot.mining_extraction_succeeded is False:
+        _add(
+            _t('추출 실패, {}', 'Extraction failed, {}', ext_text)
+            if ext_text
+            else _pick('추출 실패', 'Extraction failed')
+        )
+
+    _add(snapshot.mining_minigame_header)
+    _add(snapshot.mining_prep_header)
+    _add(snapshot.mining_prep_description)
+
+    if snapshot.mining_drill_state == 0:
+        _add(_pick('드릴 전개 중', 'Deploying drill'))
+    elif snapshot.mining_drill_state == 1:
+        _add(_pick('드릴 작동 중', 'Drilling'))
+
+    raw_prog: float | None = None
+    for cand in (snapshot.mining_minigame_progress, snapshot.mining_progress):
+        if (isinstance(cand, (int, float))
+                and not isinstance(cand, bool)
+                and math.isfinite(cand)
+                and 0.0 <= cand <= 100.0):
+            raw_prog = float(cand)
+            break
+    if raw_prog is not None:
+        pct = int(round(raw_prog * 100.0)) if raw_prog <= 1.0 else int(round(raw_prog))
+        _add(_t('진행률 {}%', 'Progress {}%', pct))
+
+    _add(snapshot.mining_drill_controls)
+    _add(snapshot.mining_density_header)
+    _add(snapshot.mining_quality_header)
+    _add(snapshot.mining_minigame_footer)
+    return parts
+
+
+def format_mining_telemetry(snapshot: HudTelemetrySnapshot | None) -> str:
+    """Format verified TargetPanel mining / displacement-missile HUD telemetry."""
+    if snapshot is None:
+        return _pick('채굴 정보 확인 불가', 'Mining telemetry unavailable')
+    parts = _format_mining_parts(snapshot)
+    if parts:
+        return ', '.join(parts)
+    if snapshot.mining_active:
+        return _pick('채굴 정보 활성', 'Mining telemetry active')
+    return _pick('채굴 정보 없음', 'No mining telemetry')
+
+
 def format_hud_telemetry(
     snapshot: HudTelemetrySnapshot | None,
     topic: str,
@@ -190,6 +263,8 @@ def format_hud_telemetry(
             return _pick('기체 상태 확인 불가', 'Ship vitals unavailable')
         if topic in ('combat', 'target'):
             return _pick('표적 전투 정보 확인 불가', 'Target combat info unavailable')
+        if topic == 'mining':
+            return _pick('채굴 정보 확인 불가', 'Mining telemetry unavailable')
         return _pick('비행 텔레메트리 확인 불가', 'Flight telemetry unavailable')
 
     speed_str = format_speed_value(snapshot.speed_text, throttle_desired=snapshot.throttle_desired)
@@ -280,6 +355,9 @@ def format_hud_telemetry(
         parts = _format_target_combat_parts(snapshot, target_name, target_dist)
         return ', '.join(parts) if parts else _pick('선택된 표적 없음', 'No target selected')
 
+    if topic == 'mining':
+        return format_mining_telemetry(snapshot)
+
     if topic == 'all':
         parts = []
         if speed_str:
@@ -293,6 +371,8 @@ def format_hud_telemetry(
         if snapshot.heat_text:
             parts.append(_t('열 {}', 'Heat {}', snapshot.heat_text))
         parts.extend(_format_target_combat_parts(snapshot, target_name, target_dist))
+        if snapshot.mining_active:
+            parts.extend(_format_mining_parts(snapshot))
         return ', '.join(parts) if parts else _pick('비행 텔레메트리 확인 불가', 'Flight telemetry unavailable')
 
     return _pick('비행 텔레메트리 확인 불가', 'Flight telemetry unavailable')
