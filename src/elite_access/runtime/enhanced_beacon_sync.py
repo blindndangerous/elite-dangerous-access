@@ -722,9 +722,20 @@ class EnhancedBeaconSyncMixin:
                     ca.update_context(suspended=True)
                     ca.update_compass(None)
                 else:
-                    star_blocks = bool(getattr(self, '_star_blocks_forward_path', False)) and supercruise_now
-                    ca.update_context(suspended=(post_jump_active or interdicted_now or star_blocks or sca_now))
-                    ca.update_compass(effective_cmp)
+                    veh_now = getattr(self, '_cached_vehicle_ctx', None)
+                    if not from_callback and callable(getattr(self, '_read_valid_state', None)):
+                        owner_tid = getattr(self, '_owner_thread_id', None)
+                        if owner_tid is None or threading.get_ident() == owner_tid:
+                            v_live = self._read_valid_state('context.vehicle')
+                            if isinstance(v_live, str):
+                                veh_now = v_live
+                    if veh_now in ('srv', 'on_foot'):
+                        ca.update_context(suspended=True)
+                        ca.update_compass(None)
+                    else:
+                        star_blocks = bool(getattr(self, '_star_blocks_forward_path', False)) and supercruise_now
+                        ca.update_context(suspended=(post_jump_active or interdicted_now or star_blocks or sca_now))
+                        ca.update_compass(effective_cmp)
 
             self._note_blind_beacon(blind, cockpit_clear and beacon_live and not suppress_whispers and enqueue_speech, now_m)
 

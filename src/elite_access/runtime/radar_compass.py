@@ -607,8 +607,16 @@ class RadarCompassMixin:
 
         ca = getattr(self, 'compass_align', None)
         if ca is not None:
-            # Strict A-option guard: compass_align ONLY runs when the arbiter allows navigation alignment.
-            if decision.allow_compass_align and eff_src not in ('radar_target', 'radar_contact'):
+            veh_now = getattr(self, '_cached_vehicle_ctx', None)
+            if not from_callback and callable(getattr(self, '_read_valid_state', None)):
+                owner_tid = getattr(self, '_owner_thread_id', None)
+                if owner_tid is None or threading.get_ident() == owner_tid:
+                    v_live = self._read_valid_state('context.vehicle')
+                    if isinstance(v_live, str):
+                        veh_now = v_live
+            # Strict A-option guard: compass_align ONLY runs when the arbiter allows navigation alignment
+            # and active vehicle is not SRV/on-foot.
+            if veh_now not in ('srv', 'on_foot') and decision.allow_compass_align and eff_src not in ('radar_target', 'radar_contact'):
                 ca.update_compass(effective)
             else:
                 ca.update_compass(None)

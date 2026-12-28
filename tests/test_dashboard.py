@@ -688,6 +688,122 @@ class DashboardTests(unittest.TestCase):
                 rendered = self.dash._status_text(entry_inv)
                 self.assertIn(stale_tag, rendered)
 
+    def test_controls_branch_for_srv_vs_ship_ko_en(self):
+        srv_bindings = {
+            'confirmed': True,
+            'actions_by_context': {
+                'general': {},
+                'ship': {
+                    'LandingGearToggle': [{'key': 'Key_L', 'modifiers': ['Key_LeftControl'], 'preset': 'EliteAccessKeyboard', 'binding_slot': 'primary'}],
+                },
+                'srv': {
+                    'AutoBreakBuggyButton': [{'key': 'Key_X', 'modifiers': [], 'preset': 'EliteAccessKeyboard', 'binding_slot': 'primary'}],
+                    'ToggleDriveAssist': [{'key': 'Key_Z', 'modifiers': ['Key_LeftShift'], 'preset': 'EliteAccessKeyboard', 'binding_slot': 'primary'}],
+                    'ToggleCargoScoop_Buggy': [{'key': 'Key_SemiColon', 'modifiers': ['Key_LeftShift'], 'preset': 'EliteAccessKeyboard', 'binding_slot': 'primary'}],
+                    'ToggleBuggyTurretButton': [{'key': 'Key_U', 'modifiers': ['Key_LeftControl'], 'preset': 'EliteAccessKeyboard', 'binding_slot': 'primary'}],
+                    'RecallDismissShip': [{'key': 'Key_H', 'modifiers': ['Key_LeftControl'], 'preset': 'EliteAccessKeyboard', 'binding_slot': 'primary'}],
+                },
+                'on_foot': {},
+            },
+        }
+        dash = ShipDashboard(self.engine, bindings=srv_bindings)
+        srv_flags = (1 << 26) | (1 << 9) | (1 << 12) | (1 << 14) | (1 << 15) | (1 << 31)
+        self.engine.consume(self._obs('status', 'Status', {
+            'event': 'Status', 'timestamp': self.now.isoformat(),
+            'Flags': srv_flags,
+        }))
+
+        for lang, hb_on, turret_ret, unbound_kw in (
+            ('ko', '켜짐', '포탑 수납됨', '지정되어 있지 않습니다'),
+            ('en', 'on', 'turret retracted', 'No keyboard binding is set'),
+        ):
+            with self.subTest(lang=lang), use_language(lang):
+                items = {it.id: it for it in dash._build_category_items('controls')}
+                self.assertNotIn('ctrl.landing_gear', items)
+                self.assertEqual(items['ctrl.srv_handbrake'].action_name, 'AutoBreakBuggyButton')
+                self.assertEqual(items['ctrl.srv_handbrake'].action_context, 'srv')
+                self.assertIn(hb_on, items['ctrl.srv_handbrake'].value_text)
+                self.assertIn('X', items['ctrl.srv_handbrake'].value_text)
+                self.assertEqual(items['ctrl.srv_drive_assist'].action_name, 'ToggleDriveAssist')
+                self.assertEqual(items['ctrl.srv_cargo_scoop'].action_name, 'ToggleCargoScoop_Buggy')
+                self.assertEqual(items['ctrl.srv_turret'].action_name, 'ToggleBuggyTurretButton')
+                self.assertIn(turret_ret, items['ctrl.srv_turret'].value_text)
+                self.assertEqual(items['ctrl.srv_headlights'].action_name, 'HeadlightsBuggyButton')
+                self.assertEqual(items['ctrl.srv_headlights'].action_context, 'srv')
+                self.assertIn(hb_on, items['ctrl.srv_headlights'].value_text)
+                self.assertEqual(items['ctrl.srv_recall_ship'].action_name, 'RecallDismissShip')
+
+                dash._open = True
+                dash._cat_index = 1  # controls
+                dash._item_indices['controls'] = 0
+                act_hb = dash.handle_command('activate')
+                self.assertIsNotNone(act_hb.action)
+                self.assertEqual((act_hb.action.action_name, act_hb.action.context, act_hb.action.key), ('AutoBreakBuggyButton', 'srv', 'Key_X'))
+
+                # Item 4 is HeadlightsBuggyButton (intentionally unbound in EliteAccessKeyboard).
+                dash._item_indices['controls'] = 4
+                act_hl = dash.handle_command('activate')
+                self.assertIsNone(act_hl.action)
+                self.assertIn(unbound_kw, act_hl.messages[0].text)
+
+        # Switching back to ship restores ship controls.
+        self.now += timedelta(seconds=1)
+        self.engine.consume(self._obs('status', 'Status', {
+            'event': 'Status', 'timestamp': self.now.isoformat(),
+            'Flags': (1 << 24),
+        }))
+        ship_items = {it.id: it for it in dash._build_category_items('controls')}
+        self.assertIn('ctrl.landing_gear', ship_items)
+        self.assertEqual(ship_items['ctrl.landing_gear'].action_context, 'ship')
+        self.assertNotIn('ctrl.srv_handbrake', ship_items)
+
+    def test_srv_controls_index_clamping_and_custom_bound_headlights(self):
+        custom_bindings = {
+            'confirmed': True,
+            'actions_by_context': {
+                'general': {},
+                'ship': {},
+                'srv': {
+                    'HeadlightsBuggyButton': [{'key': 'Key_J', 'modifiers': ['Key_LeftControl'], 'preset': 'Custom', 'binding_slot': 'primary'}],
+                },
+                'on_foot': {},
+            },
+        }
+        dash = ShipDashboard(self.engine, bindings=custom_bindings)
+        self.engine.consume(self._obs('status', 'Status', {
+            'event': 'Status', 'timestamp': self.now.isoformat(),
+            'Flags': (1 << 24),
+        }))
+        dash._open = True
+        dash._cat_index = 1
+        ship_items = dash._build_category_items('controls')
+        dash._item_indices['controls'] = len(ship_items) - 1  # out of range for SRV (18 items)
+
+        self.now += timedelta(seconds=1)
+        self.engine.consume(self._obs('status', 'Status', {
+            'event': 'Status', 'timestamp': self.now.isoformat(),
+            'Flags': (1 << 26) | (1 << 31),
+        }))
+        items, idx, cur = dash._current_item()
+        self.assertEqual(idx, len(items) - 1)
+        self.assertEqual(cur.id, 'ctrl.srv_panel_role')
+
+        # Custom-bound HeadlightsBuggyButton executes in srv context.
+        dash._item_indices['controls'] = 4
+        act_hl = dash.handle_command('activate')
+        self.assertIsNotNone(act_hl.action)
+        self.assertEqual((act_hl.action.action_name, act_hl.action.context, act_hl.action.key), ('HeadlightsBuggyButton', 'srv', 'Key_J'))
+
+        # Switching to fighter restores ship-slot controls without SRV actions.
+        self.now += timedelta(seconds=1)
+        self.engine.consume(self._obs('status', 'Status', {
+            'event': 'Status', 'timestamp': self.now.isoformat(),
+            'Flags': (1 << 25),
+        }))
+        fighter_items = {it.id: it for it in dash._build_category_items('controls')}
+        self.assertIn('ctrl.landing_gear', fighter_items)
+        self.assertNotIn('ctrl.srv_handbrake', fighter_items)
+
 
 if __name__ == '__main__':
     unittest.main()

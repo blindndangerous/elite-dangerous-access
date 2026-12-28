@@ -559,6 +559,7 @@ class FlightStateMonitor:
         proximity_active: bool = False,
         recent_impact: bool = False,
         suppress_destination_approach: bool = False,
+        suppress_ship_flight_alerts: bool = False,
         now_mono: float | None = None,
     ) -> list[tuple[str, int, str]]:
         """Return list of ``(text, priority, key)`` alerts for new live HUD edges."""
@@ -838,6 +839,20 @@ class FlightStateMonitor:
 
         # Normal space: Cargo Scoop approach speed / HUD warning / distance / out-of-cone callouts
         self._safe_disengage_announced = False
+
+        if suppress_ship_flight_alerts:
+            self._blocked_since = None
+            self._blocked_dir = 0
+            self._station_drop_armed = False
+            self._saw_normal_space_after_drop = False
+            self._armed_station_name = None
+            self._saw_outside_dock_range = False
+            self._dock_range_announced_target = None
+            if cargo_scoop and getattr(compass_snap, 'source', None) == 'cargo_scoop':
+                alerts += self._cargo_scoop.update(snapshot, compass_snap, now)
+            elif not cargo_scoop:
+                self._cargo_scoop.forget_target()
+            return alerts
 
         # Normal space: detect ship physically blocked against an obstacle (PROX/Impact + throttle + speed ~ 0)
         thr_val = getattr(snapshot, 'throttle_desired', None)

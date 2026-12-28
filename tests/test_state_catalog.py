@@ -541,6 +541,101 @@ class StateCatalogTests(unittest.TestCase):
         docked = self.engine.read_state('vehicle.docked')
         self.assertEqual((docked.status, docked.value, docked.source), ('last_known', True, 'journal'))
 
+    def test_srv_status_bits_and_vehicle_contexts_ko_and_en(self):
+        # InSRV (bit 26) | InWing (bit 7) | CargoScoopDeployed (bit 9)
+        # | SrvHandbrake (bit 12) | SrvUsingTurretView (bit 13)
+        # | SrvTurretRetracted (bit 14) | SrvDriveAssist (bit 15) | SrvHighBeam (bit 31)
+        srv_flags = (
+            (1 << 26) | (1 << 7) | (1 << 9)
+            | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 31)
+        )
+        self.engine.consume(self.status(
+            Flags=srv_flags,
+            Fuel={'FuelMain': 0.45, 'FuelReservoir': 0.12},
+        ))
+        self.assertEqual(self.engine.read_state('context.vehicle').value, 'srv')
+        for state_id, expected in (
+            ('vehicle.in_wing', True),
+            ('controls.cargo_scoop', True),
+            ('controls.srv_handbrake', True),
+            ('controls.srv_turret', True),
+            ('controls.srv_turret_retracted', True),
+            ('controls.srv_drive_assist', True),
+            ('controls.srv_high_beam', True),
+            ('fuel.main', 0.45),
+            ('fuel.reservoir', 0.12),
+        ):
+            row = self.engine.read_state(state_id)
+            self.assertEqual((row.status, row.value), ('current', expected), state_id)
+
+        # Ship-only states remain not_applicable in SRV.
+        self.assertEqual(self.engine.read_state('controls.landing_gear').status, 'not_applicable')
+        self.assertEqual(self.engine.read_state('controls.hardpoints').status, 'not_applicable')
+
+        with use_language('ko'):
+            self.assertEqual(self.engine.read_state('vehicle.in_wing').label, '윙 편대 합류')
+            self.assertEqual(self.engine.read_state('controls.srv_turret_retracted').label, 'SRV 포탑 수납')
+            self.assertEqual(self.engine.read_state('controls.srv_high_beam').label, 'SRV 상향등')
+            self.assertEqual(self.engine.read_state('fuel.main').unit, '톤')
+        with use_language('en'):
+            self.assertEqual(self.engine.read_state('vehicle.in_wing').label, 'In wing')
+            self.assertEqual(self.engine.read_state('controls.srv_turret_retracted').label, 'SRV turret retracted')
+            self.assertEqual(self.engine.read_state('controls.srv_high_beam').label, 'SRV high beam')
+            self.assertEqual(self.engine.read_state('fuel.main').unit, 'tons')
+
+        # Switching back to ship clears SRV-only states to not_applicable while preserving InWing/CargoScoop.
+        self.now += timedelta(seconds=1)
+        self.engine.consume(self.status(Flags=(1 << 24)))
+        self.assertEqual((self.engine.read_state('vehicle.in_wing').status, self.engine.read_state('vehicle.in_wing').value), ('current', False))
+        self.assertEqual((self.engine.read_state('controls.cargo_scoop').status, self.engine.read_state('controls.cargo_scoop').value), ('current', False))
+        self.assertEqual(self.engine.read_state('controls.srv_turret_retracted').status, 'not_applicable')
+        self.assertEqual(self.engine.read_state('controls.srv_high_beam').status, 'not_applicable')
+
+    def test_vehicle_transition_chain_conflicts_and_bit31_alert_silence(self):
+        # Ship -> SRV (with bit 31 SrvHighBeam) -> Fighter -> On Foot -> SRV (bit 31 + bit 19 low_fuel)
+        msgs_ship = self.engine.consume(self.status(Flags=(1 << 24) | (1 << 7), Flags2=0))
+        self.assertEqual(msgs_ship, [])
+        self.assertEqual(self.engine.read_state('context.vehicle').value, 'ship')
+        self.assertEqual(self.engine.read_state('vehicle.in_wing').value, True)
+
+        self.now += timedelta(seconds=1)
+        msgs_srv = self.engine.consume(self.status(Flags=(1 << 26) | (1 << 14) | (1 << 31), Flags2=0))
+        self.assertEqual(msgs_srv, [])
+        self.assertEqual(self.engine.read_state('context.vehicle').value, 'srv')
+        self.assertEqual(self.engine.read_state('vehicle.in_wing').value, False)
+        self.assertEqual(self.engine.read_state('controls.srv_turret_retracted').value, True)
+        self.assertEqual(self.engine.read_state('controls.srv_high_beam').value, True)
+
+        self.now += timedelta(seconds=1)
+        msgs_ftr = self.engine.consume(self.status(Flags=(1 << 25) | (1 << 9) | (1 << 7), Flags2=0))
+        self.assertEqual(msgs_ftr, [])
+        self.assertEqual(self.engine.read_state('context.vehicle').value, 'fighter')
+        self.assertEqual(self.engine.read_state('controls.cargo_scoop').value, True)
+        self.assertEqual(self.engine.read_state('controls.srv_turret_retracted').status, 'not_applicable')
+        self.assertEqual(self.engine.read_state('controls.srv_high_beam').status, 'not_applicable')
+
+        self.now += timedelta(seconds=1)
+        msgs_foot = self.engine.consume(self.status(Flags=0, Flags2=1))
+        self.assertEqual(msgs_foot, [])
+        self.assertEqual(self.engine.read_state('context.vehicle').value, 'on_foot')
+        self.assertEqual(self.engine.read_state('controls.cargo_scoop').status, 'not_applicable')
+        self.assertEqual(self.engine.read_state('fuel.main').status, 'not_applicable')
+        self.assertEqual(self.engine.read_state('vehicle.in_wing').status, 'not_applicable')
+
+        self.now += timedelta(seconds=1)
+        msgs_srv_warn = self.engine.consume(self.status(Flags=(1 << 26) | (1 << 31) | (1 << 19), Flags2=0))
+        self.assertEqual([m.key for m in msgs_srv_warn], ['status:low_fuel'])
+
+        # Simultaneous vehicle flags produce conflict status across vehicle-scoped states.
+        self.now += timedelta(seconds=1)
+        self.engine.consume(self.status(Flags=(1 << 24) | (1 << 26) | (1 << 31), Flags2=0))
+        self.assertEqual(self.engine.read_state('context.vehicle').status, 'conflict')
+        self.assertEqual(self.engine.read_state('controls.srv_high_beam').status, 'conflict')
+
+        self.now += timedelta(seconds=1)
+        self.engine.consume(self.status(Flags=(1 << 26) | (1 << 31), Flags2=1))
+        self.assertEqual(self.engine.read_state('context.vehicle').status, 'conflict')
+
 
 class SpeechLeaseTests(unittest.TestCase):
     def test_round_trip_keeps_exact_lease_and_rejects_bad_shapes(self):

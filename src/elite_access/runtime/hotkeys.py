@@ -185,7 +185,10 @@ class HotkeysMixin:
                 self.collider_soundscape.update_colliders(
                     tuple(c for c in prev_cols if getattr(c, 'kind', None) != 'hazard_star')
                 )
-        self.compass_align.set_enabled((enabled or self._escape_align_active) and not interdicted_active)
+        vehicle_now = self._read_valid_state('context.vehicle')
+        self._cached_vehicle_ctx = vehicle_now if isinstance(vehicle_now, str) else None
+        align_allowed = vehicle_now not in ('srv', 'on_foot')
+        self.compass_align.set_enabled(align_allowed and (enabled or self._escape_align_active) and not interdicted_active)
         if hasattr(self.compass_align, 'update_context'):
             sc_now_toggle = self._read_valid_state('flight.supercruise') is True
             sol_now_toggle = getattr(self, '_latest_enhanced_solution', None)
@@ -205,7 +208,9 @@ class HotkeysMixin:
                 preserve_t = bool(interdicted_active or getattr(self, '_escape_align_active', False))
             detour_susp_t = bool(sol_now_toggle is not None and getattr(sol_now_toggle, 'detour_active', False)) and not preserve_t
             star_susp_t = bool(getattr(self, '_star_blocks_forward_path', False)) and sc_now_toggle and not preserve_t
-            self.compass_align.update_context(suspended=(interdicted_active or sca_active or detour_susp_t or star_susp_t))
+            self.compass_align.update_context(
+                suspended=(not align_allowed or interdicted_active or sca_active or detour_susp_t or star_susp_t),
+            )
         if isinstance(self.provider, UIProvider):
             want_stream = (
                 enabled

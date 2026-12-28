@@ -9,17 +9,24 @@ from __future__ import annotations
 
 import copy
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta, timezone
-from functools import lru_cache
-import hashlib
-import json
+from datetime import datetime, timedelta
 import math
 from typing import Any, Callable
 
 from .eddn_schemas import is_finite_star_pos
 from .i18n import is_korean, pick
-from .protocol import Observation, SemanticState, parse_timestamp
 from .official_data import OfficialOrigin
+from .protocol import Observation, SemanticState
+from .state_catalog_helpers import (
+    _canonical_digest,
+    _flags,
+    _is_immutable,
+    _number,
+    _parse_ts,
+    _safe_copy,
+    _stamp,
+    _text,
+)
 
 
 CONTEXTS = frozenset({'general', 'menu', 'ship', 'fighter', 'srv', 'on_foot'})
@@ -60,6 +67,7 @@ _DEFS = [
     StateDefinition('vehicle.docked', '도킹 상태', 'Docked'),
     StateDefinition('vehicle.landed', '착륙 상태', 'Landed'),
     StateDefinition('vehicle.shields_up', '보호막 활성', 'Shields up', contexts=VEHICLES),
+    StateDefinition('vehicle.in_wing', '윙 편대 합류', 'In wing', contexts=VEHICLES),
     StateDefinition('flight.supercruise', '슈퍼크루즈', 'Supercruise'),
     StateDefinition('flight.fsd_jump', 'FSD 도약 중', 'FSD jumping'),
     StateDefinition('flight.mass_locked', 'FSD 질량 잠금', 'Mass locked', contexts=SHIPS),
@@ -75,18 +83,20 @@ _DEFS = [
     StateDefinition('controls.landing_gear', '착륙 장치', 'Landing gear', contexts=SHIPS),
     StateDefinition('controls.flight_assist', '비행 보조', 'Flight assist', contexts=SHIPS),
     StateDefinition('controls.hardpoints', '하드포인트', 'Hardpoints', contexts=SHIPS),
-    StateDefinition('controls.cargo_scoop', '화물 스쿠프', 'Cargo scoop', contexts=SHIPS),
+    StateDefinition('controls.cargo_scoop', '화물 스쿠프', 'Cargo scoop', contexts=VEHICLES),
     StateDefinition('controls.lights', '함선 라이트', 'Ship lights', contexts=VEHICLES),
     StateDefinition('controls.night_vision', '야간 투시', 'Night vision', contexts=VEHICLES),
     StateDefinition('controls.silent_running', '사일런트 러닝', 'Silent running', contexts=SHIPS),
     StateDefinition('controls.hud_analysis_mode', 'HUD 분석 모드', 'HUD Analysis mode', contexts=VEHICLES),
     StateDefinition('controls.srv_handbrake', 'SRV 수동 브레이크', 'SRV handbrake', contexts=('srv',)),
     StateDefinition('controls.srv_turret', 'SRV 포탑 시점', 'SRV turret', contexts=('srv',)),
+    StateDefinition('controls.srv_turret_retracted', 'SRV 포탑 수납', 'SRV turret retracted', contexts=('srv',)),
     StateDefinition('controls.srv_drive_assist', 'SRV 주행 보조', 'SRV drive assist', contexts=('srv',)),
+    StateDefinition('controls.srv_high_beam', 'SRV 상향등', 'SRV high beam', contexts=('srv',)),
     StateDefinition('controls.pips', '전력 배분', 'Power distribution', contexts=VEHICLES),
     StateDefinition('controls.fire_group', '사격 그룹', 'Fire group', contexts=VEHICLES),
-    StateDefinition('fuel.main', '주 연료', 'Main fuel', '톤', 'tons', SHIPS),
-    StateDefinition('fuel.reservoir', '보조 연료', 'Reservoir fuel', '톤', 'tons', SHIPS),
+    StateDefinition('fuel.main', '주 연료', 'Main fuel', '톤', 'tons', VEHICLES),
+    StateDefinition('fuel.reservoir', '보조 연료', 'Reservoir fuel', '톤', 'tons', VEHICLES),
     StateDefinition('cargo.mass', '화물', 'Cargo', '톤', 'tons', VEHICLES),
     StateDefinition('commander.balance', '보유 크레딧', 'Balance', '크레딧', 'credits'),
     StateDefinition('commander.legal_state', '법적 상태', 'Legal state'),
@@ -225,12 +235,11 @@ def state_entry_value(entry: StateEntry | None) -> Any:
     return entry.value if state_entry_is_valid(entry) else None
 
 
-_IMMUTABLE_SCALARS = (type(None), bool, int, float, str, bytes)
-
 _STATUS_FLAG_BITS: tuple[tuple[str, int], ...] = (
     ('vehicle.docked', 0),
     ('vehicle.landed', 1),
     ('vehicle.shields_up', 3),
+    ('vehicle.in_wing', 7),
     ('flight.supercruise', 4),
     ('flight.scooping_fuel', 11),
     ('flight.fsd_jump', 30),
@@ -245,9 +254,11 @@ _STATUS_FLAG_BITS: tuple[tuple[str, int], ...] = (
     ('controls.silent_running', 10),
     ('controls.srv_handbrake', 12),
     ('controls.srv_turret', 13),
+    ('controls.srv_turret_retracted', 14),
     ('controls.srv_drive_assist', 15),
     ('controls.hud_analysis_mode', 27),
     ('controls.night_vision', 28),
+    ('controls.srv_high_beam', 31),
     ('warning.low_fuel', 19),
     ('warning.overheating', 20),
     ('warning.danger', 22),
@@ -276,33 +287,6 @@ _VEHICLE_CONTEXT_BITS: tuple[tuple[int, str], ...] = (
 )
 
 
-@lru_cache(maxsize=512)
-def _parse_ts_str(value: str) -> datetime:
-    return parse_timestamp(value)
-
-
-def _parse_ts(value: Any) -> datetime:
-    return _parse_ts_str(value) if type(value) is str else parse_timestamp(value)
-
-
-def _canonical_digest(data: dict[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
-    ).hexdigest()
-
-
-def _is_immutable(value: Any) -> bool:
-    if type(value) in _IMMUTABLE_SCALARS:
-        return True
-    if type(value) is tuple:
-        return all(_is_immutable(item) for item in value)
-    return False
-
-
-def _safe_copy(value: Any) -> Any:
-    return value if _is_immutable(value) else copy.deepcopy(value)
-
-
 def _copy_evidence(evidence: tuple[StateEvidence, ...]) -> tuple[StateEvidence, ...]:
     if not evidence or all(_is_immutable(e.value) for e in evidence):
         return evidence
@@ -310,31 +294,6 @@ def _copy_evidence(evidence: tuple[StateEvidence, ...]) -> tuple[StateEvidence, 
         e if _is_immutable(e.value) else replace(e, value=copy.deepcopy(e.value))
         for e in evidence
     )
-
-
-def _stamp(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
-
-
-def _number(value, low=None, high=None):
-    if type(value) not in (int, float):
-        return None
-    try:
-        result = float(value)
-    except OverflowError:
-        return None
-    return result if math.isfinite(result) and (low is None or low <= result) and (high is None or result <= high) else None
-
-
-def _text(value):
-    if (not isinstance(value, str) or not value.strip() or value.strip().startswith('$')
-            or len(value) > 256 or any(ord(c) < 32 for c in value)):
-        return None
-    return value.strip()
-
-
-def _flags(value):
-    return value if type(value) is int and 0 <= value < 2**64 else None
 
 
 class StateCatalog:
