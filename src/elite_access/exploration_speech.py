@@ -11,12 +11,64 @@ from __future__ import annotations
 import time
 from typing import Any, Mapping
 
-from .accessibility import AccessibilityEngine, FOCUS
+from .accessibility import AccessibilityEngine, FOCUS, INFO
 from .i18n import pick, plural_en, t
 from .protocol import SpeechMessage
 from .ui.fss_polling import FSS_GUI_FOCUS
 
-EVENTS = frozenset({'FSSDiscoveryScan', 'FSSAllBodiesFound', 'FSSBodySignals', 'Scan'})
+EVENTS = frozenset({
+    'FSSDiscoveryScan',
+    'FSSAllBodiesFound',
+    'FSSBodySignals',
+    'FSSSignalDiscovered',
+    'SAAScanComplete',
+    'SAASignalsFound',
+    'Scan',
+})
+
+_NOTABLE_SIGNAL_TYPES: frozenset[str] = frozenset({
+    'Station',
+    'Outpost',
+    'Megaship',
+    'Installation',
+    'Starport',
+    'Orbis',
+    'Ocellus',
+    'Coriolis',
+    'AsteroidBase',
+    'Settlement',
+    'NotableStellarPhenomena',
+    'Combat',
+    'ResourceExtraction',
+    'Codex',
+    'Titan',
+    'TouristBeacon',
+    'NavBeacon',
+})
+
+_NOTABLE_SIGNAL_PREFIXES: tuple[str, ...] = (
+    '$Fixed_Event_Life_',
+    '$Warzone_',
+    '$MULTIPLAYER_SCENARIO',
+    '$ListeningPost',
+    '$Ancient_',
+    '$Guardian_',
+    '$Thargoid_',
+    '$Generation_Ship',
+    '$Megaship_',
+)
+
+_NOTABLE_USS_TYPES: frozenset[str] = frozenset({
+    '$USS_Type_VeryValuableSalvage;',
+    '$USS_Type_NonHuman;',
+    '$USS_Type_MissionTarget;',
+})
+
+_NOTABLE_USS_KEYWORDS: tuple[str, ...] = (
+    'high grade emissions',
+    'non-human',
+    'mission target',
+)
 
 
 def _text(value: Any) -> str:
@@ -62,6 +114,7 @@ class ExplorationSpeech:
             self.body_count = None
         if event not in EVENTS or verbosity == 'quiet':
             return []
+        priority = FOCUS
         if event == 'FSSDiscoveryScan':
             text, key = self._discovery_scan(data), 'explore:discovery_scan'
             bodies = _count(data.get('BodyCount'))
@@ -72,17 +125,35 @@ class ExplorationSpeech:
             if focus.status == 'current' and focus.value == FSS_GUI_FOCUS:
                 self.held_all_found = text, _count(data.get('Count')), time.monotonic()
                 return []  # runtime/fss_sync.py says it if the screen does not
+        elif event == 'FSSSignalDiscovered':
+            resolved = self._fss_signal_discovered(data)
+            if resolved is None:
+                return []
+            dedup_key, text, label = resolved
+            if dedup_key in self._spoken:
+                return []
+            self._spoken.add(dedup_key)
+            key = f'explore:FSSSignalDiscovered:{data.get("SystemAddress")}:{label}'
+            priority = INFO
         else:
-            body = (event, data.get('SystemAddress'), data.get('BodyID'), _text(data.get('BodyName')))
+            raw_body_name = _text(data.get('BodyName'))
+            body = (event, data.get('SystemAddress'), data.get('BodyID'), raw_body_name.casefold())
             if event == 'Scan' and data.get('ScanType') != 'Detailed' or body in self._spoken:
                 return []  # mapping a planet with probes writes its Scan a second time
-            text = self._body(data) if event == 'Scan' else self._signals(data)
+            if event == 'Scan':
+                text = self._body(data)
+            elif event == 'FSSBodySignals':
+                text = self._signals(data)
+            elif event == 'SAAScanComplete':
+                text = self._saa_scan_complete(data)
+            else:
+                text = self._saa_signals_found(data)
             key = f'explore:{event}:{body[1]}:{body[2]}'
             if text:
                 self._spoken.add(body)
                 if event == 'Scan':
-                    self.last_body = body[3], time.monotonic()
-        return [self.engine.make_message(text, FOCUS, key, scope='journal_event')] if text else []
+                    self.last_body = raw_body_name, time.monotonic()
+        return [self.engine.make_message(text, priority, key, scope='journal_event')] if text else []
 
     @staticmethod
     def _discovery_scan(data: Mapping[str, Any]) -> str:
@@ -124,17 +195,154 @@ class ExplorationSpeech:
         return ', '.join(parts)
 
     @staticmethod
-    def _signals(data: Mapping[str, Any]) -> str:
-        name, rows = _body_name(data), data.get('Signals')
-        if not name or not isinstance(rows, list):
-            return ''
-        found = []
+    def _resolved_label(*candidates: str) -> str:
+        for cand in candidates:
+            if cand and not cand.startswith('$'):
+                return cand
+        return ''
+
+    @classmethod
+    def _extract_signals(cls, rows: Any) -> list[str]:
+        if not isinstance(rows, list):
+            return []
+        found: list[str] = []
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
-            kind, count = _text(row.get('Type_Localised')) or _text(row.get('Type')), _count(row.get('Count'))
-            if kind and not kind.startswith('$') and count:
+            kind = cls._resolved_label(_text(row.get('Type_Localised')), _text(row.get('Type')))
+            count = _count(row.get('Count'))
+            if kind and count:
                 found.append(f'{kind} {count}')
+        return found
+
+    @classmethod
+    def _signals(cls, data: Mapping[str, Any]) -> str:
+        name = _body_name(data)
+        if not name:
+            return ''
+        found = cls._extract_signals(data.get('Signals'))
         if not found:
             return ''
         return t('{name} 신호, {found}', '{name} signals, {found}', name=name, found=', '.join(found))
+
+    @staticmethod
+    def _saa_scan_complete(data: Mapping[str, Any]) -> str:
+        name = _body_name(data)
+        if not name:
+            return ''
+        parts = [t('지표면 스캔 완료, {name}', 'Surface scan complete, {name}', name=name)]
+        probes = _count(data.get('ProbesUsed'))
+        target = _count(data.get('EfficiencyTarget'))
+        if probes is not None:
+            if target is not None and target > 0:
+                if probes <= target:
+                    parts.append(t(
+                        '프로브 {n}개, 효율 목표 {target}개 달성',
+                        '{probes}, efficiency target {target} met',
+                        n=probes,
+                        probes=plural_en(probes, 'probe'),
+                        target=target,
+                    ))
+                else:
+                    parts.append(t(
+                        '프로브 {n}개, 효율 목표 {target}개',
+                        '{probes}, efficiency target {target}',
+                        n=probes,
+                        probes=plural_en(probes, 'probe'),
+                        target=target,
+                    ))
+            else:
+                parts.append(t('프로브 {n}개', '{probes}', n=probes, probes=plural_en(probes, 'probe')))
+        return ', '.join(parts)
+
+    @classmethod
+    def _saa_signals_found(cls, data: Mapping[str, Any]) -> str:
+        name = _body_name(data)
+        if not name:
+            return ''
+        found = cls._extract_signals(data.get('Signals'))
+        genuses: list[str] = []
+        seen_genera: set[str] = set()
+        raw_genuses = data.get('Genuses')
+        if isinstance(raw_genuses, list):
+            for row in raw_genuses:
+                if not isinstance(row, Mapping):
+                    continue
+                genus = cls._resolved_label(_text(row.get('Genus_Localised')), _text(row.get('Genus')))
+                if genus:
+                    norm = genus.casefold()
+                    if norm not in seen_genera:
+                        seen_genera.add(norm)
+                        genuses.append(genus)
+        if found and genuses:
+            return t(
+                '{name} 지표면 신호, {found}, 생물 속 {genuses}',
+                '{name} surface signals, {found}, genuses {genuses}',
+                name=name,
+                found=', '.join(found),
+                genuses=', '.join(genuses),
+            )
+        if found:
+            return t(
+                '{name} 지표면 신호, {found}',
+                '{name} surface signals, {found}',
+                name=name,
+                found=', '.join(found),
+            )
+        if genuses:
+            return t(
+                '{name} 생물 속, {genuses}',
+                '{name} genuses, {genuses}',
+                name=name,
+                genuses=', '.join(genuses),
+            )
+        return ''
+
+    @classmethod
+    def _fss_signal_discovered(cls, data: Mapping[str, Any]) -> tuple[tuple[Any, ...], str, str] | None:
+        sig_type = _text(data.get('SignalType'))
+        if sig_type == 'FleetCarrier':
+            return None
+        sig_name = _text(data.get('SignalName'))
+        sig_loc = _text(data.get('SignalName_Localised'))
+        uss_type = _text(data.get('USSType'))
+        uss_loc = _text(data.get('USSType_Localised'))
+        is_station = data.get('IsStation') is True
+
+        is_uss = sig_type == 'USS' or bool(uss_type) or sig_name == '$USS;'
+        if is_uss:
+            notable_uss = (
+                uss_type in _NOTABLE_USS_TYPES
+                or any(kw in uss_type.casefold() for kw in _NOTABLE_USS_KEYWORDS)
+                or any(kw in uss_loc.casefold() for kw in _NOTABLE_USS_KEYWORDS)
+            )
+            if not notable_uss:
+                return None
+            label = cls._resolved_label(uss_loc, uss_type, sig_loc, sig_name)
+        else:
+            notable_poi = (
+                sig_type in _NOTABLE_SIGNAL_TYPES
+                or is_station
+                or any(sig_name.startswith(prefix) for prefix in _NOTABLE_SIGNAL_PREFIXES)
+                or (bool(sig_name) and not sig_name.startswith('$') and data.get('TimeRemaining') is None)
+            )
+            if not notable_poi:
+                return None
+            label = cls._resolved_label(sig_loc, sig_name)
+
+        if not label or label.startswith('$'):
+            return None
+        threat = _count(data.get('ThreatLevel'))
+        if threat:
+            text = t('신호 발견, {label}, 위협 {n}', 'Signal discovered, {label}, threat {n}', label=label, n=threat)
+        else:
+            text = t('신호 발견, {label}', 'Signal discovered, {label}', label=label)
+        dedup_key = (
+            'FSSSignalDiscovered',
+            data.get('SystemAddress'),
+            sig_name.casefold(),
+            uss_type.casefold(),
+            threat,
+            label.casefold(),
+        )
+        return dedup_key, text, label

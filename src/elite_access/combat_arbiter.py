@@ -443,6 +443,7 @@ def evaluate_beacon_mode(
     landed: bool = False,
     interdicted: bool = False,
     docking_computer: bool = False,
+    dss_active: bool = False,
     cargo_scoop: bool = False,
     hardpoints: bool = False,
     hud_analysis_mode: bool = False,
@@ -460,6 +461,17 @@ def evaluate_beacon_mode(
 ) -> BeaconModeDecision:
     """Deterministic 3-tier Combat > Mining > Navigation arbiter with hard safety locks."""
     # --- Hard Navigation / Non-Hazard Locks (NEVER enter combat or mining sonar) ---
+    if dss_active:
+        return BeaconModeDecision(
+            mode='navigation',
+            reason='dss_mode_lock',
+            allow_compass_align=False,
+            allow_crosshair=False,
+            allow_hostile_soundscape=False,
+            suppress_nav_whispers=True,
+            allow_mining_sonar=False,
+        )
+
     if supercruise or fsd_jump or glide_mode or docked or landed:
         return BeaconModeDecision(
             mode='navigation',

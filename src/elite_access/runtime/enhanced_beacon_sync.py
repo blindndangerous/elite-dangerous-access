@@ -624,8 +624,13 @@ class EnhancedBeaconSyncMixin:
                 else getattr(self, '_last_beacon_mode_decision', None)
             )
             combat_mode_now = bool(dec is not None and getattr(dec, 'is_combat', False))
+            dss_mode_now = bool(
+                (dec is not None and getattr(dec, 'reason', None) == 'dss_mode_lock')
+                or gui_focus_now == 10
+            )
             suppress_whispers = bool(
                 combat_mode_now
+                or dss_mode_now
                 or (dec is not None and getattr(dec, 'suppress_nav_whispers', False))
             )
             escape_active = bool(getattr(self, '_escape_align_active', False))
@@ -648,7 +653,14 @@ class EnhancedBeaconSyncMixin:
             # 1. Update 3D collider soundscape (muted during normal-space docking computer;
             #    omit hazard_star loop while the safe-direction guide beacon is off so players
             #    never hear an orphaned star-location rumble without a guide tone).
-            cockpit_clear = in_game_now and not docked_now and gui_focus_now in (None, 0) and not dash_open_now and is_fg_now
+            cockpit_clear = (
+                in_game_now
+                and not docked_now
+                and gui_focus_now in (None, 0)
+                and not dss_mode_now
+                and not dash_open_now
+                and is_fg_now
+            )
             soundscape_allowed = cockpit_clear and not (docking_comp_now and not supercruise_now)
             soundscape_colliders = (
                 solution.colliders
@@ -688,7 +700,7 @@ class EnhancedBeaconSyncMixin:
             mining_mode_now = bool(dec is not None and getattr(dec, 'is_mining', False))
             if sb is not None:
                 sb.set_duck_scale(1.0 if preserve_escape_vec else solution.beacon_duck_scale)
-                if mining_mode_now:
+                if mining_mode_now or dss_mode_now:
                     sb.update_compass(None)
                 elif not (combat_mode_now and compass_snap is None):
                     sb.update_compass(
@@ -701,7 +713,7 @@ class EnhancedBeaconSyncMixin:
             if ca is not None:
                 allow_align = True if dec is None else bool(getattr(dec, 'allow_compass_align', True))
                 eff_src = getattr(effective_cmp, 'source', None) if effective_cmp is not None else None
-                if combat_mode_now or (not allow_align and not escape_active) or eff_src in ('radar_target', 'radar_contact'):
+                if combat_mode_now or dss_mode_now or (not allow_align and not escape_active) or eff_src in ('radar_target', 'radar_contact'):
                     ca.update_compass(None)
                 elif escape_active and preserve_escape_vec:
                     ca.update_context(suspended=(post_jump_active or interdicted_now or sca_now))

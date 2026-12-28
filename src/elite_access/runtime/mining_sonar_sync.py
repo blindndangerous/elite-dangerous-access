@@ -114,6 +114,7 @@ class MiningSonarSyncMixin:
         analysis_mode_now: bool,
         in_danger_now: bool,
         in_ring_now: bool,
+        gui_focus: int | None = None,
     ) -> BeaconModeDecision:
         has_hostile, has_armed, target_is_ship, target_is_hostile = self._radar_combat_flags()
         raw_cmp = getattr(self, '_latest_raw_compass_snap', None)
@@ -125,6 +126,13 @@ class MiningSonarSyncMixin:
         cmp_in_front = bool(raw_cmp is not None and getattr(raw_cmp, 'in_front', False))
         flags = getattr(self, '_cached_flight_flags', None)
         in_range = bool(isinstance(flags, dict) and flags.get('combat_in_range', False))
+        gf = gui_focus
+        if gf is None and isinstance(flags, dict) and type(flags.get('gui_focus')) is int:
+            gf = flags['gui_focus']
+        if gf is None:
+            synced_gf = getattr(self, '_last_synced_gui_focus', None)
+            if type(synced_gf) is int:
+                gf = synced_gf
         return evaluate_beacon_mode(
             supercruise=supercruise_now,
             fsd_jump=fsd_jump_now,
@@ -133,6 +141,7 @@ class MiningSonarSyncMixin:
             landed=landed_now,
             interdicted=interdicted_now,
             docking_computer=docking_comp_now,
+            dss_active=(gf == 10),
             cargo_scoop=cargo_scoop_now,
             hardpoints=hardpoints_now,
             hud_analysis_mode=analysis_mode_now,
@@ -223,6 +232,7 @@ class MiningSonarSyncMixin:
             analysis_mode_now=analysis_mode_now,
             in_danger_now=in_danger_now,
             in_ring_now=in_ring_now,
+            gui_focus=gui_focus,
         )
         prev_dec = getattr(self, '_last_beacon_mode_decision', None)
         if (
@@ -553,6 +563,7 @@ class MiningSonarSyncMixin:
         if callable(sync_rad):
             sync_rad(max_age_s=2.5)
         in_ring_now = self._mining_in_planetary_ring(refresh_from_provider=True)
+        gf_read = self._read_valid_state('navigation.gui_focus')
         decision = self._evaluate_mining_arbiter_decision(
             docked_now=(self._read_valid_state('vehicle.docked') is True),
             landed_now=(self._read_valid_state('vehicle.landed') is True),
@@ -566,6 +577,7 @@ class MiningSonarSyncMixin:
             analysis_mode_now=(self._read_valid_state('controls.hud_analysis_mode') is True),
             in_danger_now=(self._read_valid_state('warning.danger') is True),
             in_ring_now=in_ring_now,
+            gui_focus=(gf_read if type(gf_read) is int else None),
         )
         sonar.update_context(
             in_ring=in_ring_now,
