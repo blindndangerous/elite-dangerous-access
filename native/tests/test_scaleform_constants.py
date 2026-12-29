@@ -428,6 +428,63 @@ class ShiftedBuildReaderTests(unittest.TestCase):
         self.assertIsNone(domains(_SYNTH_BUILD_ID, sc.BUILD_ID))
         self.assertIsNone(domains('e' * 64, sc.BUILD_ID))
 
+    def test_root_manager_singleton_lookup_only_with_the_session_build_vtables(self):
+        from native.hubs.scaleform import root_managers
+
+        base = 0x140000000
+        domain, table, key1, name, key2, uri_node, uri = (
+            0x60000, 0x70000, 0x80000, 0x81000, 0x90000, 0x91000, 0x92000)
+        desc, it_ptr, cls_ptr, inst_ptr = 0xa0000, 0xb0000, 0xc0000, 0xd0000
+        class_name, namespace_uri = 'FocusManager', 'scaleform.gfx'
+
+        def manager(build_id, memory_build_id):
+            profile = sc.resolve_scaleform_profile(memory_build_id)
+            memory: dict[int, int] = {}
+
+            def put(address, fmt, *values):
+                data = values[0] if fmt == 'raw' else struct.pack(fmt, *values)
+                memory.update(zip(range(address, address + len(data)), data))
+
+            put(table, '<2Q', 1, 0)
+            put(table + 16, '<q4Q', -1, 0, key1, key2, desc)
+            put(key1, '<Q', name)
+            put(key1 + 0x20, '<I', len(class_name))
+            put(name, 'raw', class_name.encode('ascii'))
+            put(key2, '<Q', base + profile.focus_domain_vt['namespace'])
+            put(key2 + 0x38, '<Q', uri_node)
+            put(uri_node, '<Q', uri)
+            put(uri_node + 0x20, '<I', len(namespace_uri))
+            put(uri, 'raw', namespace_uri.encode('ascii'))
+            put(desc, '<Q', base + profile.focus_domain_vt['class_descriptor'])
+            put(desc + 0xd8, '<Q', it_ptr)
+            put(it_ptr, '<Q', base + profile.focus_domain_vt['instance_traits'])
+            put(it_ptr + 0xa8, '<Q', cls_ptr)
+            put(cls_ptr, '<Q', base + profile.vt_class)
+            put(cls_ptr + 0x28, '<Q', desc)
+            put(cls_ptr + 0x40, '<Q', inst_ptr)
+
+            def read(address, size, *_owner):
+                return bytes(memory.get(address + i, 0) for i in range(size))
+
+            def slots(_read, *, instance, **_kwargs):
+                slot, offset = ('instance', 0x40) if instance == cls_ptr else ('focus', 0x48)
+                return {'containers': [{'slots': [{'name': slot, 'storage_kind': 3, 'offset_or_index': offset}]}]}
+
+            io = SimpleNamespace(session=SimpleNamespace(build_id=build_id), read=read)
+            qualified = {'qualified_name': f'{namespace_uri}::{class_name}'}
+            with patch.object(root_managers, '_qualified_class_name', return_value=qualified), \
+                    patch.object(root_managers, '_catalog_slots', side_effect=slots):
+                found, _ = root_managers._resolve_singleton_manager(
+                    io, base, [(domain, table)], class_name=class_name, namespace_uri=namespace_uri,
+                    dom_hash=0, inst_slots={'focus': (3, 4)}, required_inst_slots=('focus',))
+            return found['inst'] if found else None
+
+        self.assertEqual(manager(_SYNTH_BUILD_ID, _SYNTH_BUILD_ID), inst_ptr)
+        self.assertEqual(manager(sc.BUILD_ID, sc.BUILD_ID), inst_ptr)
+        self.assertIsNone(manager(sc.BUILD_ID, _SYNTH_BUILD_ID))
+        self.assertIsNone(manager(_SYNTH_BUILD_ID, sc.BUILD_ID))
+        self.assertIsNone(manager('e' * 64, sc.BUILD_ID))
+
 
 if __name__ == '__main__':
     unittest.main()
