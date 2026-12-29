@@ -5,13 +5,12 @@ import struct
 import unittest
 
 from elite_access.native_client import NativeReadError
-from native.hubs.scaleform.as3_catalog import BUILD_ID, catalog_slots
+from native.hubs.scaleform.as3_catalog import catalog_slots
 from native.collector.packet_session import Limits
-from native.hubs.scaleform.constants import VT
+from native.hubs.scaleform.constants import AS3_DYNAMIC_OBJECT_VTABLE_RVA as _AS3_DYNAMIC_OBJECT_VTABLE_RVA, BUILD_ID, VT
 from native.hubs.scaleform.discovery_packet import DiscoveryPacket
 from native.collector.packet_session import PacketAnchorChanged
 from native.hubs.scaleform.memory import (
-    _AS3_DYNAMIC_OBJECT_VTABLE_RVA,
     _bulk_cache_catalog,
     _cached_class_name,
     _from_displays_batch,
