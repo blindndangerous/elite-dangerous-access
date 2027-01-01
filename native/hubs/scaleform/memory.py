@@ -394,10 +394,6 @@ def _from_displays_batch(graph: DiscoveryPacket, items) -> list[dict | None]:
     ]
     if not parsed:
         return []
-    profile = scaleform_profile_for(graph.io)
-    if profile is None:
-        return [None] * len(parsed)
-    container_vt = profile.vt['container']
 
     def _safe_one(addr: int, slot: int) -> dict | None:
         if not addr or (addr & 7) or not slot:
@@ -413,6 +409,10 @@ def _from_displays_batch(graph: DiscoveryPacket, items) -> list[dict | None]:
     if (io is None or not callable(getattr(io, 'read_many', None))
             or type(base) is not int or not isinstance(nodes, dict) or len(parsed) <= 1):
         return [_safe_one(addr, slot) for addr, slot in parsed]
+    profile = scaleform_profile_for(io)
+    if profile is None:
+        return [None] * len(parsed)
+    container_vt = profile.vt['container']
 
     out: list[dict | None] = [None] * len(parsed)
     active = [
